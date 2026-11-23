@@ -18,6 +18,7 @@ generated: true
 | [deploy/yuanrong](#module-deploy-yuanrong) |
 | [docs](#module-docs) |
 | [gateway/channel_manager/web](#module-gateway-channel_manager-web) |
+| [jiuwenbox/src/jiuwenbox/server/runtime](#module-jiuwenbox-src-jiuwenbox-server-runtime) |
 | [jiuwenswarm](#module-jiuwenswarm) |
 | [jiuwenswarm/agents/harness](#module-jiuwenswarm-agents-harness) |
 | [jiuwenswarm/agents/harness/common](#module-jiuwenswarm-agents-harness-common) |
@@ -95,6 +96,14 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261031_1139_gateway-session-e2a](F_20261031_1139_gateway-session-e2a.md) | F | Web 会话管理统一经 E2A 交由 Server 执行 | ruiqiang2 | 无独立 D：用户确认的 Gateway 解耦任务 4.1，沿用 develop 个人版现有链路，无独立设计编号。 |
+
+<a id="module-jiuwenbox-src-jiuwenbox-server-runtime"></a>
+
+## jiuwenbox/src/jiuwenbox/server/runtime
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261123_1420_firecracker-runtime-adapter](F_20261123_1420_firecracker-runtime-adapter.md) | F | Firecracker per-session microVM 运行时适配器实现与验证 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
 
 <a id="module-jiuwenswarm"></a>
 
@@ -478,6 +487,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261126_2117_enterprise-eml](F_20261126_2117_enterprise-eml.md) | F | Web 会话上传和读取 EML 邮件 | linda | 无独立 D：在需求会话中确认企业版和个人版共用实现，无独立设计文档。 |
+| [F_20261123_1420_firecracker-runtime-adapter](F_20261123_1420_firecracker-runtime-adapter.md) | F | Firecracker per-session microVM 运行时适配器实现与验证 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-marketplace"></a>
 
