@@ -256,13 +256,13 @@ calls, rather than into an HTTP request.
   - The uid allocation (10000+n), cgroup v2 creation, `/dev/kvm`
     access, and `CAP_NET_ADMIN` (netns/veth/tap/iptables) that jailer
     requires still need to be available to the jiuwenbox process (or
-    its child process) — but this is **not a new permission
-    requirement**: F-1420 already confirms the existing
-    `FirecrackerRuntime` runs the bare `firecracker` binary directly as
-    root, meaning jiuwenbox's deployment already assumes these
-    permissions exist. Adding jailer just swaps "bare process" for
-    "jailer child process" — it doesn't widen the permission boundary;
-    see the concrete verification point in §5.1.
+    its child process) — and, verified hands-on (§5.1), this **is a
+    new permission requirement**: jailer additionally needs
+    `CAP_SYS_ADMIN` plus disabling the default seccomp/AppArmor
+    confinement (`pivot_root` is blocked otherwise), beyond what
+    jiuwenbox's current Dockerfile grants. This is a real deployment
+    change, not a bare-process-to-jailer-child-process swap at the
+    same privilege level; see §5.1 for the exact verified set.
   - agent-core's SQLite persistence path needs to be aligned with
     jiuwenswarm's data-root conventions (`AGENTS.md`'s "runtime data
     locations" section: system state stays at the data root in place,
@@ -361,22 +361,41 @@ agent-core's `sessions.py` `SessionManager` comes with:
   (`profile_{tk}`) is deferred until enterprise multi-tenancy actually
   needs differentiated quotas for the Firecracker runtime.
 
-Permission verification — **confirmed**: `jiuwenbox/docker/Dockerfile.firecracker`
-on `manage-firecracker` documents the container's actual run invocation:
-```
-docker run --rm -p 8321:8321 --device=/dev/kvm \
-    --cap-add=NET_ADMIN --device=/dev/net/tun \
-    jiuwenbox-firecracker
-```
-plus the image runs as root (the Dockerfile's own comment: *"Runs as
-root (jailer / non-root hardening is phase 6 in the design doc, not yet
-implemented)"*), and cgroup v2 is already optionally wired through
-`default-policy.yaml`'s `cgroup:` block. `/dev/kvm`, `NET_ADMIN`,
-`/dev/net/tun`, and root are therefore all already granted today —
-adding jailer only changes how the already-privileged process spawns
-its child (chroot + uid drop into the jailer-managed namespace instead
-of exec'ing the bare `firecracker` binary); it requires no new
-capability or device grant beyond what's already in this Dockerfile.
+Permission verification — **tested hands-on, and the earlier
+"no new permissions" conclusion was wrong**. Reading
+`jiuwenbox/docker/Dockerfile.firecracker`'s comment first suggested
+jailer would need nothing beyond what's already granted
+(`--device=/dev/kvm --cap-add=NET_ADMIN --device=/dev/net/tun`, root).
+Actually running `jailer` under exactly that capability set (Ubuntu
+24.04 container, Firecracker/jailer v1.18.0) disproved it in two
+stages:
+1. `jailer ... --chroot-base-dir ...` first failed with
+   `Failed to unshare into new mount namespace: Operation not
+   permitted` — fixed by adding `--cap-add=SYS_ADMIN` (jailer's chroot
+   setup needs `unshare(CLONE_NEWNS)`, which plain root in a container
+   does not have by default).
+2. With `SYS_ADMIN` added, it then failed with
+   `Failed to pivot root: Operation not permitted` — Docker's default
+   seccomp and AppArmor profiles block `pivot_root` even with the
+   capability granted. Fixed by adding
+   `--security-opt seccomp=unconfined --security-opt
+   apparmor=unconfined`. With `/dev/kvm`, `NET_ADMIN`, `SYS_ADMIN`,
+   `/dev/net/tun`, and both security-opts, `jailer --exec-file
+   firecracker -- --help` runs cleanly end-to-end.
+
+So the actual new requirement, verified, not assumed, is:
+`CAP_SYS_ADMIN` plus disabling the default seccomp/AppArmor
+confinement. This **does** widen jiuwenbox's current privilege
+boundary (`/dev/kvm` + `NET_ADMIN` + `/dev/net/tun` alone is not
+enough) — correcting the earlier conclusion in this section and in §9
+open question 1. It stops well short of agent-core's own
+`run_manager.sh`, which sidesteps this entirely with full
+`--privileged`; the narrower set above is what jiuwenbox's deployment
+manifests should actually request. This also applies to
+`network.py`'s `ip netns add` (netns creation also needs
+`CLONE_NEWNET`/mount-namespace operations gated behind `SYS_ADMIN`),
+so the same capability covers both the jailer and the per-VM netns
+work in §1.1's `network.py`.
 
 ### 5.2 Credential/secrets proxy — deferred, not solved by this port
 
@@ -544,14 +563,20 @@ rather than redoing completed work:
 
 ## 9. Open questions
 
-1. **Resolved.** What capabilities does jiuwenbox's current deployment
-   manifest actually declare for the Firecracker runtime?
-   `jiuwenbox/docker/Dockerfile.firecracker` on `manage-firecracker`
-   shows the real invocation: `--device=/dev/kvm --cap-add=NET_ADMIN
-   --device=/dev/net/tun`, container running as root, cgroup v2 already
-   optionally wired via `default-policy.yaml`. §5.1's "no new
-   permissions" conclusion is confirmed, not just assumed — see the
-   updated §5.1 text.
+1. **Resolved, and corrected from the first pass.** What capabilities
+   does jiuwenbox's current deployment manifest declare, and is that
+   enough for jailer? `jiuwenbox/docker/Dockerfile.firecracker` shows
+   today's invocation (`--device=/dev/kvm --cap-add=NET_ADMIN
+   --device=/dev/net/tun`, root). The first pass of this document took
+   that as confirmation jailer needs nothing more — **actually running
+   jailer under that exact set disproved it**: it needs
+   `--cap-add=SYS_ADMIN` (mount-namespace unshare) plus
+   `--security-opt seccomp=unconfined --security-opt
+   apparmor=unconfined` (Docker's default profiles block `pivot_root`
+   even with the capability granted) before it runs end-to-end. This
+   **does** widen jiuwenbox's current privilege boundary — see the
+   corrected §5.1 text. Reading a Dockerfile comment is not the same
+   as running the binary; this is now verified, not inferred.
 2. **Resolved.** Phase one enables a single `standard` tier only;
    agent-core's multi-tenant `tiers.py` quota capability is deferred
    until jiuwenswarm's enterprise multi-tenancy (`profile_{tk}`)
