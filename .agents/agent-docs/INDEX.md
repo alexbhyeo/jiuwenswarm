@@ -14,7 +14,6 @@ generated: true
 
 | 模块 |
 |---|
-| [agent-core/deploy/firecracker/guest](#module-agent-core-deploy-firecracker-guest) |
 | [agent-core/deploy/firecracker/manager/fc_session_manager](#module-agent-core-deploy-firecracker-manager-fc_session_manager) |
 | [agent-core/openjiuwen/agent_teams](#module-agent-core-openjiuwen-agent_teams) |
 | [agent-gateway/agent_gateway/channel_manager/web](#module-agent-gateway-agent_gateway-channel_manager-web) |
@@ -142,14 +141,6 @@ generated: true
 | [tests/unit_tests/server](#module-tests-unit_tests-server) |
 | [tests/unit_tests/server/extensions](#module-tests-unit_tests-server-extensions) |
 | [未分类](#module-unclassified) |
-
-<a id="module-agent-core-deploy-firecracker-guest"></a>
-
-## agent-core/deploy/firecracker/guest
-
-| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
-|---|---|---|---|---|
-| [D-20261204-0407-firecracker-session-manager-port](designs/proposals/D-20261204-0407-firecracker-session-manager-port/design.md) | D | Port agent-core's FcSessionManager into jiuwenswarm as a library inside jiuwenbox's RuntimeAdapter, frontend unchanged | alexbhyeo | — |
 
 <a id="module-agent-core-deploy-firecracker-manager-fc_session_manager"></a>
 

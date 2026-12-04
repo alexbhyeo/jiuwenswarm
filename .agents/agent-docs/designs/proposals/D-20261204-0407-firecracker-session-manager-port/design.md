@@ -16,16 +16,17 @@ modules:
   - jiuwenbox/src/jiuwenbox/server/sandbox_manager.py
   - jiuwenswarm/server/runtime/agent_adapter/sysop_builder.py
   - agent-core/deploy/firecracker/manager/fc_session_manager
-  - agent-core/deploy/firecracker/guest
 tags: [jiuwenbox, firecracker, microvm, kvm, sandbox, vsock, runtime-adapter]
 scope: >-
-  Designs the port of the capabilities under deploy/firecracker
-  (manager/fc_session_manager and guest) from agent-core's
+  Designs the port of the host-side capabilities under
+  deploy/firecracker/manager/fc_session_manager from agent-core's
   docs/firecracker-session-manager branch into jiuwenswarm, replacing/
   upgrading jiuwenbox's existing, simplified FirecrackerRuntime
   adapter, while keeping jiuwenswarm's existing frontend (the web chat
   UI) completely unchanged — agent-core's own playground frontend and
-  backend are explicitly NOT ported. Covers the integration-shape
+  backend are explicitly NOT ported, and (per §5.4) agent-core's
+  guest/fc_guest_agent.py is explicitly NOT ported either; jiuwenbox's
+  own existing guest agent is kept. Covers the integration-shape
   trade-off (library vs. standalone service), the deployment model
   (Linux-only backend vs. the cross-platform product constraint), how
   this connects to prior design/implementation records, a phased
@@ -70,16 +71,20 @@ Bottom line up front: this document recommends **keeping** the
 integration point D-1054/F-1420 already chose (still a `RuntimeAdapter`
 inside jiuwenbox, still reached through the `jiuwenbox-firecracker`
 branch of `sysop_builder.py`), but **replacing its internal
-implementation** — porting the code under
-`agent-core/deploy/firecracker/manager/fc_session_manager/` and
-`guest/` **as a library**, rather than running `fc_session_manager` as
-a standalone sidecar REST service the way agent-core deploys it itself.
-The trade-off is detailed in §3. This closes out most of the items on
-F-1420's outstanding list (jailer, SQLite persistence, idle→pause
-lifecycle, snapshot sealing, the fork message channel — things
-agent-core has already built), while a few remaining items (host
-directory mounting/virtiofs, wiring up jiuwenswarm's own credential
-proxy) still need local adaptation, listed separately in §5.
+implementation** — porting the **host-side** code under
+`agent-core/deploy/firecracker/manager/fc_session_manager/` **as a
+library**, rather than running `fc_session_manager` as a standalone
+sidecar REST service the way agent-core deploys it itself.
+`agent-core/deploy/firecracker/guest/fc_guest_agent.py` is explicitly
+**not** ported — jiuwenbox's own existing guest agent is kept
+unchanged, for a concrete reason found while scoping this work (§5.4),
+not merely "out of scope by assumption." The trade-off is detailed in
+§3. This closes out most of the items on F-1420's outstanding list
+(jailer, SQLite persistence, idle→pause lifecycle, snapshot sealing,
+VM/disk-level fork — things agent-core has already built), while a few
+remaining items (host directory mounting/virtiofs, credential/secrets
+delivery, guest-side fork safety) still need local adaptation or are
+deferred, listed separately in §5.
 
 ## 1. Current state: what each of the two independent implementations covers
 
@@ -99,7 +104,7 @@ modules:
 | `firecracker.py` | jailer launch, Firecracker Unix-socket API client, snapshot create/load |
 | `snapcodec.py` | zstd+AES-256-CTR sealing/unsealing of snapshots on disk |
 | `proxy.py` | vsock↔TCP stable-port proxy (wake-on-request) |
-| `guest/fc_guest_agent.py` | Pure-stdlib Python, offers an AIO-sandbox subset over vsock (`v1/file/*`, `v1/shell/exec`) + CDP/MCP bridging + `fc-notify`/`fc-ask` |
+| `guest/fc_guest_agent.py` | Pure-stdlib Python, offers an AIO-sandbox subset over vsock (`v1/file/*`, `v1/shell/exec`) + CDP/MCP bridging + `fc-notify`/`fc-ask` — **not ported, see §5.4** |
 
 State machine: `CREATING → RUNNING ⇄ PAUSED → PERSISTED →(restore)→
 RUNNING`, with any state able to transition `→ DESTROYED`, driven by
@@ -135,17 +140,21 @@ against agent-core's corresponding capability):
 | idle-reaper hasn't been changed to pause Firecracker sandboxes instead of destroying them | `sessions.py`'s ttl_pause_s/ttl_persist_s reclamation task |
 | No host-directory mounting (virtiofs/9p); `jiuwenbox-firecracker` outright rejects `sandbox.files` | agent-core doesn't have this either (see its README's "Known limits") — **this port does not solve it** |
 | Full sparse copy of a 1G→4G golden rootfs per session; create latency ~4.65s (vs. ~0.76s for bwrap) | agent-core is likewise not CoW (its README's "Known limits" admits this too) — **this port does not solve it**, see §5.3 |
-| Poor fork ergonomics for teams/sub-agents | `sessions.py`'s `fork` endpoint + guest-side token reset/RNG reseeding |
+| Poor fork ergonomics for teams/sub-agents | `sessions.py`'s `fork` endpoint handles the VM/disk-level fork; the guest-side token reset/RNG reseeding that makes forking *safe* lives in `guest/fc_guest_agent.py`, which is **not ported** (§5.4) — this part is deferred, not solved |
 | Insufficient rate-limit granularity, weak DNS control | `tiers.py` quotas + `egress.py` domain-allowlist proxy + conntrack auditing |
-| No credential/secrets proxy | `api.py`'s `set_secrets` + guest-side MMDS token delivery (**exists at the protocol level, but is not the same thing as jiuwenswarm's own Inference Privacy Proxy**, see §5.2) |
+| No credential/secrets proxy | `api.py`'s `set_secrets` + guest-side MMDS token delivery — the guest-side half lives in `guest/fc_guest_agent.py`, which is **not ported** (§5.4), so this capability is **deferred**, not solved; see revised §5.2 |
 
-**Conclusion**: agent-core's implementation covers nearly all of the
+**Conclusion**: agent-core's implementation covers most of the
 "high engineering effort, high value" half of F-1420's outstanding list
-(jailer, persistence, idle lifecycle, fork, egress auditing). The other
-half ("high engineering effort, value unclear, or agent-core hasn't
-built it either" — CoW rootfs, host-directory mounting) **cannot be
-solved by porting alone** and needs to be pursued separately after the
-port, per D-1054/F-1420's original plan; it is out of scope here.
+on the **host side** (jailer, persistence, idle lifecycle, VM-level
+fork, egress auditing). Two items that depend on the **guest-side**
+agent-core code (safe fork reseeding, MMDS secret delivery) are
+deferred rather than solved by this port, since §5.4 found a reason not
+to port the guest agent at all. The other outstanding half ("high
+engineering effort, value unclear, or agent-core hasn't built it
+either" — CoW rootfs, host-directory mounting) **cannot be solved by
+porting alone** and needs to be pursued separately after the port, per
+D-1054/F-1420's original plan; it is out of scope here.
 
 ## 2. The role jiuwenbox already plays — the key finding
 
@@ -215,9 +224,10 @@ entirely.
 
 Move the `manager/fc_session_manager/` modules (`sessions.py`,
 `store.py`, `tiers.py`, `network.py`, `egress.py`, `firecracker.py`,
-`snapcodec.py`, `proxy.py`) and `guest/` into `jiuwenbox` as-is (e.g.
+`snapcodec.py`, `proxy.py`) into `jiuwenbox` as-is (e.g.
 under `jiuwenbox/src/jiuwenbox/server/runtime/firecracker/`, split by
-module, replacing the current single-file `firecracker.py`), turning
+module, replacing the current single-file `firecracker.py`); `guest/`
+is explicitly excluded (§5.4). This turns
 the existing `FirecrackerRuntime(RuntimeAdapter)` into a **thin
 adapter layer** over these modules — translating jiuwenbox
 `SandboxManager`'s `create`/`stop`/`exec`/`pause`/`resume`/`checkpoint`/
@@ -278,8 +288,9 @@ stays inside jiuwenbox.
 
 ### Decision
 
-**Adopt Option B**: merge `fc_session_manager`/`guest` into `jiuwenbox`
-as a library, keeping the `FirecrackerRuntime(RuntimeAdapter)`
+**Adopt Option B**: merge `fc_session_manager` (host side only; see
+§5.4 on `guest/`) into `jiuwenbox` as a library, keeping the
+`FirecrackerRuntime(RuntimeAdapter)`
 integration point D-1054/F-1420 already chose, and only replacing its
 internal implementation. Option A's "standalone service" shape makes
 sense in agent-core's own deployment scenario (multiple upstream
@@ -367,20 +378,65 @@ its child (chroot + uid drop into the jailer-managed namespace instead
 of exec'ing the bare `firecracker` binary); it requires no new
 capability or device grant beyond what's already in this Dockerfile.
 
-### 5.2 Credential/secrets proxy
+### 5.2 Credential/secrets proxy — deferred, not solved by this port
 
-agent-core's `api.py` has a `set_secrets` endpoint, with the guest side
-receiving tokens via MMDS; on jiuwenswarm's side, D-1054 originally
-planned to reuse the existing Inference Privacy Proxy. The two have
-different protocol shapes (agent-core uses MMDS v2; D-1054 envisioned
-jiuwenswarm's own proxy-injection approach). For phase one of the port,
-the recommendation is to **wire up only agent-core's native MMDS
-mechanism** (the value of the port lies in reusing its already-verified
-implementation; forcibly swapping in D-1054's envisioned proxy would
-cancel out most of that value). If jiuwenswarm needs to push Inference
-Privacy Proxy credentials down, that can be done by writing them
-through the `set_secrets` API — no need to change the guest-agent
-protocol.
+agent-core's `set_secrets` is a host-side API call, but the consumer is
+guest-side: the VM reads its injected secrets via an MMDS client inside
+`guest/fc_guest_agent.py`. Since §5.4 excludes `guest/` from this port,
+there is no ported MMDS client to receive what `set_secrets` would
+write — porting the host-side half alone would be dead code with
+nothing on the other end. This capability is therefore **deferred**,
+not solved: jiuwenswarm continues to handle credential injection the
+way it does today (if at all, for this runtime) until a follow-on
+decision is made to either (a) add MMDS-client support to jiuwenbox's
+own guest agent, or (b) revisit porting `guest/fc_guest_agent.py` once
+it also gains background-job support (§5.4). D-1054's original
+Inference Privacy Proxy plan is unaffected either way and remains a
+separate, independent option.
+
+### 5.4 Guest agent: kept as jiuwenbox's own, not ported
+
+**Finding**: `jiuwenbox`'s `RuntimeAdapter` base class mandates
+`exec_background`/`get_background_job`/`list_background_jobs`/
+`kill_background_job` as *abstract* methods — every runtime, including
+Firecracker, must support background job execution, which
+jiuwenswarm's sandbox tool surface relies on (e.g. starting a
+long-running dev server and polling it). Reading agent-core's
+`guest/fc_guest_agent.py` route table directly
+(`JSON_ROUTES = {("POST", "v1/file/read"): ..., ("POST",
+"v1/shell/exec"): ...}`) shows it exposes exactly one shell route,
+`v1/shell/exec` — a synchronous, run-to-completion call with a hard
+timeout (`api_shell_exec`, waits on `proc.wait(timeout=...)`). There is
+**no background-job start/poll/kill route at all** in agent-core's
+guest protocol.
+
+Porting `guest/` as originally scoped in this document's first draft
+would have silently dropped background-execution support — a
+regression, not a neutral trade-off. jiuwenbox's **existing** guest
+agent already supports this today, via its own ad hoc op-based vsock
+protocol (`{"op": "exec_background", ...}`, `{"op": "bg_status", ...}`,
+etc. — see `firecracker.py`'s current `exec_background`/
+`get_background_job`).
+
+**Decision**: do not port `guest/fc_guest_agent.py`. Keep jiuwenbox's
+existing guest agent running inside the VM unchanged. Only the
+host-side `manager/fc_session_manager/` modules are ported (§3 Option
+B, revised). Consequences, all accepted as deferred rather than
+solved by this port:
+- No CDP/MCP bridging, no `fc-notify`/`fc-ask` — these are guest-side
+  agent-core features with no equivalent in jiuwenbox's guest agent.
+- Fork's guest-side safety (token reset/RNG reseeding so a forked VM
+  doesn't share randomness/identity with its source) is not ported —
+  see the revised gap table in §1.2 and Phase M6 (§7) scope note.
+- Credential/secrets delivery via MMDS is not usable as ported — see
+  revised §5.2.
+
+The alternative — extending agent-core's guest agent with
+background-job routes before porting it, to keep CDP/MCP and
+`fc-notify`/`fc-ask` — was considered and explicitly declined: that is
+new engineering on top of the port, not porting, and was judged higher
+risk and lower priority than landing the host-side lifecycle
+capabilities first.
 
 ### 5.3 Outstanding items this port does not solve (explicitly out of scope)
 
@@ -436,10 +492,10 @@ rather than redoing completed work:
    `upstream/develop` — the branch is 93 commits behind and was never
    pushed to `upstream`, so it is not on any merge path and carries
    real staleness risk (§9 open question 4). Then copy the
-   `manager/fc_session_manager/` and `guest/` modules into `jiuwenbox`
-   without wiring them up yet, and get agent-core's existing unit/
-   integration test suite passing (confirming the port itself
-   introduces no behavioral drift).
+   `manager/fc_session_manager/` modules (host side only — `guest/` is
+   excluded, §5.4) into `jiuwenbox` without wiring them up yet, and get
+   agent-core's existing unit/integration test suite passing
+   (confirming the port itself introduces no behavioral drift).
 2. **Phase M2 — Adapter layer**: rewrite
    `FirecrackerRuntime(RuntimeAdapter)` to translate `create`/`stop`/
    `exec`/`pause`/`resume`/`checkpoint`/`fork`/`cleanup` onto the new
@@ -463,6 +519,11 @@ rather than redoing completed work:
    `fork` capability as a user-visible "branch a new session" frontend
    feature (per the decision on open question 3, §9) — its own D/F
    document, started only after M1-M4 land the backend capability.
+   Note: per §5.4, the ported `fork` only covers the VM/disk-level
+   snapshot-and-copy; guest-side token/RNG reseeding for safe forking
+   is not ported, so this phase's D/F document must also decide how
+   (or whether) to add that safety to jiuwenbox's own guest agent
+   before exposing fork to end users.
 
 ## 8. Verification plan
 
