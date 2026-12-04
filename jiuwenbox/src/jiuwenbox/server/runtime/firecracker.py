@@ -198,8 +198,12 @@ class FirecrackerRuntime(RuntimeAdapter):
         sandbox_id: str,
         policy_path: Path,
         env: dict[str, str] | None = None,
+        stdout: str = "",
+        stderr: str = "",
     ) -> int | None:
         del policy_path, env  # Firecracker sizing/policy mapping is a later phase.
+        if stdout or stderr:
+            raise ValueError("Firecracker does not support host stdout/stderr redirects")
         async with self._lock:
             if sandbox_id in self._sandboxes:
                 raise RuntimeError(f"Firecracker sandbox {sandbox_id} already has an active handle")
