@@ -397,6 +397,47 @@ manifests should actually request. This also applies to
 so the same capability covers both the jailer and the per-VM netns
 work in §1.1's `network.py`.
 
+A third, separate requirement surfaced only once jailer actually ran
+and tried to create its cgroup: `jailer` (via Firecracker's own cgroup
+v2 setup) writes `+memory +pids` to its cgroup's
+`cgroup.subtree_control` so it can delegate the `memory`/`pids`
+controllers down to each VM's own cgroup. This write failed with
+`Not supported (os error 95)` even with `CAP_SYS_ADMIN` **and** full
+`--privileged` — neither is the actual cause. The real cause is
+**cgroup namespace scope**: Docker gives every container its own
+private cgroup namespace by default, and `/sys/fs/cgroup` inside the
+container is the root of that namespace, not the host's real cgroup
+tree. A private namespace's "root" only exposes whichever controllers
+the host already delegated to the specific host-side cgroup Docker
+placed the container under when the namespace was created — on Docker
+Desktop's WSL2 backend, that cgroup's `memory`/`pids` delegation isn't
+pre-enabled, and nothing done *inside* the container (no capability,
+no `--privileged`) can retroactively widen what its own namespace root
+inherited. Running the container with `--cgroupns=host` instead
+confirmed this: with the real host cgroup tree visible,
+`cgroup.subtree_control` already has every controller enabled at the
+root, `+memory +pids` delegation to jailer's own `fc/` cgroup succeeds,
+and the full lifecycle (create / exec / background exec / pause/resume
+/ checkpoint / fork / cleanup) ran end to end against real Firecracker
+microVMs.
+
+So the complete, verified permission/runtime picture for the
+Firecracker backend's host environment is:
+`CAP_SYS_ADMIN` + `seccomp=unconfined` + `apparmor=unconfined` +
+**the container must run in the host's cgroup namespace
+(`--cgroupns=host` under Docker, or equivalently ensure `memory`/`pids`
+are pre-delegated to whatever cgroup scope the container's private
+namespace would otherwise root at)**. This is a platform/host
+provisioning concern, not something `FirecrackerRuntime` can work
+around in code — it needs to be called out explicitly in jiuwenbox's
+Firecracker deployment docs and Dockerfile/compose manifests, separate
+from the `CAP_SYS_ADMIN` capability grant above. (Testing only
+exercised the Docker Desktop/WSL2 case; a bare-metal Linux host running
+dockerd directly, or a Kubernetes node, may already have `memory`/`pids`
+delegated at the relevant cgroup scope by default — worth re-checking
+once this lands on a real deployment target rather than assuming the
+same `--cgroupns=host` workaround is universally required.)
+
 ### 5.2 Credential/secrets proxy — deferred, not solved by this port
 
 agent-core's `set_secrets` is a host-side API call, but the consumer is
@@ -573,10 +614,15 @@ rather than redoing completed work:
    `--cap-add=SYS_ADMIN` (mount-namespace unshare) plus
    `--security-opt seccomp=unconfined --security-opt
    apparmor=unconfined` (Docker's default profiles block `pivot_root`
-   even with the capability granted) before it runs end-to-end. This
-   **does** widen jiuwenbox's current privilege boundary — see the
-   corrected §5.1 text. Reading a Dockerfile comment is not the same
-   as running the binary; this is now verified, not inferred.
+   even with the capability granted), **and** the container's cgroup
+   namespace must expose the real host cgroup tree (`--cgroupns=host`
+   under Docker) so jailer's `memory`/`pids` controller delegation to
+   its own cgroup succeeds — before it runs end-to-end. This **does**
+   widen jiuwenbox's current privilege boundary — see the corrected
+   §5.1 text. Reading a Dockerfile comment is not the same as running
+   the binary; this is now verified end-to-end (full create/exec/
+   pause/resume/checkpoint/fork/cleanup lifecycle against real
+   Firecracker microVMs, not just `jailer --help`), not inferred.
 2. **Resolved.** Phase one enables a single `standard` tier only;
    agent-core's multi-tenant `tiers.py` quota capability is deferred
    until jiuwenswarm's enterprise multi-tenancy (`profile_{tk}`)
