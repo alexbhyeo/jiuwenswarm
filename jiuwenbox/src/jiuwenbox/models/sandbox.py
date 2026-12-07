@@ -68,6 +68,9 @@ class SandboxPhase(str, enum.Enum):
     PROVISIONING = "provisioning"
     READY = "ready"
     PAUSED = "paused"
+    # Checkpointed to disk with no live VM process (Firecracker only); memory
+    # and the VM's netns/uid slot are released, the checkpoint is kept.
+    PERSISTED = "persisted"
     STOPPED = "stopped"
     ERROR = "error"
     DELETING = "deleting"
@@ -108,6 +111,10 @@ class SandboxRef(BaseModel):
     created_at: datetime = Field(default_factory=datetime.now)
     started_at: datetime | None = None
     last_active_at: datetime | None = None
+    # When ``phase`` last changed; drives the Firecracker tier sweep's
+    # PAUSED->PERSISTED->DELETING timers (``ttl_persist_s``/``ttl_destroy_s``),
+    # which measure time-in-phase rather than time-since-activity.
+    phase_since: datetime | None = None
     error_message: str | None = None
     env: dict[str, str] = Field(default_factory=dict)
     # Snapshot of the sandbox IPv4 confirmed after the last successful
@@ -115,7 +122,7 @@ class SandboxRef(BaseModel):
     # shared network-namespace egress address. None when not yet known.
     ip_address: str | None = None
 
-    @field_serializer("created_at", "started_at", "last_active_at")
+    @field_serializer("created_at", "started_at", "last_active_at", "phase_since")
     def _serialize_local_time(self, value: datetime | None) -> datetime | None:
         """Emit the same local wall clock as ``created_at``.
 

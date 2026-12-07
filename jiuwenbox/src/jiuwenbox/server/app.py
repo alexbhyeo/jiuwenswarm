@@ -336,6 +336,15 @@ async def lifespan(_application: FastAPI):
                 "start_idle_reaper failed during lifespan startup; idle sandboxes "
                 "will not be auto-reaped",
             )
+        # Firecracker-only pause/persist/destroy tier sweep: a no-op unless at
+        # least one JIUWENBOX_FIRECRACKER_TTL_*_SECONDS env var is set above 0.
+        try:
+            _sandbox_manager.start_firecracker_tier_sweep()
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "start_firecracker_tier_sweep failed during lifespan startup; "
+                "Firecracker sandboxes will not be auto-paused/persisted/destroyed",
+            )
         start_warm_pool = getattr(_sandbox_manager.runtime, "start_warm_pool", None)
         if start_warm_pool is not None:
             try:
@@ -410,6 +419,15 @@ async def lifespan(_application: FastAPI):
         except Exception:  # noqa: BLE001
             logger.exception(
                 "sandbox_manager.stop_idle_reaper failed during lifespan shutdown",
+            )
+        # Same race-avoidance reasoning as stop_idle_reaper above, for the
+        # Firecracker tier sweep's own pause/persist/destroy calls.
+        try:
+            if _sandbox_manager is not None:
+                await _sandbox_manager.stop_firecracker_tier_sweep()
+        except Exception:  # noqa: BLE001
+            logger.exception(
+                "sandbox_manager.stop_firecracker_tier_sweep failed during lifespan shutdown",
             )
         # Tear down every live sandbox before exiting. Without this, each
         # sandbox-daemon.py (spawned with ``start_new_session=True`` so it owns

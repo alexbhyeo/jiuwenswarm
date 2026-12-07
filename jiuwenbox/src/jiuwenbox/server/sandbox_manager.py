@@ -208,6 +208,11 @@ class SandboxManager:
         # reaper 在跑 (idle_timeout 未配置 / 已被禁用 / 服务尚未 startup)。
         self._idle_reaper_task: asyncio.Task | None = None
         self._idle_reaper_stop: asyncio.Event | None = None
+        # Firecracker-only tiered idle sweep (pause -> persist -> destroy),
+        # independent of the generic idle reaper above. ``None`` means not
+        # running (TTLs all unset / disabled, or server hasn't started it).
+        self._firecracker_tier_sweep_task: asyncio.Task | None = None
+        self._firecracker_tier_sweep_stop: asyncio.Event | None = None
         # Sandbox state is treated as ephemeral: jiuwenbox starts up with an empty
         # registry, regardless of any leftover files under ``state_dir`` /
         # ``policies_dir``. The dirs themselves are recreated above so subsequent
@@ -403,6 +408,162 @@ class SandboxManager:
             timeout_cfg.idle_timeout,
             timeout_cfg.idle_check_interval,
         )
+
+    def start_firecracker_tier_sweep(self) -> None:
+        """Spin up the Firecracker-only pause/persist/destroy tier sweep, if configured.
+
+        Governed by three env vars, mirroring agent-core's per-tier TTLs
+        (``ttl_pause_s``/``ttl_persist_s``/``ttl_destroy_s`` in
+        ``firecracker_manager/tiers.py``, which this sweep is the jiuwenbox-side
+        scheduler for): ``JIUWENBOX_FIRECRACKER_TTL_PAUSE_SECONDS``,
+        ``_TTL_PERSIST_SECONDS``, ``_TTL_DESTROY_SECONDS``. All three default to
+        ``0`` (disabled); the sweep is a no-op (and this method does not even
+        start a task) unless at least one is set above ``0``, so a deployment
+        that never sets these env vars behaves exactly as before this feature.
+
+        Independent of ``start_idle_reaper`` above (which only ever acts on
+        READY sandboxes and always deletes outright): running both against the
+        same Firecracker sandboxes races, whichever fires first wins. Operators
+        who want tiering should leave ``timeout.idle_timeout`` unset for
+        Firecracker deployments.
+
+        Must be called from inside the running event loop. Safe to call
+        multiple times -- a no-op once a sweep is already running.
+        """
+        ttl_pause = float(os.getenv("JIUWENBOX_FIRECRACKER_TTL_PAUSE_SECONDS", "0"))
+        ttl_persist = float(os.getenv("JIUWENBOX_FIRECRACKER_TTL_PERSIST_SECONDS", "0"))
+        ttl_destroy = float(os.getenv("JIUWENBOX_FIRECRACKER_TTL_DESTROY_SECONDS", "0"))
+        if ttl_pause <= 0 and ttl_persist <= 0 and ttl_destroy <= 0:
+            return
+        if self._firecracker_tier_sweep_task is not None and not self._firecracker_tier_sweep_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            logger.warning(
+                "start_firecracker_tier_sweep called outside a running event loop; "
+                "Firecracker tier sweep will not be active",
+            )
+            return
+        check_interval = float(os.getenv("JIUWENBOX_FIRECRACKER_TIER_SWEEP_INTERVAL_SECONDS", "15"))
+        self._firecracker_tier_sweep_stop = asyncio.Event()
+        self._firecracker_tier_sweep_task = loop.create_task(
+            self._firecracker_tier_sweep_loop(
+                ttl_pause=ttl_pause, ttl_persist=ttl_persist, ttl_destroy=ttl_destroy,
+                check_interval=check_interval, stop_event=self._firecracker_tier_sweep_stop,
+            ),
+            name="jiuwenbox-firecracker-tier-sweep",
+        )
+        logger.info(
+            "firecracker tier sweep started: ttl_pause=%.1fs ttl_persist=%.1fs ttl_destroy=%.1fs check_interval=%.1fs",
+            ttl_pause, ttl_persist, ttl_destroy, check_interval,
+        )
+
+    async def stop_firecracker_tier_sweep(self) -> None:
+        """Signal the Firecracker tier sweep to exit and await its termination.
+
+        Mirrors :meth:`stop_idle_reaper`; call before :meth:`shutdown_all_sandboxes`
+        for the same reason (avoid racing the sweep's own pause/persist/destroy
+        calls against an in-progress shutdown teardown).
+        """
+        task = self._firecracker_tier_sweep_task
+        stop_event = self._firecracker_tier_sweep_stop
+        if task is None or stop_event is None:
+            return
+        stop_event.set()
+        try:
+            await asyncio.wait_for(task, timeout=5.0)
+        except asyncio.TimeoutError:
+            logger.warning("firecracker tier sweep did not stop within 5s; cancelling")
+            task.cancel()
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                pass
+        except Exception:  # noqa: BLE001
+            logger.exception("firecracker tier sweep raised on shutdown")
+        finally:
+            self._firecracker_tier_sweep_task = None
+            self._firecracker_tier_sweep_stop = None
+
+    async def _firecracker_tier_sweep_loop(
+        self,
+        *,
+        ttl_pause: float,
+        ttl_persist: float,
+        ttl_destroy: float,
+        check_interval: float,
+        stop_event: asyncio.Event,
+    ) -> None:
+        """Per-``check_interval`` poll over Firecracker sandboxes: advances each one
+        READY -> PAUSED -> PERSISTED -> destroyed as it crosses ``ttl_pause``,
+        ``ttl_persist`` and ``ttl_destroy`` respectively (a ``<= 0`` TTL disables
+        that one step but leaves the others active).
+
+        READY's cutoff is measured against ``last_active_at`` (real activity,
+        like the generic idle reaper); PAUSED/PERSISTED use ``phase_since``
+        (time since that specific transition) -- matching agent-core's
+        ``_reap_once`` use of ``last_active_ts`` vs. ``state_since_ts``. One
+        sandbox's failure is logged and does not stop the sweep.
+        """
+        while True:
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=check_interval)
+                return
+            except asyncio.TimeoutError:
+                pass
+
+            now = datetime.now(timezone.utc)
+            async with self._lock:
+                to_pause: list[str] = []
+                to_persist: list[str] = []
+                to_destroy: list[str] = []
+                for sid, ref in self._sandboxes.items():
+                    if ref.runtime != RUNTIME_FIRECRACKER:
+                        continue
+                    if ref.phase == SandboxPhase.READY and ttl_pause > 0:
+                        reference = (ref.last_active_at or ref.started_at or ref.created_at)
+                        if (now - reference.astimezone(timezone.utc)).total_seconds() > ttl_pause:
+                            to_pause.append(sid)
+                    elif ref.phase == SandboxPhase.PAUSED and ttl_persist > 0:
+                        reference = ref.phase_since or ref.created_at
+                        if (now - reference.astimezone(timezone.utc)).total_seconds() > ttl_persist:
+                            to_persist.append(sid)
+                    elif ref.phase == SandboxPhase.PERSISTED and ttl_destroy > 0:
+                        reference = ref.phase_since or ref.created_at
+                        if (now - reference.astimezone(timezone.utc)).total_seconds() > ttl_destroy:
+                            to_destroy.append(sid)
+
+            for sid in to_pause:
+                try:
+                    logger.info("firecracker tier sweep: pausing %s (idle > %.1fs)", sid, ttl_pause)
+                    await self.pause_sandbox(sid)
+                except (SandboxNotFoundError, SandboxStateError):
+                    continue
+                except Exception:  # noqa: BLE001
+                    logger.exception("firecracker tier sweep: pause_sandbox(%s) failed", sid)
+
+            for sid in to_persist:
+                try:
+                    logger.info("firecracker tier sweep: persisting %s (paused > %.1fs)", sid, ttl_persist)
+                    await self.checkpoint_sandbox(sid, resume_after=False)
+                except (SandboxNotFoundError, SandboxStateError):
+                    continue
+                except Exception:  # noqa: BLE001
+                    logger.exception("firecracker tier sweep: checkpoint_sandbox(%s) failed", sid)
+
+            for sid in to_destroy:
+                try:
+                    logger.info("firecracker tier sweep: destroying %s (persisted > %.1fs)", sid, ttl_destroy)
+                    self.audit.log(
+                        AuditEventType.SANDBOX_DELETED, sid,
+                        reason="firecracker_tier_destroy_ttl", ttl_destroy_seconds=ttl_destroy,
+                    )
+                    await self.delete_sandbox(sid)
+                except SandboxNotFoundError:
+                    continue
+                except Exception:  # noqa: BLE001
+                    logger.exception("firecracker tier sweep: delete_sandbox(%s) failed", sid)
 
     async def update_timeout_policy(
         self,
@@ -830,12 +991,17 @@ class SandboxManager:
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             ref.phase = SandboxPhase.PAUSED
+            ref.phase_since = _local_now()
             self._save_state(ref)
             self.audit.log(AuditEventType.SANDBOX_PAUSED, sandbox_id)
             return ref
 
     async def resume_sandbox(self, sandbox_id: str) -> SandboxRef:
-        """Unfreeze a paused sandbox; it continues exactly where it was paused."""
+        """Unfreeze a PAUSED sandbox, or restore a PERSISTED one from its own checkpoint.
+
+        Both continue exactly where they left off (PERSISTED's restore is a
+        snapshot/memory reload, not a cold boot).
+        """
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             runtime = self._runtime_for(ref)
@@ -845,24 +1011,32 @@ class SandboxManager:
                     f"Sandbox '{sandbox_id}' uses runtime '{ref.runtime}', "
                     "which does not support resume"
                 )
-            if ref.phase != SandboxPhase.PAUSED:
+            if ref.phase not in (SandboxPhase.PAUSED, SandboxPhase.PERSISTED):
                 raise SandboxStateError(
-                    f"Cannot resume sandbox '{sandbox_id}': phase is {ref.phase.value}, expected paused"
+                    f"Cannot resume sandbox '{sandbox_id}': phase is {ref.phase.value}, "
+                    "expected paused or persisted"
                 )
-        await resume_fn(sandbox_id)
+        new_pid = await resume_fn(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             ref.phase = SandboxPhase.READY
+            ref.phase_since = _local_now()
+            if new_pid is not None:
+                ref.pid = new_pid
             self._mark_active(ref)
             self._save_state(ref)
             self.audit.log(AuditEventType.SANDBOX_RESUMED, sandbox_id)
             return ref
 
-    async def checkpoint_sandbox(self, sandbox_id: str) -> str:
+    async def checkpoint_sandbox(self, sandbox_id: str, *, resume_after: bool = True) -> str:
         """Snapshot a sandbox's full state to disk; returns a checkpoint id.
 
-        Non-disruptive: the sandbox is paused only for the duration of the
-        snapshot call and resumed afterward (unless it was already paused).
+        ``resume_after=True`` (default) is non-disruptive: the sandbox is
+        paused only for the duration of the snapshot call and resumed
+        afterward (unless it was already paused). ``resume_after=False`` is
+        the memory-releasing tier: the VM is killed after the snapshot and
+        the sandbox's phase moves to ``PERSISTED``; call ``resume_sandbox``
+        to restore it later.
         """
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
@@ -877,9 +1051,40 @@ class SandboxManager:
                 raise SandboxStateError(
                     f"Cannot checkpoint sandbox '{sandbox_id}': phase is {ref.phase.value}"
                 )
-        checkpoint_id = await checkpoint_fn(sandbox_id)
-        self.audit.log(AuditEventType.SANDBOX_CHECKPOINTED, sandbox_id, checkpoint_id=checkpoint_id)
+        checkpoint_id = await checkpoint_fn(sandbox_id, resume_after=resume_after)
+        if not resume_after:
+            async with self._lock:
+                ref = self._get_sandbox(sandbox_id)
+                ref.phase = SandboxPhase.PERSISTED
+                ref.phase_since = _local_now()
+                ref.pid = None
+                self._save_state(ref)
+        self.audit.log(
+            AuditEventType.SANDBOX_CHECKPOINTED, sandbox_id,
+            checkpoint_id=checkpoint_id, resume_after=resume_after,
+        )
         return checkpoint_id
+
+    async def _ensure_sandbox_ready(self, sandbox_id: str) -> None:
+        """Transparently resume a PAUSED/PERSISTED sandbox before use (server-side
+        resume-on-demand).
+
+        Called up front by every exec/upload/download/list entry point, right
+        before their own ``phase != READY`` check. A sandbox the Firecracker
+        tier sweep (see ``start_firecracker_tier_sweep``) paused or persisted
+        gets woken automatically here instead of making the caller see
+        ``SandboxStateError``; any other phase, or a runtime without
+        ``resume``, is left untouched for that check to raise as before.
+        Not found is likewise left to the caller's own lookup.
+        """
+        async with self._lock:
+            ref = self._sandboxes.get(sandbox_id)
+            if ref is None or ref.phase not in (SandboxPhase.PAUSED, SandboxPhase.PERSISTED):
+                return
+            runtime = self._runtime_for(ref)
+            if getattr(runtime, "resume", None) is None:
+                return
+        await self.resume_sandbox(sandbox_id)
 
     async def fork_sandbox(
         self,
@@ -1024,6 +1229,7 @@ class SandboxManager:
         sandbox_id: str,
         request: SandboxExecRequest,
     ) -> ExecResult:
+        await self._ensure_sandbox_ready(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             if ref.phase != SandboxPhase.READY:
@@ -1087,6 +1293,7 @@ class SandboxManager:
         sandbox_id: str,
         request: SandboxBackgroundExecRequest,
     ) -> BackgroundExecResult:
+        await self._ensure_sandbox_ready(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             if ref.phase != SandboxPhase.READY:
@@ -1176,6 +1383,7 @@ class SandboxManager:
         job_id: str,
         signal: int = 15,
     ) -> KillBackgroundJobResult:
+        await self._ensure_sandbox_ready(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             if ref.phase != SandboxPhase.READY:
@@ -1224,6 +1432,7 @@ class SandboxManager:
         sandbox_path: str,
         content: bytes,
     ) -> None:
+        await self._ensure_sandbox_ready(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             if ref.phase != SandboxPhase.READY:
@@ -1354,6 +1563,7 @@ class SandboxManager:
         sandbox_id: str,
         sandbox_path: str,
     ) -> bytes:
+        await self._ensure_sandbox_ready(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             if ref.phase != SandboxPhase.READY:
@@ -1483,6 +1693,7 @@ class SandboxManager:
         sandbox_id: str,
         request: SandboxListRequest,
     ) -> list[dict[str, object]]:
+        await self._ensure_sandbox_ready(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             if ref.phase != SandboxPhase.READY:
@@ -1617,6 +1828,7 @@ class SandboxManager:
         pattern: str,
         exclude_patterns: list[str] | None = None,
     ) -> list[dict[str, object]]:
+        await self._ensure_sandbox_ready(sandbox_id)
         async with self._lock:
             ref = self._get_sandbox(sandbox_id)
             if ref.phase != SandboxPhase.READY:

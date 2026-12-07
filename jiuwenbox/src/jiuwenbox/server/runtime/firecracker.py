@@ -330,12 +330,20 @@ class FirecrackerRuntime(RuntimeAdapter):
     async def cleanup(self, sandbox_id: str) -> None:
         async with self._lock:
             sandbox = self._sandboxes.pop(sandbox_id, None)
-        if sandbox is None:
-            return
-        await self._force_kill_vm(sandbox.vm)
-        await network.teardown_vm_network(sandbox.index)
-        await asyncio.to_thread(shutil.rmtree, sandbox.vm.paths.vm_dir, True)
-        await asyncio.to_thread(shutil.rmtree, _resolve_workdir_root() / sandbox_id, True)
+        if sandbox is not None:
+            await self._force_kill_vm(sandbox.vm)
+            await network.teardown_vm_network(sandbox.index)
+            await asyncio.to_thread(shutil.rmtree, sandbox.vm.paths.vm_dir, True)
+            await asyncio.to_thread(shutil.rmtree, _resolve_workdir_root() / sandbox_id, True)
+        # A PERSISTED sandbox has no live handle above (its VM was already killed
+        # by checkpoint(resume_after=False)) but still owns a checkpoint directory
+        # on disk -- reclaim it here so destroying a persisted sandbox doesn't
+        # leak its snapshot forever.
+        rec = self._store.get(sandbox_id)
+        if rec is not None and rec.state == fc_store.PERSISTED and rec.checkpoint_ref:
+            await asyncio.to_thread(
+                shutil.rmtree, _resolve_workdir_root() / "checkpoints" / rec.checkpoint_ref, True,
+            )
         self._store.delete(sandbox_id)
 
     async def _force_kill_vm(self, vm: FirecrackerVm) -> None:
@@ -350,6 +358,11 @@ class FirecrackerRuntime(RuntimeAdapter):
     # pause/resume (design D-20261123-1054 §8 step 4)
     # ------------------------------------------------------------------
 
+    def _set_state(self, rec: fc_store.SessionRecord, state: str) -> None:
+        rec.state = state
+        rec.state_since_ts = time.time()
+        self._store.put(rec)
+
     async def pause(self, sandbox_id: str) -> None:
         """Freeze the VM's vCPUs in place without destroying it (near-instant)."""
         sandbox = await self._require_sandbox(sandbox_id)
@@ -359,20 +372,29 @@ class FirecrackerRuntime(RuntimeAdapter):
         sandbox.paused = True
         rec = self._store.get(sandbox_id)
         if rec is not None:
-            rec.state = fc_store.PAUSED
-            self._store.put(rec)
+            self._set_state(rec, fc_store.PAUSED)
 
-    async def resume(self, sandbox_id: str) -> None:
-        """Unfreeze a paused VM; it continues exactly where it was paused."""
+    async def resume(self, sandbox_id: str) -> int | None:
+        """Unfreeze a PAUSED VM, or restore a PERSISTED one from its own checkpoint.
+
+        PERSISTED has no live handle in ``self._sandboxes`` (the VM process was
+        killed by ``checkpoint(resume_after=False)``), so that case is checked
+        against the store *before* requiring one. Returns the sandbox's new pid
+        when PERSISTED restore spawned a fresh VM process, so callers can keep
+        their own records (e.g. ``SandboxRef.pid``) in sync; ``None`` otherwise,
+        since a plain unfreeze keeps the same pid it already had.
+        """
+        rec = self._store.get(sandbox_id)
+        if rec is not None and rec.state == fc_store.PERSISTED:
+            return await self._restore_from_checkpoint(sandbox_id, rec)
         sandbox = await self._require_sandbox(sandbox_id)
         if not sandbox.paused:
-            return
+            return None
         await sandbox.vm.resume()
         sandbox.paused = False
-        rec = self._store.get(sandbox_id)
         if rec is not None:
-            rec.state = fc_store.RUNNING
-            self._store.put(rec)
+            self._set_state(rec, fc_store.RUNNING)
+        return None
 
     # ------------------------------------------------------------------
     # checkpoint/fork (design D-20261123-1054 §8 step 5)
@@ -390,6 +412,12 @@ class FirecrackerRuntime(RuntimeAdapter):
         checkpoint-owned frozen copy -- placed inside the jailer chroot, since
         the running (jailed) Firecracker process only ever sees chroot-relative
         paths -- right before snapshotting, then swapped back afterward.
+
+        ``resume_after=False`` is the memory-releasing "persist" tier (see
+        ``_destroy_after_persist``): once the snapshot is safely on disk, the
+        VM process is killed and its netns/uid slot freed instead of being
+        resumed, matching agent-core's ``PERSISTED`` state. The caller must
+        use ``resume()`` (handles PERSISTED, see above) to bring it back.
         """
         sandbox = await self._require_sandbox(sandbox_id)
         was_paused = sandbox.paused
@@ -422,13 +450,110 @@ class FirecrackerRuntime(RuntimeAdapter):
             await asyncio.to_thread(shutil.rmtree, checkpoint_dir, True)
             raise
         finally:
-            # Always point the live sandbox's drive back at its own file before any resume.
+            # Always point the live sandbox's drive back at its own file -- harmless even
+            # when about to kill the VM below, and required before any resume.
             rootfs_in_chroot = await asyncio.to_thread(sandbox.vm.place, sandbox.rootfs_path, "rootfs.ext4")
             await sandbox.vm.api("PATCH", "/drives/rootfs", {"drive_id": "rootfs", "path_on_host": rootfs_in_chroot})
+
+        if resume_after:
             if not was_paused:
                 await self.resume(sandbox_id)
+        else:
+            await self._destroy_after_persist(sandbox_id, checkpoint_id)
 
         return checkpoint_id
+
+    async def _destroy_after_persist(self, sandbox_id: str, checkpoint_id: str) -> None:
+        """Kill the VM after a successful ``resume_after=False`` checkpoint.
+
+        Frees the VM's memory and its netns/uid slot (mirrors agent-core's
+        ``_persist_locked`` tail) while keeping the ``SessionRecord`` and the
+        checkpoint files on disk, so a later ``resume()`` can restore from it.
+        """
+        async with self._lock:
+            sandbox = self._sandboxes.pop(sandbox_id, None)
+        if sandbox is None:
+            return
+        await self._force_kill_vm(sandbox.vm)
+        await network.teardown_vm_network(sandbox.index)
+        await asyncio.to_thread(shutil.rmtree, sandbox.vm.paths.vm_dir, True)
+        await asyncio.to_thread(shutil.rmtree, _resolve_workdir_root() / sandbox_id, True)
+        rec = self._store.get(sandbox_id)
+        if rec is not None:
+            rec.checkpoint_ref = checkpoint_id
+            rec.pid = None
+            rec.vm_index = 0
+            self._set_state(rec, fc_store.PERSISTED)
+
+    async def _restore_from_checkpoint(self, sandbox_id: str, rec: fc_store.SessionRecord) -> int:
+        """Re-spawn ``sandbox_id`` from its own ``checkpoint_ref`` (set by persist).
+
+        Same snapshot-load sequence as ``fork()``, but restores *into the
+        original id* and updates its existing record in place instead of
+        creating a new, independent sandbox. Returns the new pid.
+        """
+        checkpoint_id = rec.checkpoint_ref
+        if not checkpoint_id:
+            raise RuntimeError(f"sandbox {sandbox_id} is persisted but has no checkpoint_ref")
+        checkpoint_dir = _resolve_workdir_root() / "checkpoints" / checkpoint_id
+        snapshot_path = checkpoint_dir / "snap.file"
+        mem_file_path = checkpoint_dir / "mem.file"
+        checkpoint_rootfs = checkpoint_dir / "rootfs.ext4"
+        if not snapshot_path.is_file() or not mem_file_path.is_file() or not checkpoint_rootfs.is_file():
+            raise RuntimeError(f"checkpoint {checkpoint_id!r} not found at {checkpoint_dir}")
+
+        async with self._lock:
+            if sandbox_id in self._sandboxes:
+                raise RuntimeError(f"Firecracker sandbox {sandbox_id} already has an active handle")
+            index = self._allocate_index_locked()
+
+        vcpus, mem_mib = rec.vcpus or 1, rec.mem_mib or 256
+        uid = _UID_BASE + index
+        workdir = _resolve_workdir_root() / sandbox_id
+        await asyncio.to_thread(workdir.mkdir, parents=True, exist_ok=True)
+        rootfs_copy = workdir / "rootfs.ext4"
+        await asyncio.to_thread(sparse_copy, checkpoint_rootfs, rootfs_copy)
+
+        vm = FirecrackerVm(VmPaths(self._jailer_base, sandbox_id), uid=uid)
+        try:
+            await network.create_vm_network(index)
+            pid = await vm.spawn(
+                _resolve_jailer_bin(), _resolve_firecracker_bin(), network.netns_path(index), mem_mib, vcpus,
+            )
+            snap_in_chroot = await asyncio.to_thread(vm.place, snapshot_path, "snap.file")
+            mem_in_chroot = await asyncio.to_thread(vm.place, mem_file_path, "mem.file")
+            rootfs_in_chroot = await asyncio.to_thread(vm.place, rootfs_copy, "rootfs.ext4")
+            # Same chroot-relative-path requirement as fork(): the snapshot's device
+            # state still points at the checkpoint's frozen file from checkpoint time.
+            frozen_name = f"ckpt-{checkpoint_id}.ext4"
+            await asyncio.to_thread(vm.place, checkpoint_rootfs, frozen_name)
+            load_body: dict[str, Any] = {
+                "snapshot_path": snap_in_chroot,
+                "mem_backend": {"backend_type": "File", "backend_path": mem_in_chroot},
+                "resume_vm": False,
+            }
+            if _NET_ENABLED:
+                load_body["network_overrides"] = [{"iface_id": "eth0", "host_dev_name": network.TAP_NAME}]
+            await vm.api("PUT", "/snapshot/load", load_body, timeout=600)
+            await vm.api("PATCH", "/drives/rootfs", {"drive_id": "rootfs", "path_on_host": rootfs_in_chroot})
+            await vm.resume()
+            await self._wait_for_guest_agent(vm.paths.vsock_uds)
+        except Exception:
+            await self._force_kill_vm(vm)
+            await network.teardown_vm_network(index)
+            await asyncio.to_thread(shutil.rmtree, workdir, True)
+            raise
+
+        rec.pid = pid
+        rec.vm_index = index
+        self._set_state(rec, fc_store.RUNNING)
+
+        sandbox = _FirecrackerSandbox(
+            sandbox_id=sandbox_id, vm=vm, index=index, uid=uid, rootfs_path=rootfs_copy,
+        )
+        async with self._lock:
+            self._sandboxes[sandbox_id] = sandbox
+        return pid
 
     async def fork(self, checkpoint_id: str, new_sandbox_id: str) -> int | None:
         """Restore ``checkpoint_id`` into a brand-new, independent microVM.

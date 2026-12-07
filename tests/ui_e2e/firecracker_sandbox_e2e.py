@@ -94,6 +94,25 @@ async def _wait_for_port(port: int, timeout: float = 90.0) -> None:
     raise RuntimeError(f"Timed out waiting for 127.0.0.1:{port} to accept connections")
 
 
+async def _wait_for_agent_ready(backend_log: Path, timeout: float = 240.0) -> None:
+    """Wait for the runtime worker's ``agent_ready`` line in ``backend_log``.
+
+    Right after the UI port opens, the AgentServer's runtime worker may still
+    be mid bring-up (imports, extension install, warm-up) for tens of seconds
+    -- sending the chat message before then races the gateway's per-request
+    dispatch timeout and fails with an empty reply, regardless of whether the
+    sandbox/agent logic itself works. Polling for this line (already emitted
+    by ``jiuwenswarm.server.supervisor.runtime_supervisor``) avoids that race
+    without changing any gateway/supervisor timeout.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if backend_log.exists() and "agent_ready" in backend_log.read_text(encoding="utf-8", errors="ignore"):
+            return
+        await asyncio.sleep(1.0)
+    raise RuntimeError(f"Timed out waiting for agent_ready in {backend_log}")
+
+
 async def _launch_browser():
     playwright = await async_playwright().start()
     browser = await playwright.chromium.launch(
@@ -260,6 +279,7 @@ async def async_main() -> int:
             env=env, log_path=ui_log, cwd=REPO_ROOT,
         )
         await _wait_for_port(ui_port, timeout=60)
+        await _wait_for_agent_ready(backend_log, timeout=240)
 
         browser, playwright = await _launch_browser()
         page = await browser.new_page(viewport={"width": 1440, "height": 1200})

@@ -140,3 +140,4 @@ report/index.html
 .test-temp/
 jiuwenswarm/resources/.env.media-capability.lock
 /webui_workbench_v2.zip
+tests/ui_e2e/artifacts/firecracker_sandbox/

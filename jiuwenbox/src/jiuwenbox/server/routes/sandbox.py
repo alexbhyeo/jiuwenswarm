@@ -140,9 +140,15 @@ class CheckpointResponse(BaseModel):
     checkpoint_id: str
 
 
+class CheckpointRequest(BaseModel):
+    # False is the memory-releasing "persist" tier: the VM is killed after the
+    # snapshot and the sandbox moves to PERSISTED (resume_sandbox restores it).
+    resume_after: bool = True
+
+
 @router.post("/sandboxes/{sandbox_id}/checkpoint", response_model=CheckpointResponse)
-async def checkpoint_sandbox(sandbox_id: str):
-    checkpoint_id = await _mgr().checkpoint_sandbox(sandbox_id)
+async def checkpoint_sandbox(sandbox_id: str, request: CheckpointRequest = CheckpointRequest()):
+    checkpoint_id = await _mgr().checkpoint_sandbox(sandbox_id, resume_after=request.resume_after)
     return CheckpointResponse(checkpoint_id=checkpoint_id)
 
 
