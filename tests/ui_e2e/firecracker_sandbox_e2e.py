@@ -94,23 +94,30 @@ async def _wait_for_port(port: int, timeout: float = 90.0) -> None:
     raise RuntimeError(f"Timed out waiting for 127.0.0.1:{port} to accept connections")
 
 
+_AGENT_READY_MARKER = "runtime worker agent_ready pid="
+
+
 async def _wait_for_agent_ready(backend_log: Path, timeout: float = 240.0) -> None:
-    """Wait for the runtime worker's ``agent_ready`` line in ``backend_log``.
+    """Wait for the runtime worker's success line in ``backend_log``.
 
     Right after the UI port opens, the AgentServer's runtime worker may still
     be mid bring-up (imports, extension install, warm-up) for tens of seconds
     -- sending the chat message before then races the gateway's per-request
     dispatch timeout and fails with an empty reply, regardless of whether the
-    sandbox/agent logic itself works. Polling for this line (already emitted
-    by ``jiuwenswarm.server.supervisor.runtime_supervisor``) avoids that race
-    without changing any gateway/supervisor timeout.
+    sandbox/agent logic itself works. Polling for this exact phrase (logged by
+    ``jiuwenswarm.server.supervisor.runtime_supervisor`` only on a successful
+    bring-up) avoids that race without changing any gateway/supervisor
+    timeout. A bare ``"agent_ready"`` substring is NOT enough: routine
+    connection-status lines also log a field literally named
+    ``agent_ready=False`` while the worker is still warming up, which would
+    match immediately and defeat the wait.
     """
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if backend_log.exists() and "agent_ready" in backend_log.read_text(encoding="utf-8", errors="ignore"):
+        if backend_log.exists() and _AGENT_READY_MARKER in backend_log.read_text(encoding="utf-8", errors="ignore"):
             return
         await asyncio.sleep(1.0)
-    raise RuntimeError(f"Timed out waiting for agent_ready in {backend_log}")
+    raise RuntimeError(f"Timed out waiting for {_AGENT_READY_MARKER!r} in {backend_log}")
 
 
 async def _launch_browser():
@@ -279,7 +286,7 @@ async def async_main() -> int:
             env=env, log_path=ui_log, cwd=REPO_ROOT,
         )
         await _wait_for_port(ui_port, timeout=60)
-        await _wait_for_agent_ready(backend_log, timeout=240)
+        await _wait_for_agent_ready(backend_log, timeout=420)
 
         browser, playwright = await _launch_browser()
         page = await browser.new_page(viewport={"width": 1440, "height": 1200})
