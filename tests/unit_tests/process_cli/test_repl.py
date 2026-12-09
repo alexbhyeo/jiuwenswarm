@@ -48,6 +48,60 @@ def test_parser_enters_interactive_mode_without_prompt() -> None:
     assert args.output == "human"
 
 
+def test_prompt_interactive_rejects_a_positional_prompt(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(
+        main_module.sys,
+        "argv",
+        ["jiuwenswarm-process", "--prompt-interactive", "first", "second"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main_module.main()
+
+    assert exc.value.code == 2
+    assert "--prompt-interactive 不能与位置参数指令同时使用" in capsys.readouterr().err
+
+
+def test_prompt_interactive_rejects_machine_runs(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(
+        main_module.sys,
+        "argv",
+        ["jiuwenswarm-process", "--prompt-interactive", "first", "--run-json", "-"],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        main_module.main()
+
+    assert exc.value.code == 2
+    assert "--prompt-interactive 仅用于交互式 CLI" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_repl_sends_prompt_interactive_as_the_first_turn(monkeypatch) -> None:
+    typed = iter(("typed next", "/exit"))
+    calls: list[tuple[str, str | None]] = []
+
+    async def fake_read_prompt(_session) -> str:
+        return next(typed)
+
+    async def fake_run_worker(args, *, prompt: str, session_id: str | None, **_):
+        calls.append((prompt, session_id))
+        return 0, "runtime-session-1"
+
+    monkeypatch.setattr(repl, "_read_prompt", fake_read_prompt)
+    monkeypatch.setattr(repl, "_create_prompt_session", lambda: None)
+    monkeypatch.setattr(repl, "_run_worker", fake_run_worker)
+    monkeypatch.setattr(repl, "_resolve_configured_model_name", lambda: "model")
+
+    result = await repl.run_repl(_args(prompt_interactive="  seeded first  "))
+
+    assert result == 0
+    assert calls == [
+        ("seeded first", None),
+        ("typed next", "runtime-session-1"),
+    ]
+
+
 def test_forwarded_worker_stdio_is_forced_to_utf8(monkeypatch) -> None:
     calls: list[tuple[str, str]] = []
 

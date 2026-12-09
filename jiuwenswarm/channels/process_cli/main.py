@@ -165,6 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
             '  jiuwenswarm-process --list-sessions --search "项目名" --limit 20 --offset 0\n'
             "  jiuwenswarm-process --latest-session\n"
             '  jiuwenswarm-process "继续上一轮任务" --session "完整会话ID"\n'
+            '  jiuwenswarm-process --prompt-interactive "先检查项目结构"\n'
             "查询读取当前数据目录的 Process CLI 会话，不调用模型；"
             "--latest-session 的 stdout 仅输出完整会话 ID。"
         ),
@@ -176,6 +177,11 @@ def build_parser() -> argparse.ArgumentParser:
         "prompt",
         nargs="?",
         help="要执行的指令；省略后进入交互式 CLI。",
+    )
+    parser.add_argument(
+        "--prompt-interactive",
+        metavar="PROMPT",
+        help="进入交互式 CLI，并把 PROMPT 作为第一条指令发送；不能与位置参数指令同时使用。",
     )
     parser.add_argument(
         "--session", help="恢复完整会话 ID；可先用 --list-sessions 查询。"
@@ -321,6 +327,27 @@ def _activate_requested_cwd(
     args.cwd = str(target)
 
 
+def _validate_prompt_interactive(
+    args: argparse.Namespace,
+    parser: argparse.ArgumentParser,
+) -> None:
+    """``--prompt-interactive`` only seeds the interactive CLI's first turn."""
+    if args.prompt_interactive is None:
+        return
+    if not args.prompt_interactive.strip():
+        parser.error("--prompt-interactive 不能为空")
+    if args.prompt is not None:
+        parser.error("--prompt-interactive 不能与位置参数指令同时使用")
+    if (
+        args.run_json is not None
+        or args.run_jsonl
+        or args.query_json is not None
+        or args.list_sessions
+        or args.latest_session
+    ):
+        parser.error("--prompt-interactive 仅用于交互式 CLI")
+
+
 def _report_machine_failure(code: int, stderr: TextIO, log_path: Path | None) -> None:
     if code == 0:
         return
@@ -341,6 +368,7 @@ def _write_stderr(stream: TextIO, message: str) -> None:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    _validate_prompt_interactive(args, parser)
     if (
         args.list_sessions
         or args.latest_session

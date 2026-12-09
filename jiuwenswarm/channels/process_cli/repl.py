@@ -970,6 +970,8 @@ async def run_repl(args: argparse.Namespace) -> int:
         display_mode=_resolve_display_mode(args.mode, args.work_mode),
     )
     prompt_session = _create_prompt_session()
+    # --prompt-interactive: the first turn is the given text, as if typed.
+    pending_prompt = str(getattr(args, "prompt_interactive", None) or "").strip()
     ui.startup(
         model_name=state.model_name,
         mode=state.display_mode,
@@ -990,7 +992,10 @@ async def run_repl(args: argparse.Namespace) -> int:
             session_id=state.session_id,
         )
         try:
-            prompt = (await _read_prompt(prompt_session)).strip()
+            if pending_prompt:
+                prompt, pending_prompt = pending_prompt, ""
+            else:
+                prompt = (await _read_prompt(prompt_session)).strip()
         except asyncio.CancelledError:
             _clear_current_task_cancellation()
             ui.notice("已取消当前输入，可以继续输入。")
