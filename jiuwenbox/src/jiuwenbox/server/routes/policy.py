@@ -151,12 +151,17 @@ class UpdateTimeoutRequest(BaseModel):
     - ``idle_timeout`` accepts a positive number of seconds, or ``null`` /
       ``<= 0`` to disable reaping. Same normalization as
       :class:`TimeoutPolicy.idle_timeout`.
+    - ``idle_pause_timeout`` accepts a positive number of seconds, or ``null``
+      / ``<= 0`` to disable the pause tier. Must be strictly less than the
+      resulting ``idle_timeout``; same normalization as
+      :class:`TimeoutPolicy.idle_pause_timeout`.
     - ``idle_check_interval`` accepts a positive number of seconds. Passing
       ``null`` here is rejected (use the GET endpoint to learn the current
       value, or restart the server to fall back to the YAML default).
     """
 
     idle_timeout: float | None = Field(default=None)
+    idle_pause_timeout: float | None = Field(default=None)
     idle_check_interval: float | None = Field(default=None)
 
 
@@ -210,8 +215,9 @@ async def update_timeout(request: UpdateTimeoutRequest):
 
     applied = await mgr.update_timeout_policy(new_timeout)
     logger.info(
-        "timeout policy updated: idle_timeout=%s idle_check_interval=%s",
+        "timeout policy updated: idle_timeout=%s idle_pause_timeout=%s idle_check_interval=%s",
         applied.idle_timeout,
+        applied.idle_pause_timeout,
         applied.idle_check_interval,
     )
     return applied.model_dump(mode="json")

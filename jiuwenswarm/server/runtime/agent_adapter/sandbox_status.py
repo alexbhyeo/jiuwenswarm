@@ -33,20 +33,27 @@ should not borrow a sibling's dot. ``_session_has_tool_call`` additionally
 requires at least one ``chat.tool_call`` in the session's own history before
 it is considered to be using the matched sandbox at all.
 
-A session that *did* once run a tool is still not necessarily using the
-sandbox *now*: many sessions can share one project's isolation_key over the
-project's whole lifetime, and an old one-off session from hours ago having
-run a shell command once should not keep borrowing the live dot of whatever
-sandbox the project happens to be running today. ``_is_recently_active``
+The sandbox itself now carries a real tiered idle lifecycle (see
+``sysop_builder.create_sandbox_sysop_card``'s ``jiuwenbox-firecracker``
+branch and jiuwenbox's ``TimeoutPolicy``): idle past
+``_IDLE_PAUSE_AFTER_SECONDS`` it is paused (releasing CPU, keeping memory),
+and idle past ``_IDLE_RELEASE_AFTER_SECONDS`` it is fully deleted (releasing
+CPU and memory). But that idling is measured against the *sandbox's* last
+activity, not any one session's -- as long as the shared project sandbox
+keeps getting used by *some* session, it never goes idle, so a stale session
+from hours ago that happens to share the same isolation_key would otherwise
+keep showing that sandbox's live color forever, which is exactly the
+over-attribution bug this module exists to avoid. ``_is_recently_active``
 additionally requires the session's own last activity (``last_message_at``,
 falling back to ``last_user_message_at``/``created_at``) to be within
-``_RECENT_ACTIVITY_WINDOW_SECONDS`` of now -- older, effectively-dormant
-sessions are treated as persisted history and get no dot.
+``_IDLE_PAUSE_AFTER_SECONDS`` of now -- a session that hasn't itself been
+touched that recently gets no dot, regardless of the shared sandbox's
+current real phase.
 
 Only sessions whose sandbox is actually running the Firecracker microVM
 runtime (jiuwenbox ``"runtime": "firecracker"``) get a status; everything
 else (plain chat, bwrap/process jiuwenbox, unreachable sandboxes) is omitted
-from the result rather than forced into one of the three colors.
+from the result rather than forced into one of the colors below.
 """
 from __future__ import annotations
 
@@ -59,20 +66,26 @@ from typing import Any, Literal
 
 logger = logging.getLogger(__name__)
 
-MicrovmColor = Literal["green", "blue", "orange"]
+MicrovmColor = Literal["green", "blue", "orange", "gray"]
 
 _STATUS_TIMEOUT_SECONDS = 1.5
 
-# A session that hasn't produced any activity in this long is treated as
-# dormant/persisted history rather than something actively using the
-# project's current sandbox, even if it shares the same isolation_key and
-# has run a tool at some point in the past.
-_RECENT_ACTIVITY_WINDOW_SECONDS = 15 * 60
+# Idle-lifecycle thresholds wired into sysop_builder.create_sandbox_sysop_card
+# for jiuwenbox-firecracker sandboxes -- kept here, as named constants, so the
+# dot's assumptions and the actually-configured server policy can never
+# drift apart. Idle past _IDLE_PAUSE_AFTER_SECONDS: paused (CPU released,
+# memory kept). Idle past _IDLE_RELEASE_AFTER_SECONDS (measured from the same
+# last-activity timestamp, not from the pause): deleted (CPU + memory
+# released).
+_IDLE_PAUSE_AFTER_SECONDS = 15 * 60
+_IDLE_RELEASE_AFTER_SECONDS = 45 * 60
 
 _PHASE_TO_COLOR: dict[str, MicrovmColor] = {
     "ready": "green",
     "provisioning": "orange",
     "paused": "blue",
+    "stopped": "gray",
+    "deleting": "gray",
 }
 
 
@@ -105,12 +118,16 @@ def _is_recently_active(meta: dict[str, Any], *, now: float | None = None) -> bo
 
     Prefers ``last_message_at`` (updated on every message, either side);
     falls back to ``last_user_message_at`` then ``created_at`` for sessions
-    missing that field.
+    missing that field. Needed because the shared project sandbox's own
+    idling is measured against *its* last activity, not this session's -- a
+    session can be stale for hours while a sibling session keeps the sandbox
+    alive, and without this check the stale session would keep showing the
+    sandbox's live color forever.
     """
     last_activity = meta.get("last_message_at") or meta.get("last_user_message_at") or meta.get("created_at")
     if not isinstance(last_activity, (int, float)):
         return False
-    return (now if now is not None else time.time()) - last_activity <= _RECENT_ACTIVITY_WINDOW_SECONDS
+    return (now if now is not None else time.time()) - last_activity <= _IDLE_PAUSE_AFTER_SECONDS
 
 
 def _session_has_tool_call(session_id: str) -> bool:
@@ -181,6 +198,7 @@ def _cached_sandboxes() -> dict[str, tuple[str, str]]:
 
 
 def _fetch_one(base_url: str, sandbox_id: str) -> MicrovmColor | None:
+    import httpx
     from openjiuwen.extensions.sys_operation.sandbox.providers.jiuwenbox import (
         build_jiuwenbox_http_client,
     )
@@ -190,7 +208,16 @@ def _fetch_one(base_url: str, sandbox_id: str) -> MicrovmColor | None:
             resp = client.get(f"/api/v1/sandboxes/{sandbox_id}")
             resp.raise_for_status()
             data = resp.json()
-    except Exception as exc:  # noqa: BLE001 - best-effort status, never fail the caller
+    except httpx.HTTPStatusError as exc:
+        # A confirmed 404 means jiuwenbox has purged the sandbox (the idle
+        # reaper's delete tier, or a manual delete) -- our own registry still
+        # names this sandbox_id as "the" one for this project, so report it
+        # as released rather than omitting the dot entirely.
+        if exc.response is not None and exc.response.status_code == 404:
+            return "gray"
+        logger.debug("[sandbox_status] sandbox %s status fetch failed: %s", sandbox_id, exc)
+        return None
+    except Exception as exc:  # noqa: BLE001 - transient/network issue, never fail the caller
         logger.debug("[sandbox_status] sandbox %s status fetch failed: %s", sandbox_id, exc)
         return None
     if data.get("runtime") != "firecracker":

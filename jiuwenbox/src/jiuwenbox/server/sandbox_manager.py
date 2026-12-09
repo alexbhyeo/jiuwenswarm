@@ -352,9 +352,10 @@ class SandboxManager:
         Reads ``self.policy.timeout``; if ``idle_timeout`` is ``None`` or
         ``<= 0`` (the default), the feature is disabled and this method is
         a no-op. Otherwise a single asyncio task runs forever in the
-        background polling every ``idle_check_interval`` seconds and
-        deletes any sandbox whose ``last_active_at`` is older than
-        ``idle_timeout``.
+        background polling every ``idle_check_interval`` seconds, pausing
+        (if ``idle_pause_timeout`` is configured and the runtime supports
+        it) then deleting any sandbox whose ``last_active_at`` is older than
+        the respective threshold -- see :meth:`_idle_reaper_loop`.
 
         Must be called from inside the running event loop (e.g. the
         FastAPI lifespan startup hook). Safe to call multiple times --
@@ -377,14 +378,16 @@ class SandboxManager:
         self._idle_reaper_task = loop.create_task(
             self._idle_reaper_loop(
                 idle_timeout=timeout_cfg.idle_timeout,
+                idle_pause_timeout=timeout_cfg.idle_pause_timeout,
                 check_interval=timeout_cfg.idle_check_interval,
                 stop_event=self._idle_reaper_stop,
             ),
             name="jiuwenbox-idle-reaper",
         )
         logger.info(
-            "idle reaper started: idle_timeout=%.1fs check_interval=%.1fs",
+            "idle reaper started: idle_timeout=%.1fs idle_pause_timeout=%s check_interval=%.1fs",
             timeout_cfg.idle_timeout,
+            timeout_cfg.idle_pause_timeout,
             timeout_cfg.idle_check_interval,
         )
 
@@ -445,17 +448,33 @@ class SandboxManager:
         self,
         *,
         idle_timeout: float,
+        idle_pause_timeout: float | None,
         check_interval: float,
         stop_event: asyncio.Event,
     ) -> None:
-        """Per-``check_interval`` poll: delete sandboxes idle longer than
-        ``idle_timeout``.
+        """Per-``check_interval`` poll: tiered idle eviction.
 
-        Idleness is measured against ``last_active_at`` (in-memory only),
-        falling back to ``started_at`` / ``created_at`` for sandboxes that
-        somehow have no recorded activity yet. ``DELETING`` / ``STOPPED``
-        sandboxes are skipped because they are either already on the way
-        out or carry no live daemon to reap. Per-sandbox failures are
+        Idleness is measured against ``last_active_at`` (in-memory only, set
+        on real exec/file-IO activity -- pausing a sandbox does **not**
+        refresh it, see :meth:`pause_sandbox`, so both tiers below share one
+        timeline), falling back to ``started_at`` / ``created_at`` for
+        sandboxes that somehow have no recorded activity yet.
+
+        Two tiers, both measured from that same timeline:
+
+        - ``READY`` sandboxes idle past ``idle_pause_timeout`` (when
+          configured, and the runtime exposes a ``pause`` capability --
+          currently only Firecracker) are paused instead of deleted: this
+          frees the vCPU but keeps memory resident. Runtimes without pause
+          support, or no ``idle_pause_timeout`` configured, fall through to
+          the delete tier below -- the original single-tier behavior.
+        - ``READY`` *or* ``PAUSED`` sandboxes idle past ``idle_timeout`` are
+          deleted, regardless of whether the pause above actually fired or
+          the sandbox was paused manually via the API.
+
+        ``PROVISIONING`` sandboxes are skipped (still spinning up, an idle
+        judgment would be bogus); ``DELETING``/``STOPPED``/``ERROR`` sandboxes
+        are skipped (no live daemon to act on). Per-sandbox failures are
         swallowed (logged with stack trace) so a single broken sandbox
         cannot stall the entire reaper.
         """
@@ -468,34 +487,67 @@ class SandboxManager:
                 pass
 
             now = datetime.now(timezone.utc)
-            cutoff = now.timestamp() - idle_timeout
+            delete_cutoff = now.timestamp() - idle_timeout
+            pause_cutoff = (
+                now.timestamp() - idle_pause_timeout
+                if idle_pause_timeout is not None
+                else None
+            )
             async with self._lock:
-                expired_ids: list[str] = []
+                to_pause: list[str] = []
+                to_delete: list[str] = []
                 for sid, ref in self._sandboxes.items():
-                    # Only consider READY sandboxes: PROVISIONING is still
-                    # spinning up its bwrap / daemon (user code hasn't had a
-                    # chance to touch it yet, so an idle judgment would be
-                    # bogus); DELETING/STOPPED/ERROR have no live daemon to
-                    # reap.
-                    if ref.phase != SandboxPhase.READY:
+                    if ref.phase not in (SandboxPhase.READY, SandboxPhase.PAUSED):
                         continue
                     reference_ts = ref.last_active_at or ref.started_at or ref.created_at
                     # Naive values are local wall time (same as created_at).
                     # astimezone() converts those, and older UTC values, to UTC.
-                    reference_ts = reference_ts.astimezone(timezone.utc)
-                    if reference_ts.timestamp() < cutoff:
-                        expired_ids.append(sid)
+                    elapsed_ts = reference_ts.astimezone(timezone.utc).timestamp()
+                    if ref.phase == SandboxPhase.PAUSED:
+                        if elapsed_ts < delete_cutoff:
+                            to_delete.append(sid)
+                        continue
+                    # ref.phase == SandboxPhase.READY
+                    if (
+                        pause_cutoff is not None
+                        and elapsed_ts < pause_cutoff
+                        and getattr(self._runtime_for(ref), "pause", None) is not None
+                    ):
+                        to_pause.append(sid)
+                    elif elapsed_ts < delete_cutoff:
+                        to_delete.append(sid)
 
-            if not expired_ids:
-                continue
+            if to_pause:
+                logger.info(
+                    "idle reaper: pausing %d sandbox(es) idle > %.1fs: %s",
+                    len(to_pause),
+                    idle_pause_timeout,
+                    to_pause,
+                )
+            for sid in to_pause:
+                try:
+                    self.audit.log(
+                        AuditEventType.SANDBOX_PAUSED,
+                        sid,
+                        reason="idle_pause_timeout",
+                        idle_pause_timeout_seconds=idle_pause_timeout,
+                    )
+                    await self.pause_sandbox(sid)
+                except (SandboxNotFoundError, SandboxStateError):
+                    # Raced with a concurrent state change (external pause,
+                    # delete, resume, ...) -- not actionable, skip.
+                    continue
+                except Exception:  # noqa: BLE001
+                    logger.exception("idle reaper: pause_sandbox(%s) failed", sid)
 
-            logger.info(
-                "idle reaper: deleting %d sandbox(es) idle > %.1fs: %s",
-                len(expired_ids),
-                idle_timeout,
-                expired_ids,
-            )
-            for sid in expired_ids:
+            if to_delete:
+                logger.info(
+                    "idle reaper: deleting %d sandbox(es) idle > %.1fs: %s",
+                    len(to_delete),
+                    idle_timeout,
+                    to_delete,
+                )
+            for sid in to_delete:
                 try:
                     self.audit.log(
                         AuditEventType.SANDBOX_DELETED,

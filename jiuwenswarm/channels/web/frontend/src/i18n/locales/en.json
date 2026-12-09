@@ -5565,7 +5565,8 @@
     "microvmStatus": {
       "green": "MicroVM ready",
       "orange": "MicroVM booting",
-      "blue": "MicroVM paused"
+      "blue": "MicroVM paused (idle)",
+      "gray": "MicroVM released (idle)"
     },
     "moreActions": "More actions",
     "cronJobs": "Cron Jobs",

@@ -675,6 +675,10 @@
   background: var(--color-feedback-info);
 }
 
+.conversation-list-item__microvm-status-dot[data-variant="gray"] {
+  background: var(--color-text-tertiary);
+}
+
 .conversation-list-item__status-error {
   width: 14px;
   height: 14px;

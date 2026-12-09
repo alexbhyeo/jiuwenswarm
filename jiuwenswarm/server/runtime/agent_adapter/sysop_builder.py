@@ -1113,6 +1113,22 @@ def create_sandbox_sysop_card(
             extra_params["fallback_on_failure"] = False
             sandbox_type = "jiuwenbox"
 
+            # Tiered idle lifecycle for Firecracker microVMs (product behavior,
+            # not a caller-configurable knob -- overrides whatever idle_ttl_seconds
+            # was passed in): idle past _IDLE_PAUSE_AFTER_SECONDS pauses the
+            # sandbox (releases CPU, keeps memory); idle past
+            # _IDLE_RELEASE_AFTER_SECONDS (same last-activity clock, not
+            # restarted by pause) deletes it (releases CPU + memory). Kept in
+            # sync with the status dot's own color thresholds in
+            # sandbox_status.py so the dot and the actual policy never drift.
+            from jiuwenswarm.server.runtime.agent_adapter.sandbox_status import (
+                _IDLE_PAUSE_AFTER_SECONDS,
+                _IDLE_RELEASE_AFTER_SECONDS,
+            )
+
+            idle_ttl_seconds = _IDLE_RELEASE_AFTER_SECONDS
+            extra_params["idle_pause_timeout"] = _IDLE_PAUSE_AFTER_SECONDS
+
         if idle_check_interval is not None:
             extra_params["idle_check_interval"] = idle_check_interval
 

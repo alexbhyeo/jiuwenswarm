@@ -17,6 +17,9 @@ generated: true
 | [deploy/yuanrong](#module-deploy-yuanrong) |
 | [docs](#module-docs) |
 | [gateway/channel_manager/web](#module-gateway-channel_manager-web) |
+| [jiuwenbox/src/jiuwenbox/configs](#module-jiuwenbox-src-jiuwenbox-configs) |
+| [jiuwenbox/src/jiuwenbox/models](#module-jiuwenbox-src-jiuwenbox-models) |
+| [jiuwenbox/src/jiuwenbox/server](#module-jiuwenbox-src-jiuwenbox-server) |
 | [jiuwenbox/src/jiuwenbox/server/runtime](#module-jiuwenbox-src-jiuwenbox-server-runtime) |
 | [jiuwenswarm](#module-jiuwenswarm) |
 | [jiuwenswarm/agents/harness](#module-jiuwenswarm-agents-harness) |
@@ -35,6 +38,7 @@ generated: true
 | [jiuwenswarm/channels/web/frontend](#module-jiuwenswarm-channels-web-frontend) |
 | [jiuwenswarm/channels/web/frontend/src/features/settings](#module-jiuwenswarm-channels-web-frontend-src-features-settings) |
 | [jiuwenswarm/channels/web/frontend/src/features/trajectory](#module-jiuwenswarm-channels-web-frontend-src-features-trajectory) |
+| [jiuwenswarm/channels/web/frontend/src/i18n/locales](#module-jiuwenswarm-channels-web-frontend-src-i18n-locales) |
 | [jiuwenswarm/channels/web/frontend/src/multi-session/sidebar](#module-jiuwenswarm-channels-web-frontend-src-multi-session-sidebar) |
 | [jiuwenswarm/common](#module-jiuwenswarm-common) |
 | [jiuwenswarm/common/config_panel](#module-jiuwenswarm-common-config_panel) |
@@ -84,6 +88,30 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261031_1139_gateway-session-e2a](F_20261031_1139_gateway-session-e2a.md) | F | Web 会话管理统一经 E2A 交由 Server 执行 | ruiqiang2 | 无独立 D：用户确认的 Gateway 解耦任务 4.1，沿用 develop 个人版现有链路，无独立设计编号。 |
+
+<a id="module-jiuwenbox-src-jiuwenbox-configs"></a>
+
+## jiuwenbox/src/jiuwenbox/configs
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261209_1041_sandbox-idle-lifecycle](F_20261209_1041_sandbox-idle-lifecycle.md) | F | Firecracker microVM 分级空闲生命周期（暂停/释放）与状态点扩展 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
+
+<a id="module-jiuwenbox-src-jiuwenbox-models"></a>
+
+## jiuwenbox/src/jiuwenbox/models
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261209_1041_sandbox-idle-lifecycle](F_20261209_1041_sandbox-idle-lifecycle.md) | F | Firecracker microVM 分级空闲生命周期（暂停/释放）与状态点扩展 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
+
+<a id="module-jiuwenbox-src-jiuwenbox-server"></a>
+
+## jiuwenbox/src/jiuwenbox/server
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261209_1041_sandbox-idle-lifecycle](F_20261209_1041_sandbox-idle-lifecycle.md) | F | Firecracker microVM 分级空闲生命周期（暂停/释放）与状态点扩展 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
 
 <a id="module-jiuwenbox-src-jiuwenbox-server-runtime"></a>
 
@@ -247,6 +275,14 @@ generated: true
 |---|---|---|---|---|
 | [F_20261112_1120_goal-assessment-view](F_20261112_1120_goal-assessment-view.md) | F | Goal 评估轨迹独立展示与回放隔离 | alan_cheng | agent-core:D-20261112-1120-goal-assessment-isolation（非本仓或待定位） |
 
+<a id="module-jiuwenswarm-channels-web-frontend-src-i18n-locales"></a>
+
+## jiuwenswarm/channels/web/frontend/src/i18n/locales
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261209_1041_sandbox-idle-lifecycle](F_20261209_1041_sandbox-idle-lifecycle.md) | F | Firecracker microVM 分级空闲生命周期（暂停/释放）与状态点扩展 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
+
 <a id="module-jiuwenswarm-channels-web-frontend-src-multi-session-sidebar"></a>
 
 ## jiuwenswarm/channels/web/frontend/src/multi-session/sidebar
@@ -254,6 +290,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261208_1555_microvm-status-dot](F_20261208_1555_microvm-status-dot.md) | F | 会话侧栏 MicroVM 状态指示点 | alexbhyeo | 无独立 D：直接在本次实施前于对话中与用户确认范围（哪些会话、三色含义），未形成独立 D 文档。 |
+| [F_20261209_1041_sandbox-idle-lifecycle](F_20261209_1041_sandbox-idle-lifecycle.md) | F | Firecracker microVM 分级空闲生命周期（暂停/释放）与状态点扩展 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
 
 <a id="module-jiuwenswarm-common"></a>
 
@@ -425,6 +462,7 @@ generated: true
 | [F_20261111_1755_team-leader-goal](F_20261111_1755_team-leader-goal.md) | F | 调度模式领导目标驱动设置实施与验证 | alan_cheng | [D-20261111-1722-team-goal-config](../designs/active/D-20261111-1722-team-goal-config/design.md) |
 | [F_20261123_1420_firecracker-runtime-adapter](F_20261123_1420_firecracker-runtime-adapter.md) | F | Firecracker per-session microVM 运行时适配器实现与验证 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
 | [F_20261208_1555_microvm-status-dot](F_20261208_1555_microvm-status-dot.md) | F | 会话侧栏 MicroVM 状态指示点 | alexbhyeo | 无独立 D：直接在本次实施前于对话中与用户确认范围（哪些会话、三色含义），未形成独立 D 文档。 |
+| [F_20261209_1041_sandbox-idle-lifecycle](F_20261209_1041_sandbox-idle-lifecycle.md) | F | Firecracker microVM 分级空闲生命周期（暂停/释放）与状态点扩展 | alexbhyeo | [D-20261123-1054-firecracker-microvm-per-session](../designs/proposals/D-20261123-1054-firecracker-microvm-per-session/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-gateway_adapter"></a>
 

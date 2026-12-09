@@ -30,6 +30,11 @@ author_email: yeo.boon.hong@huawei.com
 
 # 会话侧栏 MicroVM 状态指示点
 
+> **后续更新**：本文档"过度着色修复二"里引入的 `_is_recently_active`（15 分钟活跃窗口）已在
+> `F_20261209_1041_sandbox-idle-lifecycle.md` 中被移除——该窗口此后变成了真实的服务端空闲暂停阈值
+> （`_IDLE_PAUSE_AFTER_SECONDS`），陈旧会话不再被隐藏，而是如实显示沙箱的真实状态（蓝/灰）。三色体系
+> 本身也扩展为四色（新增灰色"已释放"）。详见该文档。
+
 ## 元信息
 
 | 项 | 值 |

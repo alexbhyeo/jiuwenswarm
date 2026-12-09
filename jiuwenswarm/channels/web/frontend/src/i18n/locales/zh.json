@@ -5562,7 +5562,8 @@
     "microvmStatus": {
       "green": "MicroVM 已就绪",
       "orange": "MicroVM 启动中",
-      "blue": "MicroVM 已暂停"
+      "blue": "MicroVM 已暂停（空闲）",
+      "gray": "MicroVM 已释放（空闲）"
     },
     "moreActions": "更多操作",
     "cronJobs": "定时任务",

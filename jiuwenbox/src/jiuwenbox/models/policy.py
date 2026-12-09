@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from jiuwenbox.supervisor.daemon_ipc import SANDBOX_IP_ENV
 
@@ -703,22 +703,32 @@ class TimeoutPolicy(BaseModel):
 
     Fields:
         idle_timeout: 沙箱最大空闲时长 (秒). ``None`` 或 ``<= 0`` 表示禁用淘汰
-            (默认禁用, 与未配置 timeout 字段时行为完全一致)。
+            (默认禁用, 与未配置 timeout 字段时行为完全一致)。空闲判断以
+            ``last_active_at``(exec / file IO 等真实活动)为准, pause 本身不会
+            刷新该时间戳, 因此 ``idle_pause_timeout`` 与 ``idle_timeout`` 共用
+            同一条时间线, 可以线性叠加理解(先到 pause 阈值、再到 delete 阈值)。
+        idle_pause_timeout: 沙箱空闲达到此时长 (秒) 后, 若其 runtime 支持
+            pause(目前仅 Firecracker), 先暂停而非直接淘汰 (暂停不释放内存,
+            仅释放 vCPU)。``None`` 或 ``<= 0`` 表示禁用这一级, 行为退化为仅有
+            ``idle_timeout`` 的单级淘汰(不支持 pause 的 runtime 效果相同)。
+            配置两者时必须 ``idle_pause_timeout < idle_timeout``。
         idle_check_interval: reaper 轮询间隔 (秒). 必须 ``> 0``。
     """
 
     model_config = ConfigDict(extra="forbid")
 
     idle_timeout: float | None = None
+    idle_pause_timeout: float | None = None
     idle_check_interval: float = 60.0
 
-    @field_validator("idle_timeout", mode="before")
+    @field_validator("idle_timeout", "idle_pause_timeout", mode="before")
     @classmethod
-    def normalize_idle_timeout(cls, value: object) -> float | None:
+    def normalize_idle_timeout(cls, value: object, info: ValidationInfo) -> float | None:
+        field_name = info.field_name
         if value is None:
             return None
         if isinstance(value, bool):
-            raise ValueError("idle_timeout must be a number, not a boolean")
+            raise ValueError(f"{field_name} must be a number, not a boolean")
         if isinstance(value, (int, float)):
             number = float(value)
         elif isinstance(value, str):
@@ -729,17 +739,37 @@ class TimeoutPolicy(BaseModel):
                 number = float(text)
             except ValueError as exc:
                 raise ValueError(
-                    f"idle_timeout must parse as a number of seconds, got {value!r}"
+                    f"{field_name} must parse as a number of seconds, got {value!r}"
                 ) from exc
         else:
             raise ValueError(
-                f"idle_timeout must be number or string, got {type(value).__name__}"
+                f"{field_name} must be number or string, got {type(value).__name__}"
             )
         if number <= 0:
             # Treat 0 / negative as "disabled" so users can flip the feature
             # off without removing the whole key from their YAML.
             return None
         return number
+
+    @model_validator(mode="after")
+    def _check_pause_before_delete(self) -> "TimeoutPolicy":
+        if self.idle_pause_timeout is None:
+            return self
+        if self.idle_timeout is None:
+            # The reaper only starts when idle_timeout is configured (see
+            # SandboxManager.start_idle_reaper); a pause-only config would
+            # silently never run.
+            raise ValueError(
+                "idle_pause_timeout requires idle_timeout to also be set "
+                "(the reaper does not start on idle_pause_timeout alone)"
+            )
+        if self.idle_pause_timeout >= self.idle_timeout:
+            raise ValueError(
+                "idle_pause_timeout must be strictly less than idle_timeout "
+                f"(got idle_pause_timeout={self.idle_pause_timeout}, "
+                f"idle_timeout={self.idle_timeout})"
+            )
+        return self
 
     @field_validator("idle_check_interval", mode="before")
     @classmethod

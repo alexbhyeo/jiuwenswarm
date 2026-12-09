@@ -1,6 +1,7 @@
 """MicroVM status aggregation for the web sidebar's status dot."""
 from __future__ import annotations
 
+import httpx
 import pytest
 
 from jiuwenswarm.server.runtime.agent_adapter import sandbox_status
@@ -153,10 +154,27 @@ async def test_session_without_tool_call_is_ignored_despite_matching_isolation_k
     assert status == {"active": "green"}
 
 
+async def test_recently_active_session_reports_real_tiered_state(monkeypatch):
+    """A session that was itself recently active truthfully shows the
+    sandbox's real tiered-idle state (paused -> blue) rather than green,
+    since idling into blue/gray is now the product behavior for a session
+    that is really the one going idle."""
+    _patch_cached_sandboxes(monkeypatch, {"iso-1": ("http://box", "sb-1")})
+    _patch_isolation_keys(monkeypatch, {"s1": "iso-1"})
+    _patch_fetch(monkeypatch, {"sb-1": "blue"})
+
+    status = await sandbox_status.get_microvm_status(["s1"])
+
+    assert status == {"s1": "blue"}
+
+
 async def test_stale_session_is_ignored_despite_matching_isolation_key_and_tool_call(monkeypatch):
-    """An old session that ran a tool once, hours ago, should not keep
-    borrowing the live dot of whatever sandbox the project is running today
-    just because it shares the project's isolation_key."""
+    """A project's sandbox only goes idle against its *own* last activity --
+    as long as some sibling session keeps using it, the sandbox stays green
+    (or blue/gray) forever. An old session that ran a tool once, hours ago,
+    must not keep borrowing that live color just because it shares the
+    project's isolation_key; it should show no dot once it is itself stale,
+    regardless of the shared sandbox's current real phase."""
     _patch_cached_sandboxes(monkeypatch, {"iso-1": ("http://box", "sb-1")})
     _patch_isolation_keys(monkeypatch, {"fresh": "iso-1", "stale": "iso-1"})
     _patch_recently_active(monkeypatch, {"fresh"})
@@ -176,7 +194,7 @@ def test_is_recently_active_true_within_window(monkeypatch):
 
 def test_is_recently_active_false_outside_window(monkeypatch):
     now = 1_000_000.0
-    meta = {"last_message_at": now - sandbox_status._RECENT_ACTIVITY_WINDOW_SECONDS - 1}
+    meta = {"last_message_at": now - sandbox_status._IDLE_PAUSE_AFTER_SECONDS - 1}
 
     assert _real_is_recently_active(meta, now=now) is False
 
@@ -232,19 +250,26 @@ def test_session_has_tool_call_false_without_any_tool_call(monkeypatch, tmp_path
 
 
 class _FakeJiuwenboxResponse:
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict | None, status_code: int = 200) -> None:
         self._payload = payload
+        self.status_code = status_code
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status_code >= 400:
+            request = httpx.Request("GET", "http://box")
+            response = httpx.Response(self.status_code, request=request)
+            raise httpx.HTTPStatusError(
+                f"status {self.status_code}", request=request, response=response
+            )
 
     def json(self) -> dict:
-        return self._payload
+        return self._payload or {}
 
 
 class _FakeJiuwenboxClient:
-    def __init__(self, payload: dict | None) -> None:
+    def __init__(self, payload: dict | None, status_code: int = 200) -> None:
         self._payload = payload
+        self._status_code = status_code
 
     def __enter__(self) -> "_FakeJiuwenboxClient":
         return self
@@ -253,18 +278,18 @@ class _FakeJiuwenboxClient:
         return None
 
     def get(self, path: str) -> _FakeJiuwenboxResponse:
-        if self._payload is None:
+        if self._payload is None and self._status_code == 200:
             raise ConnectionError("unreachable")
-        return _FakeJiuwenboxResponse(self._payload)
+        return _FakeJiuwenboxResponse(self._payload, self._status_code)
 
 
-def _patch_http_client(monkeypatch, payload: dict | None) -> None:
+def _patch_http_client(monkeypatch, payload: dict | None, status_code: int = 200) -> None:
     import openjiuwen.extensions.sys_operation.sandbox.providers.jiuwenbox as jiuwenbox_mod
 
     monkeypatch.setattr(
         jiuwenbox_mod,
         "build_jiuwenbox_http_client",
-        lambda base_url, timeout_seconds=None: _FakeJiuwenboxClient(payload),
+        lambda base_url, timeout_seconds=None: _FakeJiuwenboxClient(payload, status_code),
     )
 
 
@@ -272,6 +297,12 @@ def test_fetch_one_ready_firecracker_maps_to_green(monkeypatch):
     _patch_http_client(monkeypatch, {"runtime": "firecracker", "phase": "ready"})
 
     assert sandbox_status._fetch_one("http://box", "sb-1") == "green"
+
+
+def test_fetch_one_stopped_or_deleting_firecracker_maps_to_gray(monkeypatch):
+    _patch_http_client(monkeypatch, {"runtime": "firecracker", "phase": "stopped"})
+
+    assert sandbox_status._fetch_one("http://box", "sb-1") == "gray"
 
 
 def test_fetch_one_non_firecracker_runtime_has_no_color(monkeypatch):
@@ -282,6 +313,23 @@ def test_fetch_one_non_firecracker_runtime_has_no_color(monkeypatch):
 
 def test_fetch_one_unreachable_sandbox_has_no_color(monkeypatch):
     _patch_http_client(monkeypatch, None)
+
+    assert sandbox_status._fetch_one("http://box", "sb-1") is None
+
+
+def test_fetch_one_confirmed_404_maps_to_gray(monkeypatch):
+    """jiuwenbox purges state on delete -- a confirmed 404 means the idle
+    reaper's delete tier (or a manual delete) already released the sandbox,
+    so report it as released rather than omitting the dot entirely."""
+    _patch_http_client(monkeypatch, {}, status_code=404)
+
+    assert sandbox_status._fetch_one("http://box", "sb-1") == "gray"
+
+
+def test_fetch_one_other_http_error_has_no_color(monkeypatch):
+    """A non-404 HTTP error (5xx, etc.) is a transient blip, not a confirmed
+    release -- it must not be misreported as "released"."""
+    _patch_http_client(monkeypatch, {}, status_code=500)
 
     assert sandbox_status._fetch_one("http://box", "sb-1") is None
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { projectRegistryClient } from '../../features/workspace/projectRegistryClient';
 
-export type MicrovmColor = 'green' | 'blue' | 'orange';
+export type MicrovmColor = 'green' | 'blue' | 'orange' | 'gray';
 
 const POLL_INTERVAL_MS = 7000;
 
@@ -9,7 +9,7 @@ const POLL_INTERVAL_MS = 7000;
  * Polls `project.get_microvm_status` for the given session ids and returns a
  * `session_id -> color` map. Sessions with no Firecracker sandbox (or one the
  * backend couldn't reach) are simply absent from the result, not forced into
- * one of the three colors.
+ * one of the colors.
  */
 export function useMicrovmStatus(sessionIds: string[]): Record<string, MicrovmColor> {
   const [status, setStatus] = useState<Record<string, MicrovmColor>>({});
