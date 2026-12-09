@@ -923,6 +923,31 @@ def _entry_custom_id(
     return _sandbox_isolation_custom_id(project_dir)
 
 
+def _build_sandbox_status_lifecycle_hook(isolation_key: str, base_url: str):
+    """jiuwenbox lifecycle_hook that persists the sandbox record on creation.
+
+    The jiuwenbox provider's own ``shared_key -> sandbox_id`` cache lives only
+    in this Worker process's memory, invisible to the Front process that
+    serves ``project.get_microvm_status`` -- see
+    ``jiuwenswarm.server.runtime.agent_adapter.sandbox_status`` for why this
+    hook exists and how the record is read back.
+    """
+
+    def _on_event(event_name: str, context: dict) -> None:
+        if event_name != "after_create":
+            return
+        sandbox_id = context.get("sandbox_id")
+        if not isinstance(sandbox_id, str) or not sandbox_id:
+            return
+        from jiuwenswarm.server.runtime.agent_adapter.sandbox_status import (
+            record_sandbox_created,
+        )
+
+        record_sandbox_created(isolation_key, base_url, sandbox_id)
+
+    return _on_event
+
+
 def create_sandbox_sysop_card(
     sandbox_url: str,
     sandbox_type: str,
@@ -1151,6 +1176,32 @@ def create_sandbox_sysop_card(
     except Exception as exc:  # noqa: BLE001
         logger.warning("[sysop_builder] create sandbox sysop card failed: %s", exc)
         return None
+
+
+def attach_sandbox_status_lifecycle_hook(card: SysOperationCard | None) -> None:
+    """Wire the microVM status lifecycle_hook onto an already-built card.
+
+    Deliberately separate from ``create_sandbox_sysop_card``: that builder is
+    shared with team-member spec construction (``assembly.py``,
+    ``remote_member_bootstrap.py``), whose ``SysOperationCard`` must survive a
+    JSON round-trip (serialized for distribution) -- a raw callable in
+    ``extra_params`` breaks that. This is only safe to call for a card that
+    stays in-process for the lifetime of the session that built it, e.g. from
+    ``_create_sandbox_sys_operation`` in ``interface_deep.py``.
+    """
+    if card is None or card.mode != OperationMode.SANDBOX:
+        return
+    launcher_config = card.gateway_config.launcher_config
+    if str(getattr(launcher_config, "sandbox_type", "")).strip().lower() != "jiuwenbox":
+        return
+    isolation_key = card.gateway_config.isolation.custom_id
+    base_url = launcher_config.base_url
+    if not isolation_key or not base_url:
+        return
+    extra_params = launcher_config.extra_params
+    if not isinstance(extra_params, dict):
+        return
+    extra_params["lifecycle_hook"] = _build_sandbox_status_lifecycle_hook(isolation_key, base_url)
 
 
 def create_local_sysop_card() -> SysOperationCard:

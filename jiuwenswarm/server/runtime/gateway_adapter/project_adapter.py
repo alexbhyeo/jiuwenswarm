@@ -1267,6 +1267,7 @@ class ProjectAdapter(GatewayAdapter):
             ReqMethod.PROJECT_INFO.value,
             ReqMethod.PROJECT_PINNED_SESSIONS.value,
             ReqMethod.PROJECT_GET_SESSIONS.value,
+            ReqMethod.PROJECT_GET_MICROVM_STATUS.value,
             ReqMethod.PROJECT_GET_CRON_SESSIONS.value,
             ReqMethod.PROJECT_CRON_RESOLVE_BINDING.value,
             ReqMethod.PROJECT_LIFECYCLE.value,
@@ -1296,7 +1297,7 @@ class ProjectAdapter(GatewayAdapter):
         params = _request_params(request)
         if method not in {ReqMethod.PROJECT_LIST, ReqMethod.PROJECT_INFO, ReqMethod.PROJECT_PINNED_SESSIONS,
                           ReqMethod.PROJECT_GET_SESSIONS, ReqMethod.PROJECT_GET_CRON_SESSIONS,
-                          ReqMethod.PROJECT_LIFECYCLE}:
+                          ReqMethod.PROJECT_LIFECYCLE, ReqMethod.PROJECT_GET_MICROVM_STATUS}:
             from jiuwenswarm.server.runtime.session.lifecycle import guard
             try:
                 guard(project_id=str(params.get("project_id") or ""))
@@ -1405,6 +1406,16 @@ class ProjectAdapter(GatewayAdapter):
                 request, "project.get_sessions", _load_project_sessions,
                 params, request.user_id,
             )
+        if method == ReqMethod.PROJECT_GET_MICROVM_STATUS:
+            from jiuwenswarm.server.runtime.agent_adapter.sandbox_status import get_microvm_status
+
+            session_ids = [str(sid) for sid in (params.get("session_ids") or []) if sid]
+            try:
+                status = await get_microvm_status(session_ids)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[ProjectAdapter] project.get_microvm_status failed: %s", exc)
+                return build_error_response(request, str(exc), code="INTERNAL_ERROR")
+            return _ok_response(request, {"status": status})
         if method == ReqMethod.PROJECT_GET_CRON_SESSIONS:
             return await _run_threaded(
                 request, "project.get_cron_sessions", _load_project_cron_sessions,

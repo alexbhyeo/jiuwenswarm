@@ -223,6 +223,10 @@ _ensure_protocol_member(EventType, "CLIENT_ATTACHMENTS_CHANGED", "client.attachm
 _ensure_req_method("VOICE_SESSION_RECEIPTS", "voice.session.receipts")
 _ensure_req_method("VOICE_TASK_PENDING_INTERRUPT", "voice.task.pending_interrupt")
 
+# Sidebar MicroVM status dot: batched Firecracker sandbox status per session.
+# The pinned protocol package does not define this member yet.
+_ensure_req_method("PROJECT_GET_MICROVM_STATUS", "project.get_microvm_status")
+
 _TEAM_CONTROL_REQ_METHODS = (
     ("TEAM_CREATE", "team.create"),
     ("TEAM_GET", "team.get"),

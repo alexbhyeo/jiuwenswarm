@@ -5559,6 +5559,11 @@
     "collapse": "折叠显示",
     "waitingReply": "等待确认",
     "completedUnread": "后台任务已完成",
+    "microvmStatus": {
+      "green": "MicroVM 已就绪",
+      "orange": "MicroVM 启动中",
+      "blue": "MicroVM 已暂停"
+    },
     "moreActions": "更多操作",
     "cronJobs": "定时任务",
     "delete": "删除",

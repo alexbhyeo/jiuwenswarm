@@ -655,6 +655,26 @@
   background: var(--color-conversation-unread);
 }
 
+.conversation-list-item__microvm-status-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.conversation-list-item__microvm-status-dot[data-variant="green"] {
+  background: var(--color-feedback-success);
+}
+
+.conversation-list-item__microvm-status-dot[data-variant="orange"] {
+  background: var(--color-feedback-warning);
+}
+
+.conversation-list-item__microvm-status-dot[data-variant="blue"] {
+  background: var(--color-feedback-info);
+}
+
 .conversation-list-item__status-error {
   width: 14px;
   height: 14px;

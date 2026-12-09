@@ -5562,6 +5562,11 @@
     "collapse": "Show less",
     "waitingReply": "Needs input",
     "completedUnread": "Background task completed",
+    "microvmStatus": {
+      "green": "MicroVM ready",
+      "orange": "MicroVM booting",
+      "blue": "MicroVM paused"
+    },
     "moreActions": "More actions",
     "cronJobs": "Cron Jobs",
     "delete": "Delete",

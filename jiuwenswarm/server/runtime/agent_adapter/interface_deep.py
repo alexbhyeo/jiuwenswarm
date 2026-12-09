@@ -796,6 +796,7 @@ from jiuwenswarm.common.mcp_dynamic_token_patch import (
 from jiuwenswarm.common.reasoning_config import resolve_endpoint_profile_override
 from jiuwenswarm.common.reasoning_injector import build_reasoning_model_request_kwargs
 from jiuwenswarm.server.runtime.agent_adapter.sysop_builder import (
+    attach_sandbox_status_lifecycle_hook,
     build_filesystem_policy,
     create_local_sysop_card,
     create_sandbox_sysop_card,
@@ -10662,7 +10663,7 @@ class JiuWenSwarmDeepAdapter:
                 忽略——sysop_builder 不会有 cwd / env 之类的 fallback 接管。
         """
         runtime = runtime or {}
-        return create_sandbox_sysop_card(
+        card = create_sandbox_sysop_card(
             sandbox_url,
             sandbox_type,
             files_runtime=runtime.get("files"),
@@ -10674,6 +10675,12 @@ class JiuWenSwarmDeepAdapter:
             is_code_agent=self._is_code_agent,
             startup_mode=get_sandbox_startup_mode(),
         )
+        # Safe only here: this card is consumed in-process by this same
+        # session's own runtime, never serialized for distribution (unlike
+        # team-member sandbox specs) -- see
+        # sysop_builder.attach_sandbox_status_lifecycle_hook.
+        attach_sandbox_status_lifecycle_hook(card)
+        return card
 
     def _resolve_project_dir_for_sandbox(self) -> str | None:
         """Best-effort lookup of the user project directory for sandbox builds.

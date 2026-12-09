@@ -29,6 +29,10 @@ export const projectRegistryClient = {
       ...(limit !== undefined ? { limit } : {}),
       ...(workMode ? { work_mode: workMode } : {}),
     }),
+  getMicrovmStatus: (sessionIds: string[]) =>
+    webRequest<{ status: Record<string, 'green' | 'blue' | 'orange'> }>('project.get_microvm_status', {
+      session_ids: sessionIds,
+    }),
   getCronSessions: (projectId: string, cronId?: string, limit?: number, offset?: number) =>
     webRequest<{ sessions: Session[]; total: number }>('project.get_cron_sessions', {
       project_id: projectId,

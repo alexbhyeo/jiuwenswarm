@@ -272,6 +272,7 @@ HANDLERS: dict[ReqMethod, Handler] = {
     ReqMethod.PROJECT_LIST: handle_gateway_adapter,
     ReqMethod.PROJECT_INFO: handle_gateway_adapter,
     ReqMethod.PROJECT_GET_SESSIONS: handle_gateway_adapter,
+    ReqMethod.PROJECT_GET_MICROVM_STATUS: handle_gateway_adapter,
     ReqMethod.PROJECT_GET_CRON_SESSIONS: handle_gateway_adapter,
     ReqMethod.PROJECT_PINNED_SESSIONS: handle_gateway_adapter,
     ReqMethod.PROJECT_CREATE: handle_gateway_adapter,

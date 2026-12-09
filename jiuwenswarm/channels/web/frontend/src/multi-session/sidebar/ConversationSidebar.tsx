@@ -28,6 +28,7 @@ import { ProjectCreateMenu } from './ProjectCreateMenu';
 import { projectCreateErrorKey } from './projectCreateErrors';
 import { SidebarMenu } from './SidebarMenu';
 import { toggleSessionPin } from './useSidebarMenu';
+import { useMicrovmStatus, type MicrovmColor } from './useMicrovmStatus';
 import {
   isLikelyAbsolutePath,
   isProjectDirectoryPickerSupported,
@@ -142,6 +143,7 @@ interface ConversationListItemProps {
   menuScope?: 'project' | 'conversation';
   activeSessionId: string | null;
   onLeaveActiveSession: () => void;
+  microvmStatus?: MicrovmColor;
 }
 
 export function getProcessingTransitions(
@@ -189,6 +191,7 @@ function ConversationListItem({
   menuScope = 'conversation',
   activeSessionId,
   onLeaveActiveSession,
+  microvmStatus,
 }: ConversationListItemProps) {
   const { t, i18n } = useTranslation();
   const itemRef = useRef<HTMLDivElement>(null);
@@ -286,6 +289,15 @@ function ConversationListItem({
         onClick={onSelect}
         data-testid="multi-session-conversation-list-item-main"
       >
+        {microvmStatus && (
+          <span
+            className="conversation-list-item__microvm-status-dot"
+            data-testid="multi-session-conversation-list-item-microvm-status"
+            data-variant={microvmStatus}
+            title={t(`multiSession.microvmStatus.${microvmStatus}`)}
+            aria-hidden="true"
+          />
+        )}
         <span
           className="conversation-list-item__title"
           data-testid="multi-session-conversation-list-item-title"
@@ -982,6 +994,12 @@ export function ConversationSidebar({
     }
   }, [observedSidebarSessions, runtimes, viewedSessionId]);
 
+  const observedSidebarSessionIds = useMemo(
+    () => observedSidebarSessions.map((session) => session.session_id),
+    [observedSidebarSessions],
+  );
+  const microvmStatus = useMicrovmStatus(observedSidebarSessionIds);
+
   async function handleCreateProject(name: string, projectDir: string) {
     setPathDialogError(null);
     if (projectDir && (!isLikelyAbsolutePath(projectDir) || projectDir.startsWith('~/'))) {
@@ -1061,6 +1079,7 @@ export function ConversationSidebar({
         menuScope={projectMenu ? 'project' : 'conversation'}
         activeSessionId={viewedSessionId}
         onLeaveActiveSession={leaveActiveSession}
+        microvmStatus={microvmStatus[session.session_id]}
       />
     );
   }
