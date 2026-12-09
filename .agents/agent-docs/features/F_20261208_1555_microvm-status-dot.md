@@ -39,6 +39,137 @@ author_email: yeo.boon.hong@huawei.com
 | 测试基线 | `tests/unit_tests/server/runtime/test_sandbox_status.py`（23 个用例，含两次过度着色修复的追加用例）+ `tests/unit_tests/server/runtime/test_sysop_builder_sandbox_status_hook.py`（4 个用例）全部通过；前端 `tsc --noEmit` 通过；手动 Playwright 端到端验证——绿/蓝两色及"无点"均在真实浏览器里验证通过，orange 因 jiuwenbox 创建接口同步阻塞的架构限制无法在真实环境里观察到（见"验证"与"已知限制"） |
 | 范围约束 | 按用户确认：所有侧栏会话都参与（不止当前打开的会话）；仅 Firecracker microVM 显示点，其余（无沙箱、process/bwrap 沙箱、不可达）不显示点；轮询而非实时推送 |
 
+## 架构图与请求流程
+
+下面两张图分别覆盖"写入"（沙箱真正被创建、登记表被写入）与"读取"（侧栏轮询、圆点取色）两条路径——这两条路径发生在不同的 OS 进程里，彼此只通过磁盘上的登记表文件通信，是本功能最核心、也最容易被误解的地方，见下方架构图里的进程边界。
+
+### 架构图（组件与进程边界）
+
+```mermaid
+flowchart TB
+    subgraph Browser["浏览器"]
+        Sidebar["ConversationSidebar.tsx"]
+        Hook["useMicrovmStatus.ts\n(每 7s 批量轮询)"]
+        Sidebar --> Hook
+    end
+
+    subgraph Gateway["agent-gateway（独立进程/仓）"]
+        GW["WS 路由\nprotocol_methods._ensure_req_method"]
+    end
+
+    subgraph Front["Front 进程（AgentWebSocketServer）"]
+        Adapter["ProjectAdapter.handle\n(project.get_microvm_status)"]
+        Status["sandbox_status.get_microvm_status()"]
+        Adapter --> Status
+    end
+
+    subgraph Worker["Worker 子进程（按 session 派生，与 Front 是不同 OS 进程）"]
+        Harness["Agent Harness 执行工具调用"]
+        Provider["_JiuwenBoxProviderMixin\n._get_sandbox_id()"]
+        Hook2["lifecycle_hook(after_create)\n(sysop_builder.attach_sandbox_status_lifecycle_hook)"]
+        Harness --> Provider --> Hook2
+    end
+
+    Registry[("磁盘登记表\n&lt;agent_root&gt;/agent/sandbox_status/\n&lt;isolation_key&gt;.json")]
+
+    JiuwenBox["jiuwenbox HTTP 服务\nGET/POST /api/v1/sandboxes/{id}"]
+    VM["Firecracker microVM"]
+
+    Hook -- "WS: project.get_microvm_status(session_ids)" --> GW
+    GW --> Adapter
+    Status -- "读 isolation_key -> (base_url, sandbox_id)" --> Registry
+    Status -- "GET /api/v1/sandboxes/{id}\n(每个命中会话一次，1.5s 超时)" --> JiuwenBox
+    JiuwenBox --> VM
+    Status -- "{session_id: color}" --> Adapter
+    Adapter --> GW
+    GW --> Hook
+    Hook --> Sidebar
+
+    Hook2 -- "record_sandbox_created(isolation_key, base_url, sandbox_id)\n(写文件)" --> Registry
+    Provider -- "POST /api/v1/sandboxes\n(同步阻塞至 ready，~10-27s)" --> JiuwenBox
+
+    style Registry fill:#fff3cd,stroke:#b38600
+    style Front fill:#e8f0fe,stroke:#4472c4
+    style Worker fill:#fde8e8,stroke:#c0392b
+    style Browser fill:#eafaf1,stroke:#2e8b57
+```
+
+### 流程图一：读取路径（侧栏圆点如何取色）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant FE as 浏览器<br/>useMicrovmStatus
+    participant GW as agent-gateway
+    participant Front as Front 进程<br/>ProjectAdapter
+    participant SS as sandbox_status.py
+    participant Reg as 磁盘登记表
+    participant JB as jiuwenbox HTTP 服务
+
+    loop 每 7s，批量轮询当前侧栏可见的 session_ids
+        FE->>GW: project.get_microvm_status(session_ids)
+        GW->>Front: 转发（已在三处登记表中注册，不再被判定为未知方法）
+        Front->>SS: get_microvm_status(session_ids)
+        SS->>Reg: 读取全部 {isolation_key: (base_url, sandbox_id)}
+        loop 对每个请求中的 session_id
+            SS->>SS: _session_metadata(session_id) 读 metadata.json
+            SS->>SS: _isolation_key_from_metadata(meta)<br/>与登记表的 key 比对
+            SS->>SS: _is_recently_active(meta)<br/>(last_message_at 在 15 分钟内？)
+            SS->>SS: _session_has_tool_call(session_id)<br/>(历史里有 chat.tool_call？)
+            Note over SS: 三者都满足才继续；<br/>否则该 session 不产出颜色（无点）
+        end
+        par 对每个命中的 (base_url, sandbox_id) 并发查询
+            SS->>JB: GET /api/v1/sandboxes/{sandbox_id}
+            JB-->>SS: {"phase": ..., "runtime": ...}
+        end
+        SS->>SS: runtime != "firecracker" → 丢弃<br/>否则 phase 映射：ready→green / provisioning→orange / paused→blue
+        SS-->>Front: {session_id: color, ...}
+        Front-->>GW: 响应
+        GW-->>FE: 响应
+        FE->>FE: 渲染 .conversation-list-item__microvm-status-dot<br/>(data-variant=color)
+    end
+```
+
+### 流程图二：写入路径（沙箱创建如何让登记表知道）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant User as 用户（浏览器发消息）
+    participant Front as Front 进程
+    participant Worker as Worker 子进程（该 session 专属）
+    participant Builder as sysop_builder.py
+    participant Provider as jiuwenbox Provider<br/>(_JiuwenBoxProviderMixin)
+    participant JB as jiuwenbox HTTP 服务
+    participant Reg as 磁盘登记表
+
+    User->>Front: 发送消息（如"执行 shell 命令…"）
+    Front->>Worker: 派发任务（经 named-pipe IPC）
+    Note over Builder: 会话构建阶段（interface_deep.py）：<br/>create_sandbox_sysop_card() 之后<br/>显式调用 attach_sandbox_status_lifecycle_hook(card)，<br/>把闭包塞进 extra_params["lifecycle_hook"]
+    Worker->>Worker: Agent Harness 决定调用工具（如 bash）
+    Worker->>Provider: _get_sandbox_id()（惰性，首次调用才创建）
+    alt 本进程内存里尚无缓存（_shared_sandbox_ids 未命中）
+        Provider->>JB: POST /api/v1/sandboxes<br/>(sandbox_runtime=jiuwenbox-firecracker)
+        Note over JB: 同步阻塞，内部走完<br/>provisioning → ready 才返回<br/>（实测约 10~27 秒）
+        JB-->>Provider: {"id": sandbox_id, "phase": "ready", ...}
+        Provider->>Provider: lifecycle_hook("after_create",<br/>{"sandbox_id": sandbox_id})
+        Provider->>Builder: 触发 attach 时注册的闭包
+        Builder->>Reg: record_sandbox_created(isolation_key, base_url, sandbox_id)<br/>写 &lt;isolation_key&gt;.json
+    else 本进程内存已缓存
+        Provider-->>Worker: 直接返回缓存的 sandbox_id（不再触发 hook，不重写登记表）
+    end
+    Provider-->>Worker: sandbox_id
+    Worker->>JB: 实际执行工具调用（exec 等）
+    JB-->>Worker: 命令输出
+    Worker-->>Front: 结果流式返回
+    Front-->>User: 展示结果
+```
+
+**读这两张图时要注意的两个反直觉点：**
+
+1. 写入路径里 `POST /api/v1/sandboxes` 是**同步阻塞**的——jiuwenswarm 这一侧永远拿不到一个仍处于 `provisioning` 的 `sandbox_id`，这正是 orange 无法在真实环境里被观察到的根因（见"已知限制"）。
+2. 读取路径里的三个过滤条件（isolation_key 匹配、15 分钟活跃、真实工具调用历史）**都是必要而非充分**条件，且分别对应三次不同的问题发现：第一版实现只有条件一，之后依次补上条件三、条件二，才解决了"所有会话都变绿"的两次误报（见"实施要点"与"验证"）。
+
 ## 实施要点
 
 实施过程中否定了两版中间设计（均记录在下方"验证"的诊断链路里），最终落地的是第三版：
