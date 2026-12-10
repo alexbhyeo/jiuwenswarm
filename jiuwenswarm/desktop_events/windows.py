@@ -73,17 +73,8 @@ UPDATE_QUERY = (
 
 # --- Task Scheduler --------------------------------------------------------------------
 
-def instance_suffix() -> str:
-    """Empty for the default data root; a short hash for any other, so instances never collide."""
-    root = get_user_workspace_dir().resolve()
-    default = (Path.home() / ".jiuwenswarm").resolve()
-    if root == default:
-        return ""
-    return "-" + hashlib.sha1(str(root).lower().encode("utf-8")).hexdigest()[:8]
-
-
 def task_names() -> dict[str, str]:
-    suffix = instance_suffix()
+    suffix = events.instance_suffix()
     return {
         "listener": f"{TASK_FOLDER}DesktopEvents-Listener{suffix}",
         "post-update": f"{TASK_FOLDER}DesktopEvents-PostUpdate{suffix}",

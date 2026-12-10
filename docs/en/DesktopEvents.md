@@ -2,7 +2,7 @@
 
 Desktop events let JiuwenSwarm react to the computer: signing in, a Windows update, switching to dark mode, a low battery, sleep and wake, locking the screen, the network changing, a drive being plugged in. Each event runs your own scripts and, if you write one, a prompt that JiuwenSwarm answers in the background.
 
-This is the Windows counterpart of Omarchy's hooks (`omarchy-hook` and `omarchy-agent-event`).
+This is the Windows and macOS counterpart of Omarchy's hooks (`omarchy-hook` and `omarchy-agent-event`). The sections below describe Windows; [macOS](#macos) lists what differs there.
 
 ## Set it up
 
@@ -67,10 +67,35 @@ A prompt runs as one headless turn with nobody to answer a question, under Jiuwe
 
 If `sandbox.enabled` is `true` with a sandbox type that cannot run commands on this machine, the turn answers but cannot run any shell or file tool.
 
+## macOS
+
+`jiuwenswarm-events install` works the same way, with two LaunchAgents in `~/Library/LaunchAgents/` instead of Task Scheduler tasks:
+
+- `com.jiuwenswarm.desktop-events.listener` starts the listener at login and fires `post-boot`. Install writes it but does not load it, since loading would fire `post-boot` at once; launchd loads it at the next login, and install starts the listener now without it.
+- `com.jiuwenswarm.desktop-events.post-update` watches `/Library/Receipts/InstallHistory.plist` and fires `post-update` once for each new macOS software update (entries from `softwareupdated`; App Store apps and packages are left out), with its name and version as the argument.
+
+The listener uses the system's own notifications and needs no privacy permission:
+
+| Event | Source |
+|---|---|
+| `power-changed`, `battery-low` | IOKit power-source notifications |
+| `suspend` / `resume` | IOKit system power notifications |
+| `lock` / `unlock` | Distributed notifications `com.apple.screenIsLocked` / `screenIsUnlocked` |
+| `theme-set` | `AppleInterfaceThemeChangedNotification` |
+| `network-changed` | SystemConfiguration reachability: `internet` or `none` only |
+| `device-added` / `device-removed` | `USB <name>` from IOKit, or `/Volumes/<name>` when a drive mounts |
+
+Differences from Windows:
+
+- Hooks are `.py` files or any executable file (`chmod +x`, with a `#!` line); `.ps1`, `.cmd`, `.bat` and `.exe` do not run.
+- launchd starts jobs with a bare `PATH`; install copies the `PATH` of the shell it runs in into both LaunchAgents.
+- `jiuwenswarm-events stop` ends the listener with `SIGTERM`; `status` lists the sources it registered (`Listening for: power, sleep, lock, theme, network, usb, volumes`). A source that cannot be registered is logged in `events.log` and the others still run.
+- For a notification from a hook or prompt, use `osascript -e 'display notification "…" with title "…"'`.
+
 ## How it works
 
 The listener is one hidden top-level window with a message loop; it does not poll. It registers for session changes (lock/unlock), suspend/resume, the power source and battery percentage, USB device interfaces, and the network connectivity hint, and it reads `WM_SETTINGCHANGE` for the theme and volume broadcasts for drives. Each event is fired in a child process, so a slow hook never holds up the listener. There is one listener per data root.
 
 Sign-in and Windows Update are left to Task Scheduler, which sees them whether or not the listener runs.
 
-The listener runs on Windows only. `jiuwenswarm-events fire` works on every platform, so a script or command can still raise events there.
+On macOS the listener is one process on a CoreFoundation run loop, using the same event rules. On other systems there is no listener; `jiuwenswarm-events fire` works everywhere, so a script or command can still raise events there.

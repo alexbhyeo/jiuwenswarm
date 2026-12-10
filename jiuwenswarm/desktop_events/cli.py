@@ -14,11 +14,11 @@ from pathlib import Path
 # asks for changes gets them made with the user's rights.
 SAMPLE_PROMPTS: dict[str, str] = {
     "post-boot": (
-        "The user has just signed in to Windows. Check free space on the system drive and whether "
+        "The user has just signed in to {os}. Check free space on the system drive and whether "
         "a restart is pending, and answer in two short lines. Do not change anything."
     ),
     "post-update": (
-        "Windows Update has just installed: {{argument}}. Say in one or two lines what this update "
+        "{os} has just installed the update {{argument}}. Say in one or two lines what this update "
         "is for and whether a restart is needed. Do not change anything."
     ),
     "pre-update": (
@@ -26,7 +26,7 @@ SAMPLE_PROMPTS: dict[str, str] = {
         "such as unsaved work in open editors. Do not change anything."
     ),
     "theme-set": (
-        "Windows has just switched to {{argument}} mode. Answer in one line which theme is active now. "
+        "{os} has just switched to {{argument}} mode. Answer in one line which theme is active now. "
         "Do not change anything."
     ),
     "font-set": "The font was set to {{argument}}. Answer in one line. Do not change anything.",
@@ -36,7 +36,7 @@ SAMPLE_PROMPTS: dict[str, str] = {
     ),
     "resume": "The computer has just woken from sleep. Answer in one line how long it was asleep. Do not change anything.",
     "network-changed": (
-        "The network connection is now: {{argument}}. Answer in one line which adapter is in use. "
+        "The network connection is now: {{argument}}. Answer in one line which network interface is in use. "
         "Do not change anything."
     ),
     "device-added": (
@@ -52,6 +52,23 @@ def _set_data_dir(data_dir: str | None) -> None:
         os.environ["JIUWENSWARM_DATA_DIR"] = str(Path(data_dir).resolve())
 
 
+def backend():
+    """The listener and its registrations for this OS, or None where there is none."""
+    if sys.platform == "win32":
+        from jiuwenswarm.desktop_events import windows
+
+        return windows
+    if sys.platform == "darwin":
+        from jiuwenswarm.desktop_events import macos
+
+        return macos
+    return None
+
+
+def _os_name() -> str:
+    return {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "the system")
+
+
 def write_samples() -> list[Path]:
     """Create the hook folders and the ``.md.sample`` prompts; never overwrite the user's files."""
     from jiuwenswarm.desktop_events import events
@@ -63,7 +80,7 @@ def write_samples() -> list[Path]:
         sample = events.prompt_path(event).with_name(f"{event}.md.sample")
         sample.parent.mkdir(parents=True, exist_ok=True)
         if not sample.exists():
-            sample.write_text(prompt + "\n", encoding="utf-8")
+            sample.write_text(prompt.replace("{os}", _os_name()) + "\n", encoding="utf-8")
             written.append(sample)
     return written
 
@@ -87,9 +104,17 @@ def _cmd_run_agent(args: argparse.Namespace) -> int:
 
 
 def _cmd_listen(args: argparse.Namespace) -> int:
-    from jiuwenswarm.desktop_events import windows
+    platform = backend()
+    if platform is None:
+        print("The listener runs on Windows and macOS; `jiuwenswarm-events fire` works here.", file=sys.stderr)
+        return 1
+    return platform.listen(args.boot, args.battery_threshold)
 
-    return windows.listen(args.boot, args.battery_threshold)
+
+def _cmd_check_updates(_args: argparse.Namespace) -> int:
+    from jiuwenswarm.desktop_events import macos
+
+    return macos.check_updates()
 
 
 def _cmd_install(args: argparse.Namespace) -> int:
@@ -97,16 +122,15 @@ def _cmd_install(args: argparse.Namespace) -> int:
 
     for sample in write_samples():
         print(f"Wrote {sample}")
-    print(f"Hooks: {events.events_root() / 'hooks'}\\<event>.d\\")
+    print(f"Hooks: {events.events_root() / 'hooks' / '<event>.d'}")
     print(f"Prompts: rename a sample in {events.events_root() / 'agent-events'} to <event>.md to use it")
-    if sys.platform != "win32":
-        print("The listener and scheduled tasks are Windows only; `jiuwenswarm-events fire` works here.")
+    platform = backend()
+    if platform is None:
+        print("The listener runs on Windows and macOS; `jiuwenswarm-events fire` works here.")
         return 0
-    from jiuwenswarm.desktop_events import windows
-
-    for name in windows.register_tasks(args.battery_threshold).values():
-        print(f"Registered task {name}")
-    if not args.no_start and windows.read_state() is None:
+    for name in platform.register_tasks(args.battery_threshold).values():
+        print(f"Registered {name}")
+    if not args.no_start and platform.read_state() is None:
         pid = events.spawn_detached(
             events.module_command("listen", "--battery-threshold", str(args.battery_threshold)),
         )
@@ -115,23 +139,21 @@ def _cmd_install(args: argparse.Namespace) -> int:
 
 
 def _cmd_uninstall(_args: argparse.Namespace) -> int:
-    if sys.platform != "win32":
-        print("Nothing is registered outside Windows.")
+    platform = backend()
+    if platform is None:
+        print("Nothing is registered on this system.")
         return 0
-    from jiuwenswarm.desktop_events import windows
-
-    if windows.stop_listener():
+    if platform.stop_listener():
         print("Stopped the listener")
-    for name in windows.delete_tasks():
-        print(f"Deleted task {name}")
+    for name in platform.delete_tasks():
+        print(f"Removed {name}")
     print("Hooks and prompts were kept.")
     return 0
 
 
 def _cmd_stop(_args: argparse.Namespace) -> int:
-    from jiuwenswarm.desktop_events import windows
-
-    if windows.stop_listener():
+    platform = backend()
+    if platform is not None and platform.stop_listener():
         print("Stopped the listener")
         return 0
     print("No listener is running")
@@ -141,13 +163,14 @@ def _cmd_stop(_args: argparse.Namespace) -> int:
 def _cmd_status(_args: argparse.Namespace) -> int:
     from jiuwenswarm.desktop_events import events
 
-    if sys.platform == "win32":
-        from jiuwenswarm.desktop_events import windows
-
-        state = windows.read_state()
+    platform = backend()
+    if platform is not None:
+        state = platform.read_state()
         print(f"Listener: {'running, pid ' + str(state['pid']) if state else 'not running'}")
-        for name in windows.task_names().values():
-            print(f"Task {name}: {'registered' if windows.task_exists(name) else 'missing'}")
+        if state and state.get("sources"):
+            print(f"Listening for: {', '.join(state['sources'])}")
+        for name in platform.task_names().values():
+            print(f"{name}: {'registered' if platform.task_exists(name) else 'missing'}")
     agent = events.find_agent()
     print(f"JiuwenSwarm: {agent[0] if agent else 'jiuwenswarm-process not found'}")
     print(f"Log: {events.log_dir() / 'events.log'}")
@@ -181,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
     fire.add_argument("argument", nargs="?", default="")
     fire.set_defaults(handler=_cmd_fire)
 
-    listen = commands.add_parser("listen", help="Run the Windows listener in the foreground.")
+    listen = commands.add_parser("listen", help="Run the listener (Windows or macOS) in the foreground.")
     listen.add_argument("--boot", action="store_true", help="Fire post-boot once the listener is up.")
     listen.add_argument("--battery-threshold", type=int, default=10, help="Percentage for battery-low (default 10).")
     listen.set_defaults(handler=_cmd_listen)
@@ -201,6 +224,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("events", help="List the events and what {{argument}} holds for each.").set_defaults(
         handler=_cmd_events,
     )
+
+    commands.add_parser("check-updates", help=argparse.SUPPRESS).set_defaults(handler=_cmd_check_updates)
 
     run_agent = commands.add_parser("run-agent", help=argparse.SUPPRESS)
     run_agent.add_argument("event")

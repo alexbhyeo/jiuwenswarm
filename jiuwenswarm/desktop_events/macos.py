@@ -1,0 +1,633 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""The macOS side of desktop events: a run-loop listener and two LaunchAgents.
+
+The listener is one process on a CoreFoundation run loop, fed by the system's own
+notifications; it does not poll:
+
+- the power source and battery level: IOKit ``IOPSNotificationCreateRunLoopSource``;
+- sleep and wake: IOKit ``IORegisterForSystemPower``;
+- lock and unlock, light and dark: distributed notifications;
+- the network: SystemConfiguration reachability;
+- USB devices: IOKit matching notifications on ``IOUSBHostDevice``;
+- drives: a kqueue on ``/Volumes``.
+
+Everything is reached through ctypes, so no extra package is needed and none of it asks
+for a privacy permission. Sign-in and macOS updates are left to launchd: one LaunchAgent
+starts the listener at login (which fires ``post-boot``), another watches
+``/Library/Receipts/InstallHistory.plist`` and fires ``post-update`` for each new macOS update.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import datetime as dt
+import json
+import os
+import plistlib
+import select
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from jiuwenswarm.common.paths import get_user_workspace_dir
+from jiuwenswarm.desktop_events import events
+from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, EventTracker
+
+LABEL_PREFIX = "com.jiuwenswarm.desktop-events"
+INSTALL_HISTORY = Path("/Library/Receipts/InstallHistory.plist")
+VOLUMES = Path("/Volumes")
+
+# IOKit power messages (IOMessage.h).
+IO_MESSAGE_CAN_SYSTEM_SLEEP = 0xE0000270
+IO_MESSAGE_SYSTEM_WILL_SLEEP = 0xE0000280
+IO_MESSAGE_SYSTEM_HAS_POWERED_ON = 0xE0000300
+
+# SCNetworkReachabilityFlags.
+REACHABLE = 1 << 1
+CONNECTION_REQUIRED = 1 << 2
+
+NETWORK_SETTLE_SECONDS = 3.0
+_UTF8 = 0x08000100
+_CF_NUMBER_INT = 9
+_DELIVER_IMMEDIATELY = 4
+
+
+# --- decisions without the OS, so they can be tested anywhere ----------------------------
+
+def network_level(flags: int) -> str:
+    """Reachability says whether a route exists, not whether the internet answers."""
+    if flags & REACHABLE and not flags & CONNECTION_REQUIRED:
+        return "internet"
+    return "none"
+
+
+def battery_percent(current: int, maximum: int) -> int | None:
+    if maximum <= 0:
+        return None
+    return round(current * 100 / maximum)
+
+
+def volume_changes(before: set[str], after: set[str]) -> tuple[list[str], list[str]]:
+    """Added and removed volume names; hidden entries are not volumes."""
+    added = sorted(name for name in after - before if not name.startswith("."))
+    removed = sorted(name for name in before - after if not name.startswith("."))
+    return added, removed
+
+
+def new_system_updates(history: list[dict], since: dt.datetime | None) -> tuple[list[str], dt.datetime | None]:
+    """Titles of macOS updates installed after ``since``, and the newest install date seen.
+
+    InstallHistory.plist lists every install: App Store apps (``appstoreagent``), packages
+    (``installer``) and system updates (``softwareupdated``). Only the last are updates in
+    the sense of Omarchy's post-update.
+    """
+    newest = since
+    titles: list[str] = []
+    for entry in history:
+        date = entry.get("date")
+        if not isinstance(date, dt.datetime):
+            continue
+        if newest is None or date > newest:
+            newest = date
+        if since is not None and date <= since:
+            continue
+        if entry.get("processName") != "softwareupdated":
+            continue
+        title = f"{entry.get('displayName', '')} {entry.get('displayVersion', '')}".strip()
+        if title:
+            titles.append(title)
+    if since is None:
+        # The first look only records where the history stands.
+        return [], newest
+    return titles, newest
+
+
+# --- LaunchAgents ------------------------------------------------------------------------
+
+def task_names() -> dict[str, str]:
+    suffix = events.instance_suffix()
+    return {
+        "listener": f"{LABEL_PREFIX}.listener{suffix}",
+        "post-update": f"{LABEL_PREFIX}.post-update{suffix}",
+    }
+
+
+def plist_path(label: str) -> Path:
+    return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+
+
+def _agent(label: str, arguments: list[str], extra: dict) -> bytes:
+    log = events.log_dir() / f"launchd-{label.rsplit('.', 1)[-1]}.log"
+    body = {
+        "Label": label,
+        "ProgramArguments": events.module_command(*arguments),
+        "WorkingDirectory": str(get_user_workspace_dir()),
+        # launchd starts jobs with a bare PATH; hooks expect the user's tools.
+        "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")},
+        "StandardOutPath": str(log),
+        "StandardErrorPath": str(log),
+        "ProcessType": "Interactive",
+        **extra,
+    }
+    return plistlib.dumps(body)
+
+
+def listener_plist(battery_threshold: int) -> bytes:
+    return _agent(
+        task_names()["listener"],
+        ["listen", "--boot", "--battery-threshold", str(battery_threshold)],
+        {"RunAtLoad": True},
+    )
+
+
+def update_plist() -> bytes:
+    return _agent(
+        task_names()["post-update"],
+        ["check-updates"],
+        {"WatchPaths": [str(INSTALL_HISTORY)]},
+    )
+
+
+def _launchctl(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["launchctl", *args], capture_output=True, text=True, check=False)
+
+
+def _domain() -> str:
+    return f"gui/{os.getuid()}"
+
+
+def register_tasks(battery_threshold: int = DEFAULT_BATTERY_THRESHOLD) -> dict[str, str]:
+    names = task_names()
+    for key, body in (("listener", listener_plist(battery_threshold)), ("post-update", update_plist())):
+        path = plist_path(names[key])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        events.log_dir().mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    # The update watcher is loaded now; the listener agent is loaded by launchd at the next
+    # login, since loading it now would run it with --boot.
+    update = plist_path(names["post-update"])
+    _launchctl("bootout", _domain(), str(update))
+    result = _launchctl("bootstrap", _domain(), str(update))
+    if result.returncode != 0:
+        raise RuntimeError(f"launchctl could not load {update}: {(result.stderr or result.stdout).strip()}")
+    check_updates()  # records where the install history stands, firing nothing
+    return names
+
+
+def task_exists(name: str) -> bool:
+    return plist_path(name).is_file()
+
+
+def delete_tasks() -> list[str]:
+    deleted = []
+    for name in task_names().values():
+        path = plist_path(name)
+        _launchctl("bootout", f"{_domain()}/{name}")
+        if path.exists():
+            path.unlink()
+            deleted.append(name)
+    return deleted
+
+
+def _update_state_path() -> Path:
+    return get_user_workspace_dir() / "run" / "desktop-events-updates.json"
+
+
+def check_updates() -> int:
+    """What the update LaunchAgent runs: fire post-update for each new macOS update."""
+    try:
+        with open(INSTALL_HISTORY, "rb") as handle:
+            history = plistlib.load(handle)
+    except (OSError, plistlib.InvalidFileException):
+        return 0
+    state_path = _update_state_path()
+    since = None
+    try:
+        since = dt.datetime.fromisoformat(json.loads(state_path.read_text(encoding="utf-8"))["since"])
+    except (OSError, ValueError, KeyError):
+        pass
+    titles, newest = new_system_updates(history if isinstance(history, list) else [], since)
+    if newest is not None:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps({"since": newest.isoformat()}), encoding="utf-8")
+    for title in titles:
+        events.fire("post-update", title)
+    return 0
+
+
+# --- the listener --------------------------------------------------------------------------
+
+def _framework(name: str) -> ctypes.CDLL:
+    return ctypes.CDLL(f"/System/Library/Frameworks/{name}.framework/{name}")
+
+
+class Listener:
+    """The run-loop listener. ``spawn(event, argument)`` is called for each event."""
+
+    def __init__(
+        self,
+        spawn: Callable[[str, str], object] = events.fire_in_background,
+        battery_threshold: int = DEFAULT_BATTERY_THRESHOLD,
+    ) -> None:
+        self.spawn = spawn
+        self.tracker = EventTracker(battery_threshold)
+        self.sources: list[str] = []
+        self._lock = threading.Lock()
+        self._keep: list[object] = []  # callbacks and buffers C holds pointers to
+        self._network_timer: threading.Timer | None = None
+        self._network_flags: int | None = None
+        self._load()
+
+    def _load(self) -> None:
+        c = ctypes
+        cf = self.cf = _framework("CoreFoundation")
+        io = self.io = _framework("IOKit")
+        sc = self.sc = _framework("SystemConfiguration")
+        vp, u32 = c.c_void_p, c.c_uint32
+
+        cf.CFStringCreateWithCString.argtypes = [vp, c.c_char_p, u32]
+        cf.CFStringCreateWithCString.restype = vp
+        cf.CFStringGetCString.argtypes = [vp, c.c_char_p, c.c_long, u32]
+        cf.CFStringGetCString.restype = c.c_bool
+        cf.CFRelease.argtypes = [vp]
+        cf.CFRunLoopGetCurrent.restype = vp
+        cf.CFRunLoopAddSource.argtypes = [vp, vp, vp]
+        cf.CFRunLoopStop.argtypes = [vp]
+        cf.CFArrayGetCount.argtypes = [vp]
+        cf.CFArrayGetCount.restype = c.c_long
+        cf.CFArrayGetValueAtIndex.argtypes = [vp, c.c_long]
+        cf.CFArrayGetValueAtIndex.restype = vp
+        cf.CFDictionaryGetValue.argtypes = [vp, vp]
+        cf.CFDictionaryGetValue.restype = vp
+        cf.CFNumberGetValue.argtypes = [vp, c.c_long, vp]
+        cf.CFNumberGetValue.restype = c.c_bool
+        cf.CFNotificationCenterGetDistributedCenter.restype = vp
+        self.NotificationCallback = c.CFUNCTYPE(None, vp, vp, vp, vp, vp)
+        cf.CFNotificationCenterAddObserver.argtypes = [vp, vp, self.NotificationCallback, vp, vp, c.c_long]
+        self.default_mode = vp.in_dll(cf, "kCFRunLoopDefaultMode").value
+
+        self.PowerSourceCallback = c.CFUNCTYPE(None, vp)
+        io.IOPSNotificationCreateRunLoopSource.argtypes = [self.PowerSourceCallback, vp]
+        io.IOPSNotificationCreateRunLoopSource.restype = vp
+        io.IOPSCopyPowerSourcesInfo.restype = vp
+        io.IOPSGetProvidingPowerSourceType.argtypes = [vp]
+        io.IOPSGetProvidingPowerSourceType.restype = vp
+        io.IOPSCopyPowerSourcesList.argtypes = [vp]
+        io.IOPSCopyPowerSourcesList.restype = vp
+        io.IOPSGetPowerSourceDescription.argtypes = [vp, vp]
+        io.IOPSGetPowerSourceDescription.restype = vp
+        self.PowerCallback = c.CFUNCTYPE(None, vp, u32, u32, vp)
+        io.IORegisterForSystemPower.argtypes = [vp, c.POINTER(vp), self.PowerCallback, c.POINTER(u32)]
+        io.IORegisterForSystemPower.restype = u32
+        io.IOAllowPowerChange.argtypes = [u32, c.c_long]
+        io.IONotificationPortCreate.argtypes = [u32]
+        io.IONotificationPortCreate.restype = vp
+        io.IONotificationPortGetRunLoopSource.argtypes = [vp]
+        io.IONotificationPortGetRunLoopSource.restype = vp
+        io.IOServiceMatching.argtypes = [c.c_char_p]
+        io.IOServiceMatching.restype = vp
+        self.MatchingCallback = c.CFUNCTYPE(None, vp, u32)
+        io.IOServiceAddMatchingNotification.argtypes = [vp, c.c_char_p, vp, self.MatchingCallback, vp, c.POINTER(u32)]
+        io.IOServiceAddMatchingNotification.restype = c.c_int
+        io.IOIteratorNext.argtypes = [u32]
+        io.IOIteratorNext.restype = u32
+        io.IORegistryEntryGetName.argtypes = [u32, c.c_char_p]
+        io.IORegistryEntryGetName.restype = c.c_int
+        io.IOObjectRelease.argtypes = [u32]
+
+        self.ReachabilityCallback = c.CFUNCTYPE(None, vp, u32, vp)
+        sc.SCNetworkReachabilityCreateWithAddress.argtypes = [vp, vp]
+        sc.SCNetworkReachabilityCreateWithAddress.restype = vp
+        sc.SCNetworkReachabilitySetCallback.argtypes = [vp, self.ReachabilityCallback, vp]
+        sc.SCNetworkReachabilitySetCallback.restype = c.c_bool
+        sc.SCNetworkReachabilityScheduleWithRunLoop.argtypes = [vp, vp, vp]
+        sc.SCNetworkReachabilityScheduleWithRunLoop.restype = c.c_bool
+        sc.SCNetworkReachabilityGetFlags.argtypes = [vp, c.POINTER(u32)]
+        sc.SCNetworkReachabilityGetFlags.restype = c.c_bool
+
+    # helpers
+
+    def _cfstr(self, text: str) -> int:
+        return self.cf.CFStringCreateWithCString(None, text.encode("utf-8"), _UTF8)
+
+    def _pystr(self, ref: int | None) -> str:
+        if not ref:
+            return ""
+        buffer = ctypes.create_string_buffer(256)
+        if not self.cf.CFStringGetCString(ref, buffer, len(buffer), _UTF8):
+            return ""
+        return buffer.value.decode("utf-8", "replace")
+
+    def _int(self, dictionary: int, key: str) -> int | None:
+        name = self._cfstr(key)
+        try:
+            number = self.cf.CFDictionaryGetValue(dictionary, name)
+        finally:
+            self.cf.CFRelease(name)
+        if not number:
+            return None
+        value = ctypes.c_int()
+        if not self.cf.CFNumberGetValue(number, _CF_NUMBER_INT, ctypes.byref(value)):
+            return None
+        return value.value
+
+    def _emit(self, fired: list[tuple[str, str]]) -> None:
+        for event, argument in fired:
+            events.log_line(f"listener: {event}" + (f" {argument}" if argument else ""))
+            try:
+                self.spawn(event, argument)
+            except Exception as error:  # a failed spawn must not end the listener
+                events.log_line(f"listener: could not fire {event}: {error}")
+
+    def _track(self, decide: Callable[[], list[tuple[str, str]]]) -> None:
+        with self._lock:
+            fired = decide()
+        self._emit(fired)
+
+    def _guard(self, name: str, callback: Callable) -> Callable:
+        """C calls these; an exception escaping one would end the process."""
+
+        def guarded(*args):
+            try:
+                callback(*args)
+            except Exception as error:
+                events.log_line(f"listener: error in {name}: {error}")
+
+        return guarded
+
+    def _add_source(self, source: int) -> None:
+        self.cf.CFRunLoopAddSource(self.run_loop, source, self.default_mode)
+
+    # sources
+
+    def _power_now(self) -> tuple[bool, int | None]:
+        info = self.io.IOPSCopyPowerSourcesInfo()
+        if not info:
+            return False, None
+        try:
+            on_battery = self._pystr(self.io.IOPSGetProvidingPowerSourceType(info)) == "Battery Power"
+            percent = None
+            sources = self.io.IOPSCopyPowerSourcesList(info)
+            if sources:
+                try:
+                    for index in range(self.cf.CFArrayGetCount(sources)):
+                        description = self.io.IOPSGetPowerSourceDescription(
+                            info, self.cf.CFArrayGetValueAtIndex(sources, index),
+                        )
+                        if not description:
+                            continue
+                        current = self._int(description, "Current Capacity")
+                        maximum = self._int(description, "Max Capacity")
+                        if current is not None and maximum is not None:
+                            percent = battery_percent(current, maximum)
+                            break
+                finally:
+                    self.cf.CFRelease(sources)
+            return on_battery, percent
+        finally:
+            self.cf.CFRelease(info)
+
+    def _on_power(self, _context=None) -> None:
+        on_battery, percent = self._power_now()
+
+        def decide():
+            fired = []
+            if percent is not None:
+                fired += self.tracker.battery(percent)
+            return fired + self.tracker.power_source(on_battery)
+
+        self._track(decide)
+
+    def _register_power(self) -> None:
+        callback = self.PowerSourceCallback(self._guard("power", self._on_power))
+        self._keep.append(callback)
+        source = self.io.IOPSNotificationCreateRunLoopSource(callback, None)
+        if source:
+            self._add_source(source)
+            self._on_power()  # the baseline; it fires only battery-low if already low
+            self.sources.append("power")
+
+    def _register_sleep(self) -> None:
+        port = ctypes.c_void_p()
+        notifier = ctypes.c_uint32()
+        root = ctypes.c_uint32()
+
+        def on_message(_refcon, _service, message, argument) -> None:
+            if message == IO_MESSAGE_CAN_SYSTEM_SLEEP:
+                self.io.IOAllowPowerChange(root.value, argument or 0)
+            elif message == IO_MESSAGE_SYSTEM_WILL_SLEEP:
+                self._emit([("suspend", "")])
+                self.io.IOAllowPowerChange(root.value, argument or 0)
+            elif message == IO_MESSAGE_SYSTEM_HAS_POWERED_ON:
+                self._emit([("resume", "")])
+
+        callback = self.PowerCallback(self._guard("sleep", on_message))
+        self._keep += [callback, port, notifier, root]
+        root.value = self.io.IORegisterForSystemPower(None, ctypes.byref(port), callback, ctypes.byref(notifier))
+        if root.value:
+            self._add_source(self.io.IONotificationPortGetRunLoopSource(port))
+            self.sources.append("sleep")
+
+    def _observe(self, notification: str, handler: Callable[[], None]) -> None:
+        callback = self.NotificationCallback(self._guard(notification, lambda *_: handler()))
+        name = self._cfstr(notification)
+        self._keep += [callback, name]
+        self.cf.CFNotificationCenterAddObserver(
+            self.cf.CFNotificationCenterGetDistributedCenter(), None, callback, name, None, _DELIVER_IMMEDIATELY,
+        )
+
+    def _register_session(self) -> None:
+        self._observe("com.apple.screenIsLocked", lambda: self._emit([("lock", "")]))
+        self._observe("com.apple.screenIsUnlocked", lambda: self._emit([("unlock", "")]))
+        self.sources.append("lock")
+        self.tracker.theme(read_light_theme())
+        self._observe(
+            "AppleInterfaceThemeChangedNotification",
+            lambda: self._track(lambda: self.tracker.theme(read_light_theme())),
+        )
+        self.sources.append("theme")
+
+    def _register_network(self) -> None:
+        # struct sockaddr_in for 0.0.0.0: sin_len, sin_family=AF_INET, port, addr, zero.
+        address = (ctypes.c_uint8 * 16)(16, 2)
+        target = self.sc.SCNetworkReachabilityCreateWithAddress(None, address)
+        if not target:
+            return
+
+        def changed(_target, flags, _info) -> None:
+            # Interfaces flap while a connection comes up; report the level once it settles.
+            with self._lock:
+                self._network_flags = flags
+                if self._network_timer is not None:
+                    self._network_timer.cancel()
+                self._network_timer = threading.Timer(NETWORK_SETTLE_SECONDS, self._network_settled)
+                self._network_timer.daemon = True
+                self._network_timer.start()
+
+        callback = self.ReachabilityCallback(self._guard("network", changed))
+        self._keep += [callback, address]
+        flags = ctypes.c_uint32()
+        if self.sc.SCNetworkReachabilityGetFlags(target, ctypes.byref(flags)):
+            self.tracker.network(network_level(flags.value))
+        if self.sc.SCNetworkReachabilitySetCallback(target, callback, None) and \
+                self.sc.SCNetworkReachabilityScheduleWithRunLoop(target, self.run_loop, self.default_mode):
+            self.sources.append("network")
+
+    def _network_settled(self) -> None:
+        with self._lock:
+            flags = self._network_flags
+            fired = self.tracker.network(network_level(flags)) if flags is not None else []
+        self._emit(fired)
+
+    def _register_usb(self) -> None:
+        port = self.io.IONotificationPortCreate(0)
+        if not port:
+            return
+        self._add_source(self.io.IONotificationPortGetRunLoopSource(port))
+        for kind, added in ((b"IOServiceFirstMatch", True), (b"IOServiceTerminate", False)):
+            iterator = ctypes.c_uint32()
+
+            def drained(_refcon, it, added=added, report=True) -> None:
+                name = ctypes.create_string_buffer(128)
+                while service := self.io.IOIteratorNext(it):
+                    self.io.IORegistryEntryGetName(service, name)
+                    self.io.IOObjectRelease(service)
+                    if report:
+                        label = name.value.decode("utf-8", "replace")
+                        self._track(lambda label=label: self.tracker.device(added, f"USB {label}", time.monotonic()))
+
+            callback = self.MatchingCallback(self._guard("usb", drained))
+            self._keep += [callback, iterator]
+            matching = self.io.IOServiceMatching(b"IOUSBHostDevice")
+            if self.io.IOServiceAddMatchingNotification(port, kind, matching, callback, None, ctypes.byref(iterator)) == 0:
+                # Arms the notification; the devices already present are not news.
+                drained(None, iterator.value, report=False)
+        self.sources.append("usb")
+
+    def _watch_volumes(self) -> None:
+        fd = os.open(VOLUMES, getattr(os, "O_EVTONLY", 0x8000))
+        queue = select.kqueue()
+        queue.control([select.kevent(
+            fd, filter=select.KQ_FILTER_VNODE,
+            flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR, fflags=select.KQ_NOTE_WRITE,
+        )], 0)
+        known = set(os.listdir(VOLUMES))
+        while True:
+            queue.control(None, 1, None)
+            now = set(os.listdir(VOLUMES))
+            added, removed = volume_changes(known, now)
+            known = now
+            for name in added:
+                self._track(lambda name=name: self.tracker.device(True, str(VOLUMES / name), time.monotonic()))
+            for name in removed:
+                self._track(lambda name=name: self.tracker.device(False, str(VOLUMES / name), time.monotonic()))
+
+    def _register_volumes(self) -> None:
+        if VOLUMES.is_dir():
+            threading.Thread(target=self._guard("volumes", self._watch_volumes), daemon=True).start()
+            self.sources.append("volumes")
+
+    def create(self) -> None:
+        self.run_loop = self.cf.CFRunLoopGetCurrent()
+        for register in (
+            self._register_power, self._register_sleep, self._register_session,
+            self._register_network, self._register_usb, self._register_volumes,
+        ):
+            try:
+                register()
+            except Exception as error:  # one missing source must not cost the rest
+                events.log_line(f"listener: {register.__name__.removeprefix('_register_')} unavailable: {error}")
+
+    def run(self) -> None:
+        self.cf.CFRunLoopRun()
+
+    def close(self) -> None:
+        self.cf.CFRunLoopStop(self.run_loop)
+
+
+def read_light_theme() -> bool:
+    """``AppleInterfaceStyle`` is ``Dark`` in dark mode and absent in light mode."""
+    result = subprocess.run(
+        ["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True, check=False,
+    )
+    return not (result.returncode == 0 and result.stdout.strip() == "Dark")
+
+
+# --- one listener per data root --------------------------------------------------------
+
+def _lock_path() -> Path:
+    return get_user_workspace_dir() / "run" / "desktop-events-listener.lock"
+
+
+def acquire_single_instance():
+    import fcntl
+
+    path = _lock_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(path, "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def read_state() -> dict | None:
+    """The running listener's pid, or None when no listener is running."""
+    try:
+        state = json.loads(events.listener_state_path().read_text(encoding="utf-8"))
+        pid = int(state["pid"])
+        os.kill(pid, 0)
+    except (OSError, ValueError, KeyError):
+        return None
+    command = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, check=False)
+    if "desktop_events" not in command.stdout:
+        return None  # the pid was reused by something else
+    return state
+
+
+def stop_listener(timeout: float = 5.0) -> bool:
+    state = read_state()
+    if state is None:
+        return False
+    os.kill(state["pid"], signal.SIGTERM)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if read_state() is None:
+            events.listener_state_path().unlink(missing_ok=True)
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def listen(boot: bool, battery_threshold: int) -> int:
+    if sys.platform != "darwin":
+        raise OSError("the macOS listener runs on macOS only")
+    lock = acquire_single_instance()
+    if lock is None:
+        events.log_line("listener: already running")
+        return 0
+    # CFRunLoopRun never returns to Python on its own, so a Python handler would never run;
+    # the default actions end the process, which is what stop and Ctrl+C mean.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    listener = Listener(battery_threshold=battery_threshold)
+    listener.create()
+    path = events.listener_state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"pid": os.getpid(), "sources": listener.sources}), encoding="utf-8")
+    events.log_line(f"listener: started (pid {os.getpid()}), sources: {', '.join(listener.sources)}")
+    if boot:
+        listener._emit([("post-boot", "")])
+    try:
+        listener.run()
+    finally:
+        path.unlink(missing_ok=True)
+        events.log_line("listener: stopped")
+    return 0

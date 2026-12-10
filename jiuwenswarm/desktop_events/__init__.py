@@ -9,6 +9,7 @@ such as ``post-boot`` or ``battery-low`` runs every script in
 with that prompt in the background.
 
 On Windows a hidden-window listener raises the events itself and Task Scheduler covers sign-in
-and Windows Update. Commands such as an update or font command raise their own events with
+and Windows Update; on macOS a run-loop listener does the same and two LaunchAgents cover
+login and software updates. Commands such as an update or font command raise their own events with
 ``jiuwenswarm-events fire``.
 """

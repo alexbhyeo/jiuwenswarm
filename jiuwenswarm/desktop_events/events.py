@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -18,11 +19,11 @@ from jiuwenswarm.common.paths import get_logs_dir, get_profile_data_dir, get_use
 
 # Every event the bridge knows, with what ``{{argument}}`` holds for it. The first six are
 # Omarchy's hooks (``pre-update`` stands in for ``pre-refresh-pacman``); the rest are the
-# desktop events Windows adds. ``fire`` takes any other plain label too, so a user's own
+# desktop events Windows and macOS add. ``fire`` takes any other plain label too, so a user's own
 # command can raise an event of its own.
 EVENTS: dict[str, str] = {
     "post-boot": "empty: the user has signed in",
-    "post-update": "the title of the update Windows Update installed",
+    "post-update": "the title of the installed update (Windows Update, or a macOS software update)",
     "pre-update": "empty: raised by an update command before it starts",
     "theme-set": "light or dark",
     "font-set": "the font name: raised by a font command",
@@ -32,8 +33,8 @@ EVENTS: dict[str, str] = {
     "resume": "empty: the computer woke up",
     "lock": "empty: the screen was locked",
     "unlock": "empty: the screen was unlocked",
-    "network-changed": "internet, constrained, local or none",
-    "device-added": "a USB device path, or the drive letter of a new volume such as E:",
+    "network-changed": "internet, constrained, local or none; on macOS internet or none",
+    "device-added": "Windows: a USB device path or a drive such as E:; macOS: USB <name> or /Volumes/<name>",
     "device-removed": "the same as device-added",
 }
 
@@ -76,6 +77,19 @@ def log_dir() -> Path:
 def listener_state_path() -> Path:
     """Where the running listener records its pid and window: system state, not profile."""
     return get_user_workspace_dir() / "run" / "desktop-events-listener.json"
+
+
+def instance_suffix() -> str:
+    """Empty for the default data root; a short hash for any other, so instances never collide.
+
+    Task and LaunchAgent names carry it, so a second data root (tests, another profile)
+    registers its own instead of replacing the user's.
+    """
+    root = get_user_workspace_dir().resolve()
+    default = (Path.home() / ".jiuwenswarm").resolve()
+    if root == default:
+        return ""
+    return "-" + hashlib.sha1(str(root).lower().encode("utf-8")).hexdigest()[:8]
 
 
 def log_line(message: str) -> None:

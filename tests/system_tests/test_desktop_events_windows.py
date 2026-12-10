@@ -192,7 +192,8 @@ def test_install_registers_tasks_that_task_scheduler_runs(data_root: Path) -> No
     from jiuwenswarm.desktop_events import cli
 
     names = windows.task_names()
-    assert all(name.endswith(windows.instance_suffix()) and windows.instance_suffix() for name in names.values())
+    suffix = events.instance_suffix()
+    assert suffix and all(name.endswith(suffix) for name in names.values())
     try:
         assert cli.main(["--data-dir", str(data_root), "install", "--no-start"]) == 0
         assert all(windows.task_exists(name) for name in names.values())
