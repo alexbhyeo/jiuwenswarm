@@ -119,11 +119,14 @@ def test_window_messages_become_events_that_run_hooks(data_root: Path) -> None:
         _send(hwnd, windows.WM_WTSSESSION_CHANGE, windows.WTS_SESSION_UNLOCK)
         _send(hwnd, windows.WM_POWERBROADCAST, windows.PBT_APMSUSPEND)
         _send(hwnd, windows.WM_POWERBROADCAST, windows.PBT_APMRESUMEAUTOMATIC)
+        # Plugged in first: the real source Windows reports on registration races these.
         for guid, value in (
+            (windows.GUID_ACDC_POWER_SOURCE, 0),
             (windows.GUID_BATTERY_PERCENTAGE_REMAINING, 25),
             (windows.GUID_ACDC_POWER_SOURCE, 1),
             (windows.GUID_BATTERY_PERCENTAGE_REMAINING, 9),
             (windows.GUID_BATTERY_PERCENTAGE_REMAINING, 8),
+            (windows.GUID_ACDC_POWER_SOURCE, 0),
         ):
             setting = _power_setting(guid, value)
             _send(hwnd, windows.WM_POWERBROADCAST, windows.PBT_POWERSETTINGCHANGE, ctypes.addressof(setting))
@@ -134,7 +137,7 @@ def test_window_messages_become_events_that_run_hooks(data_root: Path) -> None:
         _send(hwnd, windows.WM_DEVICECHANGE, windows.DBT_DEVICEREMOVECOMPLETE, ctypes.addressof(usb))
 
         expected = [
-            "lock|", "unlock|", "suspend|", "resume|", "battery-low|9",
+            "lock|", "unlock|", "suspend|", "resume|", "power-changed|battery", "battery-low|9", "power-changed|ac",
             "device-added|Q:", "device-removed|USB\\VID_046D&PID_C52B\\5&2a1b",
         ]
         seen = _wait_for(expected)

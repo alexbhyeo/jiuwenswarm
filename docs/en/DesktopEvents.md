@@ -35,6 +35,7 @@ Options:
 | `theme-set` | Apps switching between light and dark mode | `light` or `dark` |
 | `font-set` | A font command | the font name |
 | `battery-low` | The battery dropping to the threshold while on battery; once per discharge | the percentage |
+| `power-changed` | Unplugging or plugging in the charger | `battery` or `ac` |
 | `suspend` / `resume` | Going to sleep / waking up | empty |
 | `lock` / `unlock` | Locking / unlocking the screen | empty |
 | `network-changed` | The connection level changing, after 3 seconds without further change | `internet`, `constrained`, `local` or `none` |

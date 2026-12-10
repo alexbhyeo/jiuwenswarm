@@ -27,6 +27,7 @@ EVENTS: dict[str, str] = {
     "theme-set": "light or dark",
     "font-set": "the font name: raised by a font command",
     "battery-low": "the battery percentage",
+    "power-changed": "battery when unplugged, ac when plugged in",
     "suspend": "empty: the computer is going to sleep",
     "resume": "empty: the computer woke up",
     "lock": "empty: the screen was locked",

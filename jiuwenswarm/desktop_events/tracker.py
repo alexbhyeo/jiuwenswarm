@@ -28,8 +28,12 @@ class EventTracker:
         self._devices: dict[tuple[str, str], float] = {}
 
     def power_source(self, on_battery: bool) -> Fired:
-        self._on_battery = on_battery
-        return self._check_battery()
+        """Plugged in or not; the first reading only sets the baseline, as Windows repeats it."""
+        previous, self._on_battery = self._on_battery, on_battery
+        fired: Fired = []
+        if previous is not None and previous != on_battery:
+            fired.append(("power-changed", "battery" if on_battery else "ac"))
+        return fired + self._check_battery()
 
     def battery(self, percent: int) -> Fired:
         self._percent = percent
