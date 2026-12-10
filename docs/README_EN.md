@@ -136,6 +136,11 @@ This page collects common JiuwenSwarm usage instructions, feature documentation,
       <td width="50%">Operate native application windows through screenshots and real mouse/keyboard input.</td>
     </tr>
     <tr>
+      <td width="22%"><strong>Desktop Events</strong></td>
+      <td width="28%"><a href="en/DesktopEvents.md">Desktop events</a></td>
+      <td width="50%">Run your hooks and a JiuwenSwarm prompt when you sign in, Windows updates, the theme, battery, network or a device changes.</td>
+    </tr>
+    <tr>
       <td width="22%"><strong>Browser Extension</strong></td>
       <td width="28%"><a href="en/browser-extension/BrowserExtension.md">Browser Extension</a> / <a href="en/browser-extension/BrowserExtensionGuide.md">Guide</a> / <a href="en/browser-extension/BrowserExtensionInstall.md">Install</a></td>
       <td width="50%">A Chromium extension that puts the JiuwenSwarm agent beside any page you read.</td>

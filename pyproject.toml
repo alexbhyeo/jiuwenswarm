@@ -171,6 +171,7 @@ test = [
 [project.scripts]
 jiuwenswarm = "jiuwenswarm.channels.cli.main:main"
 jiuwenswarm-process = "jiuwenswarm.channels.process_cli.main:main"
+jiuwenswarm-events = "jiuwenswarm.desktop_events.cli:main"
 jiuwenswarm-app = "jiuwenswarm.app:main"
 jiuwenswarm-agentserver = "jiuwenswarm.server.app_agentserver:main"
 jiuwenswarm-gateway = "agent_gateway.app_gateway:main"

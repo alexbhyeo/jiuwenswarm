@@ -146,6 +146,11 @@
       <td width="50%">通过截图与真实鼠标键盘输入操作本机原生应用窗口。</td>
     </tr>
     <tr>
+      <td width="22%"><strong>桌面事件</strong></td>
+      <td width="28%"><a href="zh/桌面事件.md">桌面事件</a></td>
+      <td width="50%">登录、Windows 更新、主题、电量、网络或设备变化时，运行你的钩子和 JiuwenSwarm 提示词。</td>
+    </tr>
+    <tr>
       <td width="22%"><strong>浏览器扩展</strong></td>
       <td width="28%"><a href="zh/browser-extension/浏览器扩展.md">浏览器扩展</a> / <a href="zh/browser-extension/浏览器扩展指南.md">指南</a> / <a href="zh/browser-extension/浏览器扩展安装.md">安装</a></td>
       <td width="50%">一款 Chromium 扩展，将 JiuwenSwarm 智能体带到你阅读的任意页面旁。</td>

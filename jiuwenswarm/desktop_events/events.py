@@ -1,0 +1,290 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""Firing one desktop event: the user's hooks first, then JiuwenSwarm in the background."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from jiuwenswarm.common.paths import get_logs_dir, get_profile_data_dir, get_user_workspace_dir
+
+# Every event the bridge knows, with what ``{{argument}}`` holds for it. The first six are
+# Omarchy's hooks (``pre-update`` stands in for ``pre-refresh-pacman``); the rest are the
+# desktop events Windows adds. ``fire`` takes any other plain label too, so a user's own
+# command can raise an event of its own.
+EVENTS: dict[str, str] = {
+    "post-boot": "empty: the user has signed in",
+    "post-update": "the title of the update Windows Update installed",
+    "pre-update": "empty: raised by an update command before it starts",
+    "theme-set": "light or dark",
+    "font-set": "the font name: raised by a font command",
+    "battery-low": "the battery percentage",
+    "suspend": "empty: the computer is going to sleep",
+    "resume": "empty: the computer woke up",
+    "lock": "empty: the screen was locked",
+    "unlock": "empty: the screen was unlocked",
+    "network-changed": "internet, constrained, local or none",
+    "device-added": "a USB device path, or the drive letter of a new volume such as E:",
+    "device-removed": "the same as device-added",
+}
+
+_EVENT_NAME = re.compile(r"^[a-z0-9-]+$")
+
+# The agent's own turn budget, and the wall clock after which the run is killed regardless,
+# as Omarchy's ``--timeout 240`` inside ``RuntimeMaxSec=300``.
+AGENT_TIMEOUT_SECONDS = 240
+AGENT_KILL_SECONDS = 300
+HOOK_TIMEOUT_SECONDS = 120
+
+_IS_WINDOWS = sys.platform == "win32"
+_CREATE_NEW_PROCESS_GROUP = 0x00000200
+_CREATE_NO_WINDOW = 0x08000000
+_CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+
+def is_event_name(name: str) -> bool:
+    """Whether ``name`` is a plain event label: it becomes a file name, so no paths."""
+    return bool(_EVENT_NAME.match(name))
+
+
+def events_root() -> Path:
+    """The user's hooks and prompts: user data, so under the profile."""
+    return get_profile_data_dir() / "desktop_events"
+
+
+def hooks_dir(event: str) -> Path:
+    return events_root() / "hooks" / f"{event}.d"
+
+
+def prompt_path(event: str) -> Path:
+    return events_root() / "agent-events" / f"{event}.md"
+
+
+def log_dir() -> Path:
+    return get_logs_dir() / "desktop_events"
+
+
+def listener_state_path() -> Path:
+    """Where the running listener records its pid and window: system state, not profile."""
+    return get_user_workspace_dir() / "run" / "desktop-events-listener.json"
+
+
+def log_line(message: str) -> None:
+    """Append one line to ``events.log``: what fired, what ran, what failed."""
+    directory = log_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    with open(directory / "events.log", "a", encoding="utf-8") as handle:
+        handle.write(f"{stamp} {message}\n")
+
+
+def list_hooks(event: str) -> list[Path]:
+    """The hooks that run for ``event``, in name order; ``.sample`` files are switched off."""
+    directory = hooks_dir(event)
+    if not directory.is_dir():
+        return []
+    return sorted(
+        path for path in directory.iterdir()
+        if path.is_file() and not path.name.endswith(".sample")
+    )
+
+
+def hook_command(path: Path, argument: str) -> list[str] | None:
+    """How to run one hook script, or None for a file this platform cannot run.
+
+    A batch file gets no argument on its command line: cmd.exe would read ``&`` or ``|`` in
+    a device path or an update title as its own syntax. It reads ``%JIUWENSWARM_EVENT_ARGUMENT%``,
+    which every hook gets as well.
+    """
+    suffix = path.suffix.lower()
+    if suffix == ".py":
+        return [sys.executable, str(path), argument]
+    if _IS_WINDOWS:
+        if suffix == ".ps1":
+            return [
+                "powershell.exe", "-NoProfile", "-NonInteractive",
+                "-ExecutionPolicy", "Bypass", "-File", str(path), argument,
+            ]
+        if suffix in (".cmd", ".bat"):
+            return [str(path)]
+        if suffix == ".exe":
+            return [str(path), argument]
+        return None
+    if os.access(path, os.X_OK):
+        return [str(path), argument]
+    return None
+
+
+@dataclass
+class HookResult:
+    path: Path
+    returncode: int | None
+    output: str = ""
+
+
+def run_hooks(event: str, argument: str) -> list[HookResult]:
+    """Run each hook in turn, as Omarchy does: one failing does not stop the rest."""
+    results: list[HookResult] = []
+    env = dict(os.environ, JIUWENSWARM_EVENT=event, JIUWENSWARM_EVENT_ARGUMENT=argument)
+    for path in list_hooks(event):
+        command = hook_command(path, argument)
+        if command is None:
+            log_line(f"{event}: skipped {path.name}: not a script this platform runs")
+            results.append(HookResult(path, None, "not runnable"))
+            continue
+        try:
+            completed = subprocess.run(
+                command,
+                cwd=path.parent,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=HOOK_TIMEOUT_SECONDS,
+                creationflags=_CREATE_NO_WINDOW if _IS_WINDOWS else 0,
+                check=False,
+            )
+            result = HookResult(path, completed.returncode, (completed.stdout + completed.stderr).strip())
+        except subprocess.TimeoutExpired:
+            result = HookResult(path, None, f"timed out after {HOOK_TIMEOUT_SECONDS}s")
+        except OSError as error:
+            result = HookResult(path, None, str(error))
+        if result.returncode == 0:
+            log_line(f"{event}: hook {path.name} ok")
+        else:
+            log_line(f"{event}: hook {path.name} failed ({result.returncode}): {result.output[:300]}")
+        results.append(result)
+    return results
+
+
+def render_prompt(event: str, argument: str) -> str | None:
+    """The event's prompt with ``{{argument}}`` filled in; None when there is nothing to run."""
+    path = prompt_path(event)
+    if not path.is_file():
+        return None
+    prompt = path.read_text(encoding="utf-8").replace("{{argument}}", argument)
+    return prompt if prompt.strip() else None
+
+
+def find_agent() -> list[str] | None:
+    """``jiuwenswarm-process`` from the same install as this Python, else from PATH."""
+    name = "jiuwenswarm-process.exe" if _IS_WINDOWS else "jiuwenswarm-process"
+    beside = Path(sys.executable).with_name(name)
+    if beside.is_file():
+        return [str(beside)]
+    found = shutil.which("jiuwenswarm-process")
+    return [found] if found else None
+
+
+def background_python() -> str:
+    """The interpreter for detached runs: ``pythonw`` on Windows, so no console flashes up."""
+    if _IS_WINDOWS:
+        windowless = Path(sys.executable).with_name("pythonw.exe")
+        if windowless.is_file():
+            return str(windowless)
+    return sys.executable
+
+
+def spawn_detached(args: list[str]) -> int:
+    """Start ``args`` so it outlives this process and whatever started it; returns its pid."""
+    if _IS_WINDOWS:
+        flags = _CREATE_NO_WINDOW | _CREATE_NEW_PROCESS_GROUP
+        try:
+            # Leave Task Scheduler's job, which ends with the task that fired the event.
+            process = subprocess.Popen(
+                args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, close_fds=True,
+                creationflags=flags | _CREATE_BREAKAWAY_FROM_JOB,
+            )
+        except OSError:
+            # A job that forbids breaking away refuses the flag; run inside it instead.
+            process = subprocess.Popen(
+                args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, close_fds=True, creationflags=flags,
+            )
+    else:
+        process = subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, close_fds=True, start_new_session=True,
+        )
+    return process.pid
+
+
+def module_command(*args: str) -> list[str]:
+    """This package run in the background, with the data root pinned for the child."""
+    return [
+        background_python(), "-m", "jiuwenswarm.desktop_events",
+        "--data-dir", str(get_user_workspace_dir()), *args,
+    ]
+
+
+def start_agent(event: str, argument: str) -> Path | None:
+    """Start the event's JiuwenSwarm turn in the background; returns its log, or None."""
+    if render_prompt(event, argument) is None:
+        return None
+    if find_agent() is None:
+        log_line(f"{event}: a prompt is set but jiuwenswarm-process was not found")
+        return None
+    directory = log_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    log = directory / f"{event}-{stamp}-{os.getpid()}.log"
+    pid = spawn_detached(module_command("run-agent", event, argument, "--log", str(log)))
+    log_line(f"{event}: started JiuwenSwarm (pid {pid}), answer in {log.name}")
+    return log
+
+
+def run_agent(event: str, argument: str, log: Path) -> int:
+    """One headless JiuwenSwarm turn for the event, its answer written to ``log``."""
+    prompt = render_prompt(event, argument)
+    agent = find_agent()
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w", encoding="utf-8") as handle:
+        handle.write(f"event: {event}\nargument: {argument}\nstarted: {datetime.now().astimezone().isoformat()}\n")
+        if prompt is None or agent is None:
+            handle.write("nothing to run: no prompt or no jiuwenswarm-process\n")
+            return 0
+        handle.write(f"prompt:\n{prompt.strip()}\n\nanswer:\n")
+        handle.flush()
+        started = time.monotonic()
+        try:
+            completed = subprocess.run(
+                [*agent, "--timeout", str(AGENT_TIMEOUT_SECONDS), "--cwd", str(Path.home()), prompt],
+                stdin=subprocess.DEVNULL,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+                timeout=AGENT_KILL_SECONDS,
+                creationflags=_CREATE_NO_WINDOW if _IS_WINDOWS else 0,
+                check=False,
+            )
+            code = completed.returncode
+        except subprocess.TimeoutExpired:
+            code = -1
+            handle.write(f"\nkilled after {AGENT_KILL_SECONDS}s\n")
+        handle.write(f"\nexit: {code} after {time.monotonic() - started:.0f}s\n")
+    log_line(f"{event}: JiuwenSwarm finished with exit {code}, answer in {log.name}")
+    return code
+
+
+def fire(event: str, argument: str = "") -> Path | None:
+    """Fire ``event``: run its hooks now, then start its prompt in the background."""
+    if not is_event_name(event):
+        raise ValueError(f"invalid event name: {event!r}")
+    log_line(f"{event}: fired" + (f" with {argument!r}" if argument else ""))
+    run_hooks(event, argument)
+    return start_agent(event, argument)
+
+
+def fire_in_background(event: str, argument: str = "") -> int:
+    """What the listener calls: fire in a child, so a slow hook never stalls the message loop."""
+    return spawn_detached(module_command("fire", event, argument))

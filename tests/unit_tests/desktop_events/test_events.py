@@ -1,0 +1,120 @@
+# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+
+"""Firing a desktop event: hook discovery and running, prompts, and the agent run's log."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+from jiuwenswarm.desktop_events import events
+
+
+@pytest.fixture
+def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "data"
+    monkeypatch.setattr(events, "get_profile_data_dir", lambda: root / "profile")
+    monkeypatch.setattr(events, "get_logs_dir", lambda: root / "logs")
+    monkeypatch.setattr(events, "get_user_workspace_dir", lambda: root)
+    return root
+
+
+def _hook(event: str, name: str, body: str) -> Path:
+    directory = events.hooks_dir(event)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("name", ["", "../post-boot", "hooks/post-boot", "Post-Boot", "a b", "."])
+def test_event_names_that_would_leave_the_hooks_folder_are_refused(data_root: Path, name: str) -> None:
+    assert not events.is_event_name(name)
+    with pytest.raises(ValueError):
+        events.fire(name)
+
+
+def test_hooks_run_in_name_order_skip_samples_and_survive_a_failure(data_root: Path) -> None:
+    out = data_root / "out.txt"
+    record = (
+        "import os, sys\n"
+        f"OUT = {str(out)!r}\n"
+        "line = ' '.join([os.path.basename(__file__), sys.argv[1], os.environ['JIUWENSWARM_EVENT']])\n"
+        "open(OUT, 'a', encoding='utf-8').write(line + '\\n')\n"
+    )
+    _hook("theme-set", "20-second.py", record)
+    _hook("theme-set", "10-fails.py", "raise SystemExit(3)\n")
+    _hook("theme-set", "15-first.py", record)
+    _hook("theme-set", "30-off.py.sample", "raise SystemExit('a sample must not run')\n")
+
+    results = events.run_hooks("theme-set", "dark")
+
+    assert [result.path.name for result in results] == ["10-fails.py", "15-first.py", "20-second.py"]
+    assert [result.returncode for result in results] == [3, 0, 0]
+    assert out.read_text(encoding="utf-8").splitlines() == [
+        "15-first.py dark theme-set",
+        "20-second.py dark theme-set",
+    ]
+    assert "hook 10-fails.py failed (3)" in (data_root / "logs/desktop_events/events.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="batch hooks are Windows only")
+def test_a_batch_hook_gets_the_argument_without_cmd_reading_it_as_syntax(data_root: Path) -> None:
+    # A USB device path holds '&'. On cmd's command line it would end the command and
+    # start another; through the environment it stays one value.
+    argument = r"USB\VID_046D&PID_C52B&echo injected>injected.txt"
+    _hook(
+        "device-added",
+        "hook.cmd",
+        '@echo off\r\nset JIUWENSWARM_EVENT_ARGUMENT> "%~dp0seen.txt"\r\n',
+    )
+
+    [result] = events.run_hooks("device-added", argument)
+
+    directory = events.hooks_dir("device-added")
+    assert result.returncode == 0
+    assert (directory / "seen.txt").read_text().strip() == f"JIUWENSWARM_EVENT_ARGUMENT={argument}"
+    assert not (directory / "injected.txt").exists()
+
+
+def test_the_prompt_fills_in_the_argument_and_a_missing_or_blank_one_runs_nothing(data_root: Path) -> None:
+    assert events.render_prompt("battery-low", "8") is None
+    path = events.prompt_path("battery-low")
+    path.parent.mkdir(parents=True)
+    path.write_text("  \n", encoding="utf-8")
+    assert events.render_prompt("battery-low", "8") is None
+    path.write_text("Battery at {{argument}}%, then {{argument}}% again.", encoding="utf-8")
+    assert events.render_prompt("battery-low", "8") == "Battery at 8%, then 8% again."
+    assert events.start_agent("post-boot", "") is None
+
+
+def test_the_agent_run_writes_its_answer_and_is_killed_when_it_overruns(
+    data_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prompt = events.prompt_path("resume")
+    prompt.parent.mkdir(parents=True)
+    prompt.write_text("Woke after {{argument}}.", encoding="utf-8")
+    agent = tmp_path / "agent.py"
+    agent.write_text(
+        "import sys, time\n"
+        "print('answer to:', sys.argv[-1], flush=True)\n"
+        "if 'slow' in sys.argv[-1]:\n"
+        "    time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(events, "find_agent", lambda: [sys.executable, str(agent)])
+    monkeypatch.setattr(events, "AGENT_KILL_SECONDS", 2)
+
+    log = tmp_path / "fast.log"
+    assert events.run_agent("resume", "an hour", log) == 0
+    text = log.read_text(encoding="utf-8")
+    assert "answer to: Woke after an hour." in text
+    assert "exit: 0" in text
+
+    log = tmp_path / "slow.log"
+    assert events.run_agent("resume", "slow", log) == -1
+    assert "killed after 2s" in log.read_text(encoding="utf-8")
