@@ -160,6 +160,7 @@ flowchart TD
 | `font-set` | 字体名 | 用户自己的字体命令调用 `fire` |
 | `battery-low` | 电量百分比 | tracker 电量阈值判定（默认 ≤10%，且未重复告警） |
 | `power-changed` | `battery`/`ac` | tracker 检测到交直流电源切换；`argument == "battery"` 时额外自动弹出系统通知（见 5.2） |
+| `cpu-high` | CPU 百分比 | tracker CPU 阈值判定（默认 ≥60%，且未重复告警）；额外自动弹出含 PID/进程名/CPU 占比的系统通知（见 5.3） |
 | `suspend` / `resume` | 空 | 系统睡眠/唤醒广播 |
 | `lock` / `unlock` | 空 | 会话锁屏/解锁通知 |
 | `network-changed` | `internet`/`constrained`/`local`/`none` | tracker 检测到连通性级别变化 |
@@ -258,3 +259,58 @@ test_unplugging_raises_a_real_notification_end_to_end` 在独立子进程里跑�
 `windows.Listener`，伪造一次 `WM_POWERBROADCAST` 电源切换消息，断言 `windows.
 show_notification` 真的被调用且参数与 `UNPLUG_NOTIFICATION_TITLE`/`BODY` 一致
 （balloon 展示时长缩短为 0.1 秒以保持测试快速，但走的是完全真实的原生通知调用）。
+
+### 5.3 CPU 占用过高：唯一的轮询事件，通知里带 PID/进程名/占比
+
+CPU 负载没有系统通知可订阅（不同于电量、网络、主题等），`cpu-high` 因此是本模块
+唯一真正"轮询"的内置事件：两个平台的 `Listener` 各自在 `create()`/`_register()`
+里额外起一个后台线程 `_poll_cpu`，每隔 `events.CPU_POLL_INTERVAL_SECONDS`（默认 5
+秒）调用一次 `events.sample_cpu()`：
+
+```python
+def sample_cpu() -> tuple[float, list[tuple[int, str, float]]]:
+    percent = psutil.cpu_percent(interval=CPU_POLL_INTERVAL_SECONDS)   # 本身就阻塞这段时间
+    return percent, top_cpu_processes()
+```
+
+`psutil.cpu_percent(interval=...)` 阻塞着采样这段时间内的整体占用，返回时恰好也是
+给 `top_cpu_processes()`（`psutil.process_iter(...)` 按 `cpu_percent()` 排序取前
+`TOP_CPU_PROCESS_COUNT`，默认 3 个）取一次"同一窗口"的各进程占比的好时机——
+`Process.cpu_percent()` 不带 `interval` 时量的是"距上次调用的增量"，两个线程生命周
+期里第一次调用永远是没有意义的 0，所以 `_poll_cpu` 在进入循环前先丢弃调用一次
+`top_cpu_processes()` 热身，之后每轮都在同一时刻刷新，供 `tracker.cpu()` 判定阈值
+的同时，把这一轮的 `(pid, name, percent)` 列表缓存在 `self._last_cpu_processes`。
+
+阈值可配置：`tracker.DEFAULT_CPU_THRESHOLD = 60`，`EventTracker(..., cpu_threshold=N)`；
+`jiuwenswarm-events listen/install --cpu-threshold N` 一路透传到
+`windows.listener_task_xml`/`macos.listener_plist` 写入 Task Scheduler/launchd 的启动
+参数里，和 `--battery-threshold` 是完全对称的写法。判定逻辑（`EventTracker.cpu()`）
+与 `_check_battery()` 同构：达到阈值且本轮未告警过才 fire 一次，回落到阈值以下才
+重新允许下一次告警。
+
+`windows.Listener._emit()` 与 `macos.Listener._emit()` 命中 `event == "cpu-high"` 时，
+和 `power-changed` 一样另起一个守护线程调用
+
+```python
+events.notify_cpu_high(argument, self._last_cpu_processes)
+```
+
+而不是让 `top_cpu_processes()` 在通知那一刻重新采样——此时距离上一次调用只过了几
+毫秒，量出来的增量必然接近 0%，是没有意义的数字，所以总是使用本轮 `_poll_cpu` 已
+经量好的缓存。`notify_cpu_high` 只是把百分比和每个进程各自一行拼起来（
+`format_cpu_notification`）：
+
+```
+CPU at 75%
+hog.exe (PID 4321): 55%
+other.exe (PID 8765): 20%
+```
+
+Windows 的通知气泡（`NIF_INFO`/`szInfo`）与 macOS 的 `display notification` 都按字面
+换行符分行显示，不需要像外部 `notify.ps1`（见该脚本自身注释）那样另用分隔符拼接。
+
+Windows 侧有真实系统测试覆盖：`test_cpu_high_raises_a_real_notification_end_to_end`
+把 `events.sample_cpu`换成一个返回固定百分比和固定进程列表的假函数（真实触发 60%+
+CPU 并不可靠、也拖慢测试），但 `Listener._poll_cpu` → `tracker.cpu()` → `_emit()` →
+`notify_cpu_high` → `notify()` → `windows.show_notification` 这条链路本身完全真实，
+断言气泡标题、正文（每个进程各占一行）及钩子都收到了 `cpu-high|75`。

@@ -3,7 +3,7 @@
 """The macOS side of desktop events: a run-loop listener and two LaunchAgents.
 
 The listener is one process on a CoreFoundation run loop, fed by the system's own
-notifications; it does not poll:
+notifications rather than a poll, for everything that has one:
 
 - the power source and battery level: IOKit ``IOPSNotificationCreateRunLoopSource``;
 - sleep and wake: IOKit ``IORegisterForSystemPower``;
@@ -12,7 +12,10 @@ notifications; it does not poll:
 - USB devices: IOKit matching notifications on ``IOUSBHostDevice``;
 - drives: a kqueue on ``/Volumes``.
 
-Everything is reached through ctypes, so no extra package is needed and none of it asks
+CPU load has no such notification, so ``cpu-high`` is a genuine poll, on its own background
+thread (see ``Listener._poll_cpu``), using ``psutil`` rather than ctypes.
+
+Everything else is reached through ctypes, so no extra package is needed and none of it asks
 for a privacy permission. Sign-in and macOS updates are left to launchd: one LaunchAgent
 starts the listener at login (which fires ``post-boot``), another watches
 ``/Library/Receipts/InstallHistory.plist`` and fires ``post-update`` for each new macOS update.
@@ -37,7 +40,7 @@ from pathlib import Path
 from jiuwenswarm.common.paths import get_user_workspace_dir
 from jiuwenswarm.desktop_events import events
 from jiuwenswarm.desktop_events.registry import EventSource, sources_for
-from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, EventTracker
+from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, DEFAULT_CPU_THRESHOLD, EventTracker
 
 LABEL_PREFIX = "com.jiuwenswarm.desktop-events"
 INSTALL_HISTORY = Path("/Library/Receipts/InstallHistory.plist")
@@ -138,10 +141,14 @@ def _agent(label: str, arguments: list[str], extra: dict) -> bytes:
     return plistlib.dumps(body)
 
 
-def listener_plist(battery_threshold: int) -> bytes:
+def listener_plist(battery_threshold: int, cpu_threshold: int = DEFAULT_CPU_THRESHOLD) -> bytes:
     return _agent(
         task_names()["listener"],
-        ["listen", "--boot", "--battery-threshold", str(battery_threshold)],
+        [
+            "listen", "--boot",
+            "--battery-threshold", str(battery_threshold),
+            "--cpu-threshold", str(cpu_threshold),
+        ],
         {
             "RunAtLoad": True,
             # "Crashed" only matches crash-type signals (SIGILL/SIGSEGV/...), never SIGTERM --
@@ -170,9 +177,12 @@ def _domain() -> str:
     return f"gui/{os.getuid()}"
 
 
-def register_tasks(battery_threshold: int = DEFAULT_BATTERY_THRESHOLD) -> dict[str, str]:
+def register_tasks(
+    battery_threshold: int = DEFAULT_BATTERY_THRESHOLD, cpu_threshold: int = DEFAULT_CPU_THRESHOLD,
+) -> dict[str, str]:
     names = task_names()
-    for key, body in (("listener", listener_plist(battery_threshold)), ("post-update", update_plist())):
+    listener_body = listener_plist(battery_threshold, cpu_threshold)
+    for key, body in (("listener", listener_body), ("post-update", update_plist())):
         path = plist_path(names[key])
         path.parent.mkdir(parents=True, exist_ok=True)
         events.log_dir().mkdir(parents=True, exist_ok=True)
@@ -242,15 +252,17 @@ class Listener:
         self,
         spawn: Callable[[str, str], object] = events.fire_in_background,
         battery_threshold: int = DEFAULT_BATTERY_THRESHOLD,
+        cpu_threshold: int = DEFAULT_CPU_THRESHOLD,
     ) -> None:
         self.spawn = spawn
-        self.tracker = EventTracker(battery_threshold)
+        self.tracker = EventTracker(battery_threshold, cpu_threshold)
         self.sources: list[str] = []
         self._lock = threading.Lock()
         self._keep: list[object] = []  # callbacks and buffers C holds pointers to
         self._network_timer: threading.Timer | None = None
         self._network_flags: int | None = None
         self._custom_sources: list[EventSource] = []
+        self._last_cpu_processes: list[tuple[int, str, float]] = []
         self._load()
 
     def _load(self) -> None:
@@ -354,6 +366,10 @@ class Listener:
                 # run loop's own thread, so it must not block here.
                 threading.Thread(
                     target=events.notify_power_changed, args=(argument,), daemon=True,
+                ).start()
+            elif event == "cpu-high":
+                threading.Thread(
+                    target=events.notify_cpu_high, args=(argument, self._last_cpu_processes), daemon=True,
                 ).start()
             try:
                 self.spawn(event, argument)
@@ -561,12 +577,23 @@ class Listener:
             self._custom_sources.append(source)
             self.sources.append(source.name)
 
+    def _register_cpu_poll(self) -> None:
+        threading.Thread(target=self._guard("cpu", self._poll_cpu), daemon=True).start()
+        self.sources.append("cpu")
+
+    def _poll_cpu(self) -> None:
+        events.top_cpu_processes()  # discard: primes each process's cpu_percent() baseline
+        while True:
+            percent, processes = events.sample_cpu()
+            self._last_cpu_processes = processes
+            self._emit(self.tracker.cpu(percent))
+
     def create(self) -> None:
         self.run_loop = self.cf.CFRunLoopGetCurrent()
         for register in (
             self._register_power, self._register_sleep, self._register_session,
             self._register_network, self._register_usb, self._register_volumes,
-            self._register_custom_sources,
+            self._register_custom_sources, self._register_cpu_poll,
         ):
             try:
                 register()
@@ -657,7 +684,7 @@ def stop_listener(timeout: float = 5.0) -> bool:
     return False
 
 
-def listen(boot: bool, battery_threshold: int) -> int:
+def listen(boot: bool, battery_threshold: int, cpu_threshold: int = DEFAULT_CPU_THRESHOLD) -> int:
     if sys.platform != "darwin":
         raise OSError("the macOS listener runs on macOS only")
     lock = acquire_single_instance()
@@ -668,7 +695,7 @@ def listen(boot: bool, battery_threshold: int) -> int:
     # the default actions end the process, which is what stop and Ctrl+C mean.
     signal.signal(signal.SIGINT, signal.SIG_DFL)
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
-    listener = Listener(battery_threshold=battery_threshold)
+    listener = Listener(battery_threshold=battery_threshold, cpu_threshold=cpu_threshold)
     listener.create()
     path = events.listener_state_path()
     path.parent.mkdir(parents=True, exist_ok=True)

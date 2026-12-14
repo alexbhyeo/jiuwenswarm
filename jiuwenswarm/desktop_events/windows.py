@@ -3,9 +3,10 @@
 """The Windows side of desktop events: a hidden-window listener and Task Scheduler entries.
 
 Windows announces most desktop changes as window messages, so the listener is one hidden
-top-level window with a message loop: no polling. A message-only window would miss them,
+top-level window with a message loop, not a poll. A message-only window would miss them,
 since ``WM_SETTINGCHANGE``, ``WM_POWERBROADCAST`` and volume ``WM_DEVICECHANGE`` are
-broadcast to top-level windows only.
+broadcast to top-level windows only. CPU load has no such notification, so ``cpu-high`` is
+the one event polled, on its own background thread (see ``Listener._poll_cpu``).
 
 Sign-in and Windows Update are left to Task Scheduler, which sees them even when the listener
 is not running: a logon task starts the listener (which fires ``post-boot``), and an event
@@ -31,7 +32,7 @@ from xml.sax.saxutils import escape
 from jiuwenswarm.common.paths import get_user_workspace_dir
 from jiuwenswarm.desktop_events import events
 from jiuwenswarm.desktop_events.registry import EventSource, sources_for
-from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, EventTracker
+from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, DEFAULT_CPU_THRESHOLD, EventTracker
 
 WINDOW_CLASS = "JiuwenSwarmDesktopEvents"
 
@@ -168,12 +169,16 @@ def task_xml(
 """
 
 
-def listener_task_xml(user: str, battery_threshold: int) -> str:
+def listener_task_xml(user: str, battery_threshold: int, cpu_threshold: int = DEFAULT_CPU_THRESHOLD) -> str:
     trigger = f"<LogonTrigger><Enabled>true</Enabled><UserId>{escape(user)}</UserId></LogonTrigger>"
     return task_xml(
         "Starts the JiuwenSwarm desktop events listener at sign-in and fires post-boot.",
         trigger,
-        ["listen", "--boot", "--battery-threshold", str(battery_threshold)],
+        [
+            "listen", "--boot",
+            "--battery-threshold", str(battery_threshold),
+            "--cpu-threshold", str(cpu_threshold),
+        ],
         user,
         one_instance=True,
         time_limit="PT0S",
@@ -221,10 +226,12 @@ def delete_task(name: str) -> bool:
     return _schtasks("/Delete", "/F", "/TN", name).returncode == 0
 
 
-def register_tasks(battery_threshold: int = DEFAULT_BATTERY_THRESHOLD) -> dict[str, str]:
+def register_tasks(
+    battery_threshold: int = DEFAULT_BATTERY_THRESHOLD, cpu_threshold: int = DEFAULT_CPU_THRESHOLD,
+) -> dict[str, str]:
     names = task_names()
     user = current_user()
-    register_task(names["listener"], listener_task_xml(user, battery_threshold))
+    register_task(names["listener"], listener_task_xml(user, battery_threshold, cpu_threshold))
     register_task(names["post-update"], update_task_xml(user))
     return names
 
@@ -406,14 +413,17 @@ class Listener:
         self,
         spawn: Callable[[str, str], object] = events.fire_in_background,
         battery_threshold: int = DEFAULT_BATTERY_THRESHOLD,
+        cpu_threshold: int = DEFAULT_CPU_THRESHOLD,
     ) -> None:
         self.spawn = spawn
-        self.tracker = EventTracker(battery_threshold)
+        self.tracker = EventTracker(battery_threshold, cpu_threshold)
         self.hwnd = None
         self._callbacks: list[object] = []
         self._registrations: list[tuple[Callable, object]] = []
         self._network_handle = None
         self._custom_sources: list[EventSource] = []
+        self._cpu_running = False
+        self._last_cpu_processes: list[tuple[int, str, float]] = []
         self._load()
 
     def _load(self) -> None:
@@ -506,6 +516,19 @@ class Listener:
         self.tracker.theme(read_light_theme())
         self._register_network()
         self._register_custom_sources()
+        self._register_cpu_poll()
+
+    def _register_cpu_poll(self) -> None:
+        self._cpu_running = True
+        threading.Thread(target=self._poll_cpu, daemon=True).start()
+
+    def _poll_cpu(self) -> None:
+        events.top_cpu_processes()  # discard: primes each process's cpu_percent() baseline
+        while self._cpu_running:
+            percent, processes = events.sample_cpu()
+            self._last_cpu_processes = processes
+            if self._cpu_running:
+                self._emit(self.tracker.cpu(percent))
 
     def _register_custom_sources(self) -> None:
         for source in sources_for("win32"):
@@ -577,6 +600,12 @@ class Listener:
                 # on the hidden window's message-pump thread, so it must not block here.
                 threading.Thread(
                     target=events.notify_power_changed, args=(argument,), daemon=True,
+                ).start()
+            elif event == "cpu-high":
+                # Same reasoning: don't block the message pump (here) or the poll thread
+                # (which called us) on the balloon's display time.
+                threading.Thread(
+                    target=events.notify_cpu_high, args=(argument, self._last_cpu_processes), daemon=True,
                 ).start()
             try:
                 self.spawn(event, argument)
@@ -659,6 +688,7 @@ class Listener:
             self._emit(self.tracker.device(added, name, time.monotonic()))
 
     def _unregister(self) -> None:
+        self._cpu_running = False
         for source in reversed(self._custom_sources):
             try:
                 source.stop()
@@ -753,7 +783,7 @@ def stop_listener(timeout: float = 5.0) -> bool:
     return False
 
 
-def listen(boot: bool, battery_threshold: int) -> int:
+def listen(boot: bool, battery_threshold: int, cpu_threshold: int = DEFAULT_CPU_THRESHOLD) -> int:
     """The listener process: one per data root, ``post-boot`` first when started at sign-in."""
     if sys.platform != "win32":
         raise OSError("the desktop events listener runs on Windows only")
@@ -761,7 +791,7 @@ def listen(boot: bool, battery_threshold: int) -> int:
     if mutex is None:
         events.log_line("listener: already running")
         return 0
-    listener = Listener(battery_threshold=battery_threshold)
+    listener = Listener(battery_threshold=battery_threshold, cpu_threshold=cpu_threshold)
     hwnd = listener.create()
     write_state(hwnd)
     events.log_line(f"listener: started (pid {os.getpid()})")

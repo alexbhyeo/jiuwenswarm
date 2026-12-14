@@ -9,6 +9,7 @@ nothing of the user's own setup is touched. Attaching a disk image needs no admi
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -75,7 +76,7 @@ def test_the_listener_registers_every_source_fires_post_boot_and_stops(data_root
     try:
         state = _wait(macos.read_state)
         assert state is not None and state["pid"] == first.pid
-        assert set(state["sources"]) == {"power", "sleep", "lock", "theme", "network", "usb", "volumes"}
+        assert set(state["sources"]) == {"power", "sleep", "lock", "theme", "network", "usb", "volumes", "cpu"}
         assert _wait(lambda: "post-boot|" in _fired())
 
         second = _listen(data_root)
@@ -88,6 +89,50 @@ def test_the_listener_registers_every_source_fires_post_boot_and_stops(data_root
         if first.poll() is None:
             first.kill()
     assert macos.read_state() is None
+
+
+_CPU_HIGH_NOTIFY_SCRIPT = (
+    "import json, sys, time\n"
+    "from pathlib import Path\n"
+    "from jiuwenswarm.desktop_events import events, macos\n"
+    "marker = Path(sys.argv[1])\n"
+    "fake_processes = [[4321, 'hog', 55.0], [8765, 'other', 20.0]]\n"
+    "def fake_sample_cpu():\n"
+    "    time.sleep(0.05)\n"
+    "    return 75.0, [tuple(item) for item in fake_processes]\n"
+    "events.sample_cpu = fake_sample_cpu\n"
+    "real = macos.show_notification\n"
+    "def recording(title, body):\n"
+    "    marker.write_text(json.dumps([title, body]), encoding='utf-8')\n"
+    "    return real(title, body)\n"
+    "macos.show_notification = recording\n"
+    "sys.exit(macos.listen(False, 10, cpu_threshold=60))\n"
+)
+
+
+def test_cpu_high_raises_a_real_notification_end_to_end(data_root: Path) -> None:
+    """The poll loop for real, with a faked ``events.sample_cpu`` so the test does not depend
+    on genuinely loading the CPU: Listener._poll_cpu -> tracker.cpu -> Listener._emit ->
+    events.notify_cpu_high -> events.notify -> macos.show_notification (a real Notification
+    Center banner via ``osascript``)."""
+    marker = data_root.parent / "cpu_notify_marker.json"
+    process = subprocess.Popen(
+        [sys.executable, "-c", _CPU_HIGH_NOTIFY_SCRIPT, str(marker)],
+        env={**os.environ, "JIUWENSWARM_DATA_DIR": str(data_root)},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        assert _wait(macos.read_state) is not None
+        assert _wait(lambda: marker.exists())
+        title, body = json.loads(marker.read_text(encoding="utf-8"))
+        assert title == events.CPU_HIGH_NOTIFICATION_TITLE
+        assert body == "CPU at 75%\nhog (PID 4321): 55%\nother (PID 8765): 20%"
+        assert _wait(lambda: "cpu-high|75" in _fired())
+        assert macos.stop_listener()
+        assert process.wait(10) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
 
 
 def test_attaching_a_disk_image_fires_device_added_and_removed(data_root: Path, tmp_path: Path) -> None:

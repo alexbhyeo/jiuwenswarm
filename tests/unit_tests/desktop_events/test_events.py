@@ -149,6 +149,22 @@ def test_notify_power_changed_fires_only_on_unplug(monkeypatch: pytest.MonkeyPat
     assert calls == []
 
 
+def test_format_cpu_notification_lists_one_process_per_line() -> None:
+    body = events.format_cpu_notification("75", [(4321, "hog.exe", 55.0), (8765, "other.exe", 20.0)])
+    assert body == "CPU at 75%\nhog.exe (PID 4321): 55%\nother.exe (PID 8765): 20%"
+    assert events.format_cpu_notification("60", []) == "CPU at 60%"
+
+
+def test_notify_cpu_high_shows_the_percentage_and_the_given_processes(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(events, "notify", lambda title, body: calls.append((title, body)) or True)
+
+    events.notify_cpu_high("75", [(4321, "hog.exe", 55.0)])
+    assert calls == [
+        (events.CPU_HIGH_NOTIFICATION_TITLE, "CPU at 75%\nhog.exe (PID 4321): 55%"),
+    ]
+
+
 def test_notify_is_false_for_an_unsupported_platform_or_a_failing_backend(
     data_root: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

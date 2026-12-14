@@ -9,6 +9,8 @@ import os
 import sys
 from pathlib import Path
 
+from jiuwenswarm.desktop_events.tracker import DEFAULT_CPU_THRESHOLD
+
 # Each sample is a starting point that only reads and reports. A headless turn runs with
 # JiuwenSwarm's own permission settings, which allow every tool by default, so a prompt that
 # asks for changes gets them made with the user's rights.
@@ -108,7 +110,7 @@ def _cmd_listen(args: argparse.Namespace) -> int:
     if platform is None:
         print("The listener runs on Windows and macOS; `jiuwenswarm-events fire` works here.", file=sys.stderr)
         return 1
-    return platform.listen(args.boot, args.battery_threshold)
+    return platform.listen(args.boot, args.battery_threshold, args.cpu_threshold)
 
 
 def _cmd_check_updates(_args: argparse.Namespace) -> int:
@@ -128,11 +130,15 @@ def _cmd_install(args: argparse.Namespace) -> int:
     if platform is None:
         print("The listener runs on Windows and macOS; `jiuwenswarm-events fire` works here.")
         return 0
-    for name in platform.register_tasks(args.battery_threshold).values():
+    for name in platform.register_tasks(args.battery_threshold, args.cpu_threshold).values():
         print(f"Registered {name}")
     if not args.no_start and platform.read_state() is None:
         pid = events.spawn_detached(
-            events.module_command("listen", "--battery-threshold", str(args.battery_threshold)),
+            events.module_command(
+                "listen",
+                "--battery-threshold", str(args.battery_threshold),
+                "--cpu-threshold", str(args.cpu_threshold),
+            ),
         )
         print(f"Started the listener (pid {pid})")
     return 0
@@ -207,10 +213,18 @@ def build_parser() -> argparse.ArgumentParser:
     listen = commands.add_parser("listen", help="Run the listener (Windows or macOS) in the foreground.")
     listen.add_argument("--boot", action="store_true", help="Fire post-boot once the listener is up.")
     listen.add_argument("--battery-threshold", type=int, default=10, help="Percentage for battery-low (default 10).")
+    listen.add_argument(
+        "--cpu-threshold", type=int, default=DEFAULT_CPU_THRESHOLD,
+        help=f"Percentage for cpu-high (default {DEFAULT_CPU_THRESHOLD}).",
+    )
     listen.set_defaults(handler=_cmd_listen)
 
     install = commands.add_parser("install", help="Write the sample prompts, register the tasks, start the listener.")
     install.add_argument("--battery-threshold", type=int, default=10, help="Percentage for battery-low (default 10).")
+    install.add_argument(
+        "--cpu-threshold", type=int, default=DEFAULT_CPU_THRESHOLD,
+        help=f"Percentage for cpu-high (default {DEFAULT_CPU_THRESHOLD}).",
+    )
     install.add_argument("--no-start", action="store_true", help="Register only; the listener starts at next sign-in.")
     install.set_defaults(handler=_cmd_install)
 

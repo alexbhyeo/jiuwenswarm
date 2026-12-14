@@ -22,6 +22,17 @@ def test_battery_low_fires_once_per_discharge_and_only_on_battery() -> None:
     assert tracker.battery(10) == [("battery-low", "10")]
 
 
+def test_cpu_high_fires_once_per_stretch_at_or_above_the_threshold() -> None:
+    tracker = EventTracker(cpu_threshold=60)
+    assert tracker.cpu(59) == []
+    assert tracker.cpu(60) == [("cpu-high", "60")]
+    assert tracker.cpu(75) == []
+    assert tracker.cpu(60) == []
+    # Back below the line: the next climb above it warns again.
+    assert tracker.cpu(59) == []
+    assert tracker.cpu(61) == [("cpu-high", "61")]
+
+
 def test_power_changed_fires_on_each_plug_and_unplug_but_not_on_a_repeat() -> None:
     tracker = EventTracker(battery_threshold=10)
     assert tracker.battery(99) == []

@@ -202,6 +202,53 @@ def test_show_notification_raises_a_real_balloon() -> None:
     assert windows.show_notification("JiuwenSwarm test", "from the system test suite", display_seconds=0.1)
 
 
+_CPU_HIGH_NOTIFY_SCRIPT = (
+    "import json, sys, time\n"
+    "from pathlib import Path\n"
+    "from jiuwenswarm.desktop_events import events, windows\n"
+    "marker = Path(sys.argv[1])\n"
+    "fake_processes = [[4321, 'hog.exe', 55.0], [8765, 'other.exe', 20.0]]\n"
+    "def fake_sample_cpu():\n"
+    "    time.sleep(0.05)\n"
+    "    return 75.0, [tuple(item) for item in fake_processes]\n"
+    "events.sample_cpu = fake_sample_cpu\n"
+    "real = windows.show_notification\n"
+    "def recording(title, body, display_seconds=5.0):\n"
+    "    marker.write_text(json.dumps([title, body]), encoding='utf-8')\n"
+    "    return real(title, body, display_seconds=0.1)\n"
+    "windows.show_notification = recording\n"
+    "sys.exit(windows.listen(False, 10, cpu_threshold=60))\n"
+)
+
+
+def test_cpu_high_raises_a_real_notification_end_to_end(data_root: Path) -> None:
+    """The poll loop for real, with a faked ``events.sample_cpu`` so the test does not depend
+    on genuinely loading the CPU: Listener._poll_cpu -> tracker.cpu -> Listener._emit ->
+    events.notify_cpu_high -> events.notify -> windows.show_notification, with the balloon
+    itself genuinely shown (display time shortened so the test stays fast)."""
+    marker = data_root.parent / "cpu_notify_marker.json"
+    process = subprocess.Popen(
+        [sys.executable, "-c", _CPU_HIGH_NOTIFY_SCRIPT, str(marker)],
+        env={**os.environ, "JIUWENSWARM_DATA_DIR": str(data_root)},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        assert _wait_for_state(present=True) is not None
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not marker.exists():
+            time.sleep(0.1)
+        assert marker.exists()
+        title, body = json.loads(marker.read_text(encoding="utf-8"))
+        assert title == events.CPU_HIGH_NOTIFICATION_TITLE
+        assert body == "CPU at 75%\nhog.exe (PID 4321): 55%\nother.exe (PID 8765): 20%"
+        assert "cpu-high|75" in _wait_for(["cpu-high|75"])
+        assert windows.stop_listener()
+        assert process.wait(10) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+
+
 _CUSTOM_SOURCE_SCRIPT = (
     "import sys\n"
     "from jiuwenswarm.desktop_events import registry, windows\n"
@@ -299,6 +346,8 @@ def test_install_registers_tasks_that_task_scheduler_runs(data_root: Path) -> No
         assert "<Count>3</Count>" in listener_xml
         update_xml = windows._schtasks("/Query", "/TN", names["post-update"], "/XML").stdout
         assert "<RestartOnFailure>" not in update_xml
+        # install's default cpu-threshold reached the actual registered task's command line.
+        assert "--cpu-threshold" in listener_xml
 
         # At sign-in Task Scheduler starts the listener task; run it on demand instead.
         assert windows._schtasks("/Run", "/TN", names["listener"]).returncode == 0

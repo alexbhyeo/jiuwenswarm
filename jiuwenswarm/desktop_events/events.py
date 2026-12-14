@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+import psutil
+
 from jiuwenswarm.common.paths import get_logs_dir, get_profile_data_dir, get_user_workspace_dir
 
 # Every event the bridge knows, with what ``{{argument}}`` holds for it. The first six are
@@ -29,6 +31,7 @@ EVENTS: dict[str, str] = {
     "font-set": "the font name: raised by a font command",
     "battery-low": "the battery percentage",
     "power-changed": "battery when unplugged, ac when plugged in",
+    "cpu-high": "the CPU percentage",
     "suspend": "empty: the computer is going to sleep",
     "resume": "empty: the computer woke up",
     "lock": "empty: the screen was locked",
@@ -338,3 +341,52 @@ def notify_power_changed(argument: str) -> None:
     when they unplug (``argument == "battery"``); plugging back in stays silent."""
     if argument == "battery":
         notify(UNPLUG_NOTIFICATION_TITLE, UNPLUG_NOTIFICATION_BODY)
+
+
+CPU_POLL_INTERVAL_SECONDS = 5.0
+CPU_HIGH_NOTIFICATION_TITLE = "JiuwenSwarm: high CPU usage"
+TOP_CPU_PROCESS_COUNT = 3
+
+
+def top_cpu_processes(limit: int = TOP_CPU_PROCESS_COUNT) -> list[tuple[int, str, float]]:
+    """The ``limit`` processes most responsible for CPU load right now, as ``(pid, name,
+    percent)``, highest first; best-effort, skipping any process that exits or refuses access
+    while being read.
+
+    Each process's ``cpu_percent()`` is relative to its own last call, so this is only
+    meaningful once something else has already called it at least once before (``sample_cpu``
+    does, every poll).
+    """
+    processes: list[tuple[int, str, float]] = []
+    for proc in psutil.process_iter(["pid", "name", "cpu_percent"]):
+        try:
+            percent = proc.info["cpu_percent"]
+            if percent is None:
+                continue
+            processes.append((proc.info["pid"], proc.info["name"] or "?", percent))
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    processes.sort(key=lambda item: item[2], reverse=True)
+    return processes[:limit]
+
+
+def sample_cpu() -> tuple[float, list[tuple[int, str, float]]]:
+    """One CPU poll tick: blocks ``CPU_POLL_INTERVAL_SECONDS``, then returns the overall
+    percentage over that window and the processes most responsible for it over the same
+    window."""
+    percent = psutil.cpu_percent(interval=CPU_POLL_INTERVAL_SECONDS)
+    return percent, top_cpu_processes()
+
+
+def format_cpu_notification(percent: str, processes: list[tuple[int, str, float]]) -> str:
+    lines = [f"CPU at {percent}%"]
+    lines += [f"{name} (PID {pid}): {usage:.0f}%" for pid, name, usage in processes]
+    return "\n".join(lines)
+
+
+def notify_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None:
+    """Default behavior for the built-in ``cpu-high`` event: show the overall percentage and
+    the processes the listener already found most responsible for it (passed in by the poll
+    loop, not recomputed here: a fresh ``top_cpu_processes()`` call right now would read ~0%,
+    having had no time since its own last call to measure a real delta)."""
+    notify(CPU_HIGH_NOTIFICATION_TITLE, format_cpu_notification(percent, processes))

@@ -10,6 +10,7 @@ so the rules can be tested anywhere.
 from __future__ import annotations
 
 DEFAULT_BATTERY_THRESHOLD = 10
+DEFAULT_CPU_THRESHOLD = 60
 DEVICE_REPEAT_SECONDS = 2.0
 
 Fired = list[tuple[str, str]]
@@ -18,11 +19,17 @@ Fired = list[tuple[str, str]]
 class EventTracker:
     """Remembers the last state seen and reports only real changes."""
 
-    def __init__(self, battery_threshold: int = DEFAULT_BATTERY_THRESHOLD) -> None:
+    def __init__(
+        self,
+        battery_threshold: int = DEFAULT_BATTERY_THRESHOLD,
+        cpu_threshold: int = DEFAULT_CPU_THRESHOLD,
+    ) -> None:
         self.battery_threshold = battery_threshold
+        self.cpu_threshold = cpu_threshold
         self._on_battery: bool | None = None
         self._percent: int | None = None
         self._battery_warned = False
+        self._cpu_warned = False
         self._light: bool | None = None
         self._network: str | None = None
         self._devices: dict[tuple[str, str], float] = {}
@@ -52,6 +59,18 @@ class EventTracker:
             return []
         self._battery_warned = True
         return [("battery-low", str(self._percent))]
+
+    def cpu(self, percent: float) -> Fired:
+        """CPU load sampled just now; warns once per stretch at or above the threshold."""
+        high = percent >= self.cpu_threshold
+        if not high:
+            # Back below the line: the next climb above it warns again.
+            self._cpu_warned = False
+            return []
+        if self._cpu_warned:
+            return []
+        self._cpu_warned = True
+        return [("cpu-high", str(round(percent)))]
 
     def theme(self, light: bool) -> Fired:
         """Light or dark mode as read now; the first reading only sets the baseline."""
