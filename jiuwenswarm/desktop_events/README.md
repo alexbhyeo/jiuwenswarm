@@ -12,7 +12,8 @@
 
 支持 Windows（Task Scheduler + 隐藏窗口消息循环）和 macOS（launchd + CoreFoundation
 run loop）；某些内置事件（目前是 `power-changed` 断电、`cpu-high` CPU 过高）还会额外
-立即弹出一条原生系统通知，不等钩子或 JiuwenSwarm 跑完。
+立即弹出一条原生系统通知（Windows 为通知区域气泡，macOS 为 30 秒后自动关闭的对话框，
+无需通知权限），不等钩子或 JiuwenSwarm 跑完。
 
 完整架构、每个事件的触发来源、关键超时常量、通知实现细节见同目录
 [`ARCHITECTURE.md`](ARCHITECTURE.md)；给第三方接入自定义事件源（`registry.py`）的

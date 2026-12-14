@@ -227,8 +227,12 @@ def start(self, emit) -> None:
 - Windows：`windows.show_notification()` 创建一个仅为这一次调用存在的隐藏窗口（窗口过程
   直接用 `DefWindowProcW`，不注册 Python 回调，因此不存在回调生命周期问题），通过
   `Shell_NotifyIconW` 弹出通知区域气泡，展示后删除图标。
-- macOS：`macos.show_notification()` 通过 `osascript -e 'display notification ...'` 弹出
-  通知中心横幅，字符串按 AppleScript 字面量规则转义。
+- macOS：`macos.show_notification()` 以独立会话后台启动 `osascript -e 'display dialog ...'`
+  弹出对话框（带 `assets/bee-flying.png` 蜜蜂图标、单个 OK 按钮、`NOTIFICATION_DIALOG_SECONDS`
+  即 30 秒后自动关闭），不等待对话框关闭即返回；字符串按 AppleScript 字面量规则转义。
+  不用 `display notification` 横幅：它以 Script Editor 身份发送，用户未授予 Script Editor
+  通知权限时（未请求过权限的 Script Editor 甚至不会出现在"系统设置 → 通知"列表里）
+  系统静默丢弃横幅，`osascript` 却仍返回 0；对话框无需任何权限。
 - 两者都是尽力而为：失败只记日志、返回 `False`，不抛异常。
 
 开发者接入的完整步骤（何时调用 `register_source`、如何让监听器真正加载到这段代码、
@@ -306,7 +310,7 @@ hog.exe (PID 4321): 55%
 other.exe (PID 8765): 20%
 ```
 
-Windows 的通知气泡（`NIF_INFO`/`szInfo`）与 macOS 的 `display notification` 都按字面
+Windows 的通知气泡（`NIF_INFO`/`szInfo`）与 macOS 的 `display dialog` 都按字面
 换行符分行显示，不需要像外部 `notify.ps1`（见该脚本自身注释）那样另用分隔符拼接。
 
 Windows 侧有真实系统测试覆盖：`test_cpu_high_raises_a_real_notification_end_to_end`

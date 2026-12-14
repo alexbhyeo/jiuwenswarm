@@ -629,11 +629,38 @@ def applescript_string(text: str) -> str:
     return f'"{escaped}"'
 
 
+NOTIFICATION_ICON_PATH = Path(__file__).parent / "assets" / "bee-flying.png"
+NOTIFICATION_DIALOG_SECONDS = 30
+
+
+def notification_script(title: str, body: str, icon: Path | None = NOTIFICATION_ICON_PATH) -> str:
+    """The AppleScript for one notification dialog: ``title``/``body``, the bee icon when it
+    exists, a single OK button, and closing itself after ``NOTIFICATION_DIALOG_SECONDS``."""
+    icon_clause = f"with icon (POSIX file {applescript_string(str(icon))}) " if icon and icon.is_file() else ""
+    return (
+        f"display dialog {applescript_string(body)} with title {applescript_string(title)} "
+        f'{icon_clause}buttons {{"OK"}} default button "OK" giving up after {NOTIFICATION_DIALOG_SECONDS}'
+    )
+
+
 def show_notification(title: str, body: str) -> bool:
-    """A Notification Center banner, via ``osascript``; True once requested, best-effort."""
-    script = f"display notification {applescript_string(body)} with title {applescript_string(title)}"
-    result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
-    return result.returncode == 0
+    """A dialog via ``osascript``, not a Notification Center banner; True once launched, best-effort.
+
+    ``display notification`` posts as Script Editor, which macOS silently drops (still exiting
+    0) unless the user has granted Script Editor notification permission, and it never even
+    appears in System Settings until it asks. ``display dialog`` needs no permission. The
+    dialog runs detached so the caller is not held up while it is on screen.
+    """
+    try:
+        subprocess.Popen(
+            ["osascript", "-e", notification_script(title, body)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError as error:
+        events.log_line(f"notify: dialog failed: {error}")
+        return False
+    return True
 
 
 # --- one listener per data root --------------------------------------------------------

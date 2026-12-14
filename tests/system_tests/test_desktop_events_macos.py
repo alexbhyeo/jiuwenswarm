@@ -113,8 +113,8 @@ _CPU_HIGH_NOTIFY_SCRIPT = (
 def test_cpu_high_raises_a_real_notification_end_to_end(data_root: Path) -> None:
     """The poll loop for real, with a faked ``events.sample_cpu`` so the test does not depend
     on genuinely loading the CPU: Listener._poll_cpu -> tracker.cpu -> Listener._emit ->
-    events.notify_cpu_high -> events.notify -> macos.show_notification (a real Notification
-    Center banner via ``osascript``)."""
+    events.notify_cpu_high -> events.notify -> macos.show_notification (a real dialog via
+    ``osascript``, which closes itself after ``macos.NOTIFICATION_DIALOG_SECONDS``)."""
     marker = data_root.parent / "cpu_notify_marker.json"
     process = subprocess.Popen(
         [sys.executable, "-c", _CPU_HIGH_NOTIFY_SCRIPT, str(marker)],

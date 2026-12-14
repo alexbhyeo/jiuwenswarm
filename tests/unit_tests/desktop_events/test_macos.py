@@ -56,3 +56,42 @@ def test_volume_changes_ignore_hidden_entries() -> None:
 def test_applescript_string_escapes_quotes_and_backslashes() -> None:
     assert macos.applescript_string('He said "hi" \\ bye') == '"He said \\"hi\\" \\\\ bye"'
     assert macos.applescript_string("plain text") == '"plain text"'
+
+
+def test_notification_script_is_a_self_closing_dialog_with_the_bee_icon() -> None:
+    script = macos.notification_script("JiuwenSwarm: high CPU usage", 'CPU at 75%\nhog "x" (PID 1): 55%')
+    assert script.startswith('display dialog "CPU at 75%\nhog \\"x\\" (PID 1): 55%" with title "JiuwenSwarm: high CPU usage" ')
+    assert f'with icon (POSIX file "{macos.NOTIFICATION_ICON_PATH}")' in script
+    assert script.endswith(f'buttons {{"OK"}} default button "OK" giving up after {macos.NOTIFICATION_DIALOG_SECONDS}')
+    assert "display notification" not in script
+
+
+def test_notification_script_leaves_out_a_missing_icon(tmp_path) -> None:
+    script = macos.notification_script("title", "body", icon=tmp_path / "missing.png")
+    assert "with icon" not in script
+    assert macos.notification_script("title", "body", icon=None) == script
+
+
+def test_show_notification_launches_the_dialog_detached(monkeypatch) -> None:
+    launched = []
+
+    def fake_popen(args, **kwargs):
+        launched.append((args, kwargs))
+
+    monkeypatch.setattr(macos.subprocess, "Popen", fake_popen)
+    assert macos.show_notification("title", "body") is True
+    (args, kwargs), = launched
+    assert args == ["osascript", "-e", macos.notification_script("title", "body")]
+    assert kwargs["start_new_session"] is True
+
+
+def test_show_notification_is_false_when_osascript_cannot_start(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(macos.events, "get_logs_dir", lambda: tmp_path / "logs")
+
+    def boom(args, **kwargs):
+        raise FileNotFoundError("osascript")
+
+    monkeypatch.setattr(macos.subprocess, "Popen", boom)
+    assert macos.show_notification("title", "body") is False
+    log = (tmp_path / "logs/desktop_events/events.log").read_text(encoding="utf-8")
+    assert "notify: dialog failed" in log
