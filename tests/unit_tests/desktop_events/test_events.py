@@ -118,3 +118,50 @@ def test_the_agent_run_writes_its_answer_and_is_killed_when_it_overruns(
     log = tmp_path / "slow.log"
     assert events.run_agent("resume", "slow", log) == -1
     assert "killed after 2s" in log.read_text(encoding="utf-8")
+
+
+def test_notify_dispatches_to_the_platform_backend(monkeypatch: pytest.MonkeyPatch) -> None:
+    from jiuwenswarm.desktop_events import macos, windows
+
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(events, "_IS_WINDOWS", True)
+    monkeypatch.setattr(windows, "show_notification", lambda title, body: calls.append((title, body)) or True)
+    assert events.notify("title", "body") is True
+    assert calls == [("title", "body")]
+
+    calls.clear()
+    monkeypatch.setattr(events, "_IS_WINDOWS", False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append((title, body)) or True)
+    assert events.notify("title", "body") is True
+    assert calls == [("title", "body")]
+
+
+def test_notify_power_changed_fires_only_on_unplug(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(events, "notify", lambda title, body: calls.append((title, body)) or True)
+
+    events.notify_power_changed("battery")
+    assert calls == [(events.UNPLUG_NOTIFICATION_TITLE, events.UNPLUG_NOTIFICATION_BODY)]
+
+    calls.clear()
+    events.notify_power_changed("ac")
+    assert calls == []
+
+
+def test_notify_is_false_for_an_unsupported_platform_or_a_failing_backend(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jiuwenswarm.desktop_events import windows
+
+    monkeypatch.setattr(events, "_IS_WINDOWS", False)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert events.notify("title", "body") is False
+
+    def boom(title: str, body: str) -> bool:
+        raise OSError("no notification backend available")
+
+    monkeypatch.setattr(events, "_IS_WINDOWS", True)
+    monkeypatch.setattr(windows, "show_notification", boom)
+    assert events.notify("title", "body") is False
+    assert "notify: failed" in (data_root / "logs/desktop_events/events.log").read_text(encoding="utf-8")

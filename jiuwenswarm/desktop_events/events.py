@@ -303,3 +303,38 @@ def fire(event: str, argument: str = "") -> Path | None:
 def fire_in_background(event: str, argument: str = "") -> int:
     """What the listener calls: fire in a child, so a slow hook never stalls the message loop."""
     return spawn_detached(module_command("fire", event, argument))
+
+
+def notify(title: str, body: str) -> bool:
+    """Show a native OS notification now; True once shown, best-effort.
+
+    Independent of ``fire()``: a registered source (or a hook) can call this for something
+    the user should see immediately, in addition to or instead of firing an event's hooks
+    and prompt. Never raises; a failure or an unsupported platform is logged and returns
+    False.
+    """
+    try:
+        if _IS_WINDOWS:
+            from jiuwenswarm.desktop_events import windows
+
+            return windows.show_notification(title, body)
+        if sys.platform == "darwin":
+            from jiuwenswarm.desktop_events import macos
+
+            return macos.show_notification(title, body)
+    except Exception as error:
+        log_line(f"notify: failed: {error}")
+        return False
+    log_line(f"notify: no notification backend for {sys.platform!r}")
+    return False
+
+
+UNPLUG_NOTIFICATION_TITLE = "Unplugged"
+UNPLUG_NOTIFICATION_BODY = "Now running on battery power."
+
+
+def notify_power_changed(argument: str) -> None:
+    """Default behavior for the built-in ``power-changed`` event: tell the user right away
+    when they unplug (``argument == "battery"``); plugging back in stays silent."""
+    if argument == "battery":
+        notify(UNPLUG_NOTIFICATION_TITLE, UNPLUG_NOTIFICATION_BODY)

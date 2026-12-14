@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -29,6 +30,7 @@ from xml.sax.saxutils import escape
 
 from jiuwenswarm.common.paths import get_user_workspace_dir
 from jiuwenswarm.desktop_events import events
+from jiuwenswarm.desktop_events.registry import EventSource, sources_for
 from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, EventTracker
 
 WINDOW_CLASS = "JiuwenSwarmDesktopEvents"
@@ -100,11 +102,15 @@ def task_xml(
     one_instance: bool,
     time_limit: str,
     value_queries: dict[str, str] | None = None,
+    restart_on_failure: bool = False,
 ) -> str:
     """A Task Scheduler task that runs this package windowless as ``user``, with no admin rights.
 
     ``arguments`` may contain ``$(name)`` for a value the event trigger extracts with
-    ``value_queries``; those are left for Task Scheduler to fill in.
+    ``value_queries``; those are left for Task Scheduler to fill in. ``restart_on_failure``
+    has Task Scheduler itself relaunch the task a few times if its process crashes or exits
+    with a non-zero code; a clean exit (e.g. ``jiuwenswarm-events stop``) is not a failure and
+    is never restarted.
     """
     python, *rest = events.module_command(*arguments)
     # A $(name) taken from an event is quoted for Task Scheduler, which fills it in as is.
@@ -118,6 +124,10 @@ def task_xml(
         queries = f"<ValueQueries>{values}</ValueQueries>"
     if queries:
         trigger = trigger.replace("</EventTrigger>", f"{queries}</EventTrigger>")
+    restart_policy = (
+        "<RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>"
+        if restart_on_failure else ""
+    )
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -145,6 +155,7 @@ def task_xml(
     <Hidden>false</Hidden>
     <ExecutionTimeLimit>{time_limit}</ExecutionTimeLimit>
     <Priority>7</Priority>
+    {restart_policy}
   </Settings>
   <Actions Context="Author">
     <Exec>
@@ -166,6 +177,7 @@ def listener_task_xml(user: str, battery_threshold: int) -> str:
         user,
         one_instance=True,
         time_limit="PT0S",
+        restart_on_failure=True,
     )
 
 
@@ -219,6 +231,124 @@ def register_tasks(battery_threshold: int = DEFAULT_BATTERY_THRESHOLD) -> dict[s
 
 def delete_tasks() -> list[str]:
     return [name for name in task_names().values() if delete_task(name)]
+
+
+# --- notifications -----------------------------------------------------------------------
+
+NOTIFY_WINDOW_CLASS = "JiuwenSwarmNotify"
+NIM_ADD = 0x00000000
+NIM_DELETE = 0x00000002
+NIF_ICON = 0x00000002
+NIF_TIP = 0x00000004
+NIF_INFO = 0x00000010
+NIIF_INFO = 0x00000001
+NIIF_USER = 0x00000004
+NIIF_LARGE_ICON = 0x00000020
+_BALLOON_DISPLAY_SECONDS = 5.0
+_BALLOON_ICON_PATH = Path(__file__).parent / "assets" / "bee-flying.ico"
+_IMAGE_ICON = 1
+_LR_LOADFROMFILE = 0x00000010
+_LR_DEFAULTSIZE = 0x00000040
+
+
+def _load_balloon_icon(user32) -> int:
+    """The bee icon as an ``HICON``, or 0 if it cannot be loaded (falls back to the stock icon)."""
+    user32.LoadImageW.restype = ctypes.c_void_p
+    try:
+        from ctypes import wintypes
+
+        user32.LoadImageW.argtypes = [
+            wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT, ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        return user32.LoadImageW(
+            None, str(_BALLOON_ICON_PATH), _IMAGE_ICON, 0, 0, _LR_LOADFROMFILE | _LR_DEFAULTSIZE,
+        ) or 0
+    except OSError:
+        return 0
+
+
+def _notifyicondataw():
+    from ctypes import wintypes
+
+    class NOTIFYICONDATAW(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD), ("hWnd", wintypes.HWND), ("uID", wintypes.UINT),
+            ("uFlags", wintypes.UINT), ("uCallbackMessage", wintypes.UINT), ("hIcon", wintypes.HICON),
+            ("szTip", ctypes.c_wchar * 128), ("dwState", wintypes.DWORD), ("dwStateMask", wintypes.DWORD),
+            ("szInfo", ctypes.c_wchar * 256), ("uTimeout", wintypes.UINT), ("szInfoTitle", ctypes.c_wchar * 64),
+            ("dwInfoFlags", wintypes.DWORD), ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", wintypes.HICON),
+        ]
+
+    return NOTIFYICONDATAW()
+
+
+def show_notification(title: str, body: str, display_seconds: float = _BALLOON_DISPLAY_SECONDS) -> bool:
+    """A notification-area balloon; True once shown, best-effort.
+
+    Creates its own hidden window scoped to this one call, independent of any running
+    listener, so a source can call this from any process. The window's class uses
+    ``DefWindowProcW`` directly as its procedure: no Python callback is registered, so
+    there is nothing whose lifetime this call needs to manage.
+    """
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+    user32.CreateWindowExW.argtypes = [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+    ]
+    user32.CreateWindowExW.restype = wintypes.HWND
+
+    class WNDCLASSW(ctypes.Structure):
+        _fields_ = [
+            ("style", wintypes.UINT), ("lpfnWndProc", ctypes.c_void_p),
+            ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+            ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HICON),
+            ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
+            ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR),
+        ]
+
+    instance = kernel32.GetModuleHandleW(None)
+    window_class = WNDCLASSW()
+    window_class.lpfnWndProc = ctypes.cast(user32.DefWindowProcW, ctypes.c_void_p)
+    window_class.hInstance = instance
+    window_class.lpszClassName = NOTIFY_WINDOW_CLASS
+    user32.RegisterClassW(ctypes.byref(window_class))  # already-registered (a second call) is fine
+    hwnd = user32.CreateWindowExW(0, NOTIFY_WINDOW_CLASS, "", 0, 0, 0, 0, 0, None, None, instance, None)
+    if not hwnd:
+        return False
+    user32.DestroyIcon.argtypes = [wintypes.HICON]
+    hicon = _load_balloon_icon(user32)
+    try:
+        data = _notifyicondataw()
+        data.cbSize = ctypes.sizeof(data)
+        data.hWnd = hwnd
+        data.uID = 1
+        data.uFlags = NIF_TIP | NIF_INFO
+        data.szTip = "JiuwenSwarm"
+        data.szInfo = body[:255]
+        data.szInfoTitle = title[:63]
+        if hicon:
+            data.uFlags |= NIF_ICON
+            data.hIcon = hicon
+            data.hBalloonIcon = hicon
+            data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON
+        else:
+            data.dwInfoFlags = NIIF_INFO
+        if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(data)):
+            return False
+        time.sleep(max(display_seconds, 0.0))
+        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(data))
+        return True
+    finally:
+        user32.DestroyWindow(hwnd)
+        if hicon:
+            user32.DestroyIcon(hicon)
 
 
 # --- the listener ----------------------------------------------------------------------
@@ -283,6 +413,7 @@ class Listener:
         self._callbacks: list[object] = []
         self._registrations: list[tuple[Callable, object]] = []
         self._network_handle = None
+        self._custom_sources: list[EventSource] = []
         self._load()
 
     def _load(self) -> None:
@@ -374,6 +505,19 @@ class Listener:
         self._register_usb()
         self.tracker.theme(read_light_theme())
         self._register_network()
+        self._register_custom_sources()
+
+    def _register_custom_sources(self) -> None:
+        for source in sources_for("win32"):
+            try:
+                source.start(self._emit_one)
+            except Exception as error:  # one source's failure must not cost the rest
+                events.log_line(f"listener: custom source {source.name} failed to start: {error}")
+                continue
+            self._custom_sources.append(source)
+
+    def _emit_one(self, event: str, argument: str) -> None:
+        self._emit([(event, argument)])
 
     def _register_usb(self) -> None:
         wintypes = self.wintypes
@@ -428,6 +572,12 @@ class Listener:
     def _emit(self, fired: list[tuple[str, str]]) -> None:
         for event, argument in fired:
             events.log_line(f"listener: {event}" + (f" {argument}" if argument else ""))
+            if event == "power-changed":
+                # notify_power_changed() blocks for the balloon's display time; this runs
+                # on the hidden window's message-pump thread, so it must not block here.
+                threading.Thread(
+                    target=events.notify_power_changed, args=(argument,), daemon=True,
+                ).start()
             try:
                 self.spawn(event, argument)
             except Exception as error:  # a failed spawn must not end the listener
@@ -509,6 +659,12 @@ class Listener:
             self._emit(self.tracker.device(added, name, time.monotonic()))
 
     def _unregister(self) -> None:
+        for source in reversed(self._custom_sources):
+            try:
+                source.stop()
+            except Exception as error:
+                events.log_line(f"listener: custom source {source.name} failed to stop: {error}")
+        self._custom_sources.clear()
         for unregister, handle in reversed(self._registrations):
             unregister(handle)
         self._registrations.clear()

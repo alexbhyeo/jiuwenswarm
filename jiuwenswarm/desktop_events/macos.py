@@ -36,6 +36,7 @@ from pathlib import Path
 
 from jiuwenswarm.common.paths import get_user_workspace_dir
 from jiuwenswarm.desktop_events import events
+from jiuwenswarm.desktop_events.registry import EventSource, sources_for
 from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, EventTracker
 
 LABEL_PREFIX = "com.jiuwenswarm.desktop-events"
@@ -141,7 +142,15 @@ def listener_plist(battery_threshold: int) -> bytes:
     return _agent(
         task_names()["listener"],
         ["listen", "--boot", "--battery-threshold", str(battery_threshold)],
-        {"RunAtLoad": True},
+        {
+            "RunAtLoad": True,
+            # "Crashed" only matches crash-type signals (SIGILL/SIGSEGV/...), never SIGTERM --
+            # unlike "SuccessfulExit", whose behavior on a signal-terminated process (how
+            # ``stop_listener()`` ends this one, see ``listen()`` below) launchd's own docs
+            # leave unspecified. ThrottleInterval avoids a tight restart loop on a repeat crash.
+            "KeepAlive": {"Crashed": True},
+            "ThrottleInterval": 60,
+        },
     )
 
 
@@ -241,6 +250,7 @@ class Listener:
         self._keep: list[object] = []  # callbacks and buffers C holds pointers to
         self._network_timer: threading.Timer | None = None
         self._network_flags: int | None = None
+        self._custom_sources: list[EventSource] = []
         self._load()
 
     def _load(self) -> None:
@@ -339,10 +349,19 @@ class Listener:
     def _emit(self, fired: list[tuple[str, str]]) -> None:
         for event, argument in fired:
             events.log_line(f"listener: {event}" + (f" {argument}" if argument else ""))
+            if event == "power-changed":
+                # notify_power_changed() shells out and can take a moment; this runs on the
+                # run loop's own thread, so it must not block here.
+                threading.Thread(
+                    target=events.notify_power_changed, args=(argument,), daemon=True,
+                ).start()
             try:
                 self.spawn(event, argument)
             except Exception as error:  # a failed spawn must not end the listener
                 events.log_line(f"listener: could not fire {event}: {error}")
+
+    def _emit_one(self, event: str, argument: str) -> None:
+        self._emit([(event, argument)])
 
     def _track(self, decide: Callable[[], list[tuple[str, str]]]) -> None:
         with self._lock:
@@ -532,11 +551,22 @@ class Listener:
             threading.Thread(target=self._guard("volumes", self._watch_volumes), daemon=True).start()
             self.sources.append("volumes")
 
+    def _register_custom_sources(self) -> None:
+        for source in sources_for("darwin"):
+            try:
+                source.start(self._emit_one)
+            except Exception as error:  # one source's failure must not cost the rest
+                events.log_line(f"listener: custom source {source.name} failed to start: {error}")
+                continue
+            self._custom_sources.append(source)
+            self.sources.append(source.name)
+
     def create(self) -> None:
         self.run_loop = self.cf.CFRunLoopGetCurrent()
         for register in (
             self._register_power, self._register_sleep, self._register_session,
             self._register_network, self._register_usb, self._register_volumes,
+            self._register_custom_sources,
         ):
             try:
                 register()
@@ -547,6 +577,12 @@ class Listener:
         self.cf.CFRunLoopRun()
 
     def close(self) -> None:
+        for source in reversed(self._custom_sources):
+            try:
+                source.stop()
+            except Exception as error:
+                events.log_line(f"listener: custom source {source.name} failed to stop: {error}")
+        self._custom_sources.clear()
         self.cf.CFRunLoopStop(self.run_loop)
 
 
@@ -556,6 +592,21 @@ def read_light_theme() -> bool:
         ["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True, check=False,
     )
     return not (result.returncode == 0 and result.stdout.strip() == "Dark")
+
+
+# --- notifications -----------------------------------------------------------------------
+
+def applescript_string(text: str) -> str:
+    """``text`` as one double-quoted AppleScript string literal, backslash/quote escaped."""
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def show_notification(title: str, body: str) -> bool:
+    """A Notification Center banner, via ``osascript``; True once requested, best-effort."""
+    script = f"display notification {applescript_string(body)} with title {applescript_string(title)}"
+    result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+    return result.returncode == 0
 
 
 # --- one listener per data root --------------------------------------------------------

@@ -11,6 +11,8 @@ the user's own setup is touched.
 from __future__ import annotations
 
 import ctypes
+import json
+import os
 import subprocess
 import sys
 import threading
@@ -148,6 +150,95 @@ def test_window_messages_become_events_that_run_hooks(data_root: Path) -> None:
     assert not thread.is_alive()
 
 
+_UNPLUG_NOTIFY_SCRIPT = (
+    "import json, sys\n"
+    "from pathlib import Path\n"
+    "from jiuwenswarm.desktop_events import windows\n"
+    "marker = Path(sys.argv[1])\n"
+    "real = windows.show_notification\n"
+    "def recording(title, body, display_seconds=5.0):\n"
+    "    marker.write_text(json.dumps([title, body]), encoding='utf-8')\n"
+    "    return real(title, body, display_seconds=0.1)\n"
+    "windows.show_notification = recording\n"
+    "sys.exit(windows.listen(False, 10))\n"
+)
+
+
+def test_unplugging_raises_a_real_notification_end_to_end(data_root: Path) -> None:
+    """The full chain for real, in its own process (see the custom-source test above for why):
+    a native power-setting message -> tracker -> Listener._emit -> events.notify_power_changed
+    -> events.notify -> windows.show_notification, with the balloon itself genuinely shown
+    (display time shortened so the test stays fast)."""
+    marker = data_root.parent / "notify_marker.json"
+    process = subprocess.Popen(
+        [sys.executable, "-c", _UNPLUG_NOTIFY_SCRIPT, str(marker)],
+        env={**os.environ, "JIUWENSWARM_DATA_DIR": str(data_root)},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        state = _wait_for_state(present=True)
+        assert state is not None
+        hwnd = state["hwnd"]
+        # Plugged in first (the baseline), then unplugged -- only the second is a real change.
+        for value in (0, 1):
+            setting = _power_setting(windows.GUID_ACDC_POWER_SOURCE, value)
+            _send(hwnd, windows.WM_POWERBROADCAST, windows.PBT_POWERSETTINGCHANGE, ctypes.addressof(setting))
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not marker.exists():
+            time.sleep(0.1)
+        assert marker.exists()
+        assert json.loads(marker.read_text(encoding="utf-8")) == [
+            events.UNPLUG_NOTIFICATION_TITLE, events.UNPLUG_NOTIFICATION_BODY,
+        ]
+        assert windows.stop_listener()
+        assert process.wait(10) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+
+
+def test_show_notification_raises_a_real_balloon() -> None:
+    assert windows.show_notification("JiuwenSwarm test", "from the system test suite", display_seconds=0.1)
+
+
+_CUSTOM_SOURCE_SCRIPT = (
+    "import sys\n"
+    "from jiuwenswarm.desktop_events import registry, windows\n"
+    "class Source:\n"
+    "    name = 'test-source'\n"
+    "    platforms = frozenset({'win32'})\n"
+    "    def start(self, emit):\n"
+    "        emit('test-source-event', 'hello')\n"
+    "    def stop(self):\n"
+    "        pass\n"
+    "registry.register_source(Source())\n"
+    "sys.exit(windows.listen(False, 10))\n"
+)
+
+
+def test_a_registered_custom_source_is_started_by_the_listener(data_root: Path) -> None:
+    """Runs its own listener in a fresh process: two real hidden windows in one process
+    share a window class whose native callback outlives the first listener, so a second
+    in-thread ``Listener`` in this test's own process is not a safe thing to create."""
+    directory = events.hooks_dir("test-source-event")
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "record.py").write_text(RECORDER, encoding="utf-8")
+
+    process = subprocess.Popen(
+        [sys.executable, "-c", _CUSTOM_SOURCE_SCRIPT],
+        env={**os.environ, "JIUWENSWARM_DATA_DIR": str(data_root)},
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        assert _wait_for(["test-source-event|hello"]) == ["test-source-event|hello"]
+        assert windows.stop_listener()
+        assert process.wait(10) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+
+
 def _listen(data_root: Path, *args: str) -> subprocess.Popen:
     return subprocess.Popen(
         [sys.executable, "-m", "jiuwenswarm.desktop_events", "--data-dir", str(data_root), "listen", *args],
@@ -198,6 +289,16 @@ def test_install_registers_tasks_that_task_scheduler_runs(data_root: Path) -> No
         assert cli.main(["--data-dir", str(data_root), "install", "--no-start"]) == 0
         assert all(windows.task_exists(name) for name in names.values())
         assert events.prompt_path("post-boot").with_name("post-boot.md.sample").is_file()
+
+        # Task Scheduler itself reports the restart-on-crash policy back for the listener
+        # task (not the post-update task, which does not opt in): proof the real task it
+        # registered, not just the XML this process generated, carries the policy.
+        listener_xml = windows._schtasks("/Query", "/TN", names["listener"], "/XML").stdout
+        assert "<RestartOnFailure>" in listener_xml
+        assert "<Interval>PT1M</Interval>" in listener_xml
+        assert "<Count>3</Count>" in listener_xml
+        update_xml = windows._schtasks("/Query", "/TN", names["post-update"], "/XML").stdout
+        assert "<RestartOnFailure>" not in update_xml
 
         # At sign-in Task Scheduler starts the listener task; run it on demand instead.
         assert windows._schtasks("/Run", "/TN", names["listener"]).returncode == 0

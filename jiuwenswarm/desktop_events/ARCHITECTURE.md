@@ -5,7 +5,10 @@
 （headless）对话。对应 Omarchy 的 `omarchy-hook` / `omarchy-agent-event`。
 
 涉及文件：`cli.py`（入口）、`events.py`（触发核心）、`tracker.py`（去重决策）、
-`windows.py` / `macos.py`（各平台监听与系统注册）、`__main__.py`（`python -m` 入口）。
+`registry.py`（第三方事件源注册协议）、`windows.py` / `macos.py`（各平台监听与系统注册）、
+`__main__.py`（`python -m` 入口）。
+
+开发者接入事件的完整步骤见同目录的 `desktop_events_protocol.pdf`。
 
 ## 1. 系统架构图
 
@@ -156,7 +159,7 @@ flowchart TD
 | `theme-set` | `light`/`dark` | 监听器检测到主题设置变化 |
 | `font-set` | 字体名 | 用户自己的字体命令调用 `fire` |
 | `battery-low` | 电量百分比 | tracker 电量阈值判定（默认 ≤10%，且未重复告警） |
-| `power-changed` | `battery`/`ac` | tracker 检测到交直流电源切换 |
+| `power-changed` | `battery`/`ac` | tracker 检测到交直流电源切换；`argument == "battery"` 时额外自动弹出系统通知（见 5.2） |
 | `suspend` / `resume` | 空 | 系统睡眠/唤醒广播 |
 | `lock` / `unlock` | 空 | 会话锁屏/解锁通知 |
 | `network-changed` | `internet`/`constrained`/`local`/`none` | tracker 检测到连通性级别变化 |
@@ -172,3 +175,86 @@ flowchart TD
 - `log_dir() = get_logs_dir() / "desktop_events"`：日志属于系统数据，不随 profile 迁移。
 - `listener_state_path() = get_user_workspace_dir() / "run" / "desktop-events-listener.json"`：
   监听器自身的运行态（pid/窗口句柄），同样是系统数据。
+
+## 5. 注册自定义事件源（`registry.py`）
+
+`fire()` 本身早已不限制事件名（`is_event_name()` 只检查 `[a-z0-9-]+`），钩子和提示词
+按名字解析，不依赖 `EVENTS` 这个固定字典——这部分"随便起什么事件名都能跑"今天已经成立。
+
+真正缺的是原生信号层：把一次系统/第三方信号变成一次 `fire()` 调用，过去只能直接改
+`windows.py`/`macos.py`。`registry.py` 新增一个轻量协议，把这一层也开放给开发者：
+
+```python
+from jiuwenswarm.desktop_events.registry import EventSource, register_source
+
+class MySource:
+    name = "my-source"                 # 仅用于注册冲突检测和日志
+    platforms = frozenset({"win32"})   # 或 {"darwin"}，或两者都写
+
+    def start(self, emit) -> None:
+        ...  # 自己的线程/定时器/回调；判定为真事件时调用 emit(event, argument)
+
+    def stop(self) -> None:
+        ...  # 释放 start() 申请的资源
+
+register_source(MySource())
+```
+
+这是"轮询/回调"协议，不是原生消息钩子：`start()` 里拥有自己的线程或定时器，自行判断
+"是否构成一次真事件"（与内置事件的 `EventTracker` 做的事一样），而不能订阅一个全新的
+原生 Windows 消息或 macOS 通知种类——那仍然要直接改 `windows.py`/`macos.py`。
+`windows.Listener._register()` 与 `macos.Listener.create()` 在完成内置注册后，分别遍历
+`sources_for("win32")`/`sources_for("darwin")`，对每个来源调用一次 `start(emit)`；监听器
+关闭时（Windows 的 `_unregister()`、macOS 的 `close()`）按注册的反序调用 `stop()`。单个
+来源启动/停止失败只记日志，不影响其余来源或监听器本身。
+
+### 5.1 让用户当场看到：`events.notify()`
+
+`emit()` 触发的钩子和 JiuwenSwarm 回答都写到日志/文件里，不会自己弹出来。如果希望
+来源判定发生的那一刻就有原生系统通知弹出，调用 `events.notify(title, body)`，与是否
+调用 `emit()` 无关（两者可以一起用，也可以只用其中一个）：
+
+```python
+from jiuwenswarm.desktop_events import events
+
+def start(self, emit) -> None:
+    ...
+    events.notify("标题", "发生了什么")   # 立刻弹一条系统通知
+    emit("my-event", "argument")          # 另外触发钩子 + 提示词流程
+```
+
+- Windows：`windows.show_notification()` 创建一个仅为这一次调用存在的隐藏窗口（窗口过程
+  直接用 `DefWindowProcW`，不注册 Python 回调，因此不存在回调生命周期问题），通过
+  `Shell_NotifyIconW` 弹出通知区域气泡，展示后删除图标。
+- macOS：`macos.show_notification()` 通过 `osascript -e 'display notification ...'` 弹出
+  通知中心横幅，字符串按 AppleScript 字面量规则转义。
+- 两者都是尽力而为：失败只记日志、返回 `False`，不抛异常。
+
+开发者接入的完整步骤（何时调用 `register_source`、如何让监听器真正加载到这段代码、
+如何验证）见同目录 `desktop_events_protocol.pdf`。
+
+### 5.2 内置事件自动接入通知：拔掉电源时弹出提醒
+
+`power-changed` 是第一个默认接入 `events.notify()` 的内置事件：`events.py` 的
+`notify_power_changed(argument)` 在 `argument == "battery"`（刚拔掉电源）时调用
+`notify(UNPLUG_NOTIFICATION_TITLE, UNPLUG_NOTIFICATION_BODY)`；插回电源（`argument
+== "ac"`）保持静默，不弹通知。
+
+`windows.Listener._emit()` 与 `macos.Listener._emit()` 在写日志、调用 `self.spawn`
+之外，命中 `event == "power-changed"` 时额外调用一次 `notify_power_changed`——但不是
+直接同步调用：`show_notification()` 会 `time.sleep(display_seconds)`（Windows 默认
+5 秒）才返回，而 `_emit()` 跑在 Windows 隐藏窗口的消息泵线程 / macOS 的 CFRunLoop
+线程上，同步调用会把整个监听器的消息循环卡住 5 秒。两个平台都改为
+
+```python
+threading.Thread(target=events.notify_power_changed, args=(argument,), daemon=True).start()
+```
+
+把这次通知丢到独立的守护线程上执行，消息泵本身立即继续处理下一条消息，与"一个很慢
+的钩子不应卡住消息循环"是同一条设计原则（见第 1 节要点）。
+
+这条路径已有真实系统测试覆盖：`tests/system_tests/test_desktop_events_windows.py::
+test_unplugging_raises_a_real_notification_end_to_end` 在独立子进程里跑一个真实
+`windows.Listener`，伪造一次 `WM_POWERBROADCAST` 电源切换消息，断言 `windows.
+show_notification` 真的被调用且参数与 `UNPLUG_NOTIFICATION_TITLE`/`BODY` 一致
+（balloon 展示时长缩短为 0.1 秒以保持测试快速，但走的是完全真实的原生通知调用）。

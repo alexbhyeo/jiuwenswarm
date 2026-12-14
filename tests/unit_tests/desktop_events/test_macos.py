@@ -51,3 +51,8 @@ def test_volume_changes_ignore_hidden_entries() -> None:
     after = {"Macintosh HD", "JWTEST", ".hidden-new"}
     assert macos.volume_changes(before, after) == (["JWTEST"], [])
     assert macos.volume_changes(after, before) == ([], ["JWTEST"])
+
+
+def test_applescript_string_escapes_quotes_and_backslashes() -> None:
+    assert macos.applescript_string('He said "hi" \\ bye') == '"He said \\"hi\\" \\\\ bye"'
+    assert macos.applescript_string("plain text") == '"plain text"'
