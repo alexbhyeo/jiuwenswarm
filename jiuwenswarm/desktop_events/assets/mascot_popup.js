@@ -1,0 +1,82 @@
+// Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+//
+// Shows the bee mascot popup: a borderless, transparent, always-on-top panel in the
+// bottom-right corner of the main screen, holding a WKWebView that renders the page built
+// from assets/mascot_popup.html. Run with JavaScript for Automation:
+//
+//   osascript -l JavaScript assets/mascot_popup.js <page.html> <width> <height> <max-seconds> [<app-to-open>]
+//
+// The page reports back through its document.title: "action" opens <app-to-open> (when
+// given), "done" closes the panel. <max-seconds> is a hard stop in case the page never
+// says "done". The page file is deleted once the panel closes.
+
+ObjC.import('Cocoa');
+ObjC.import('WebKit');
+
+const STYLE_NONACTIVATING_PANEL = 1 << 7;  // NSWindowStyleMaskNonactivatingPanel, borderless otherwise
+const STATUS_WINDOW_LEVEL = 25;            // NSStatusWindowLevel: above normal and floating windows
+const ALL_SPACES_STATIONARY_FULLSCREEN = 1 | 16 | 256;
+const ANY_EVENT = 0xFFFFFFFF;              // every NSEventType mask bit in use
+const MARGIN = 12;
+
+function pumpEvents(app, seconds) {
+  const until = $.NSDate.dateWithTimeIntervalSinceNow(seconds);
+  let event = app.nextEventMatchingMaskUntilDateInModeDequeue(ANY_EVENT, until, $.NSDefaultRunLoopMode, true);
+  while (event && !event.isNil()) {
+    app.sendEvent(event);
+    event = app.nextEventMatchingMaskUntilDateInModeDequeue(
+      ANY_EVENT, $.NSDate.distantPast, $.NSDefaultRunLoopMode, true);
+  }
+}
+
+function run(argv) {
+  const pagePath = argv[0];
+  const width = Number(argv[1]);
+  const height = Number(argv[2]);
+  const maxSeconds = Number(argv[3]);
+  const appToOpen = argv[4] || '';
+
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  app.finishLaunching;
+
+  const visible = $.NSScreen.mainScreen.visibleFrame;
+  const frame = $.NSMakeRect(
+    visible.origin.x + visible.size.width - width - MARGIN, visible.origin.y + MARGIN, width, height);
+
+  const panel = $.NSPanel.alloc.initWithContentRectStyleMaskBackingDefer(
+    frame, STYLE_NONACTIVATING_PANEL, $.NSBackingStoreBuffered, false);
+  panel.setOpaque(false);
+  panel.setBackgroundColor($.NSColor.clearColor);
+  panel.setHasShadow(false);
+  panel.setFloatingPanel(true);  // before setLevel: it resets the level to NSFloatingWindowLevel
+  panel.setLevel(STATUS_WINDOW_LEVEL);
+  panel.setCollectionBehavior(ALL_SPACES_STATIONARY_FULLSCREEN);
+  panel.setHidesOnDeactivate(false);
+
+  const webView = $.WKWebView.alloc.initWithFrameConfiguration(
+    $.NSMakeRect(0, 0, width, height), $.WKWebViewConfiguration.alloc.init);
+  webView.setValueForKey($.NSNumber.numberWithBool(false), 'drawsBackground');
+  const pageUrl = $.NSURL.fileURLWithPath(pagePath);
+  webView.loadFileURLAllowingReadAccessToURL(pageUrl, pageUrl.URLByDeletingLastPathComponent);
+
+  panel.setContentView(webView);
+  panel.orderFrontRegardless;
+
+  const deadline = Date.now() + maxSeconds * 1000;
+  let opened = false;
+  try {
+    while (Date.now() < deadline) {
+      pumpEvents(app, 0.05);
+      const title = ObjC.unwrap(webView.title) || '';
+      if (title === 'action' && !opened && appToOpen) {
+        opened = true;
+        $.NSWorkspace.sharedWorkspace.openURL($.NSURL.fileURLWithPath(appToOpen));
+      }
+      if (title === 'done') break;
+    }
+  } finally {
+    panel.orderOut(null);
+    $.NSFileManager.defaultManager.removeItemAtPathError(pagePath, null);
+  }
+}

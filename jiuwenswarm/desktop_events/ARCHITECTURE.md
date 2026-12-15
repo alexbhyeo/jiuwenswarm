@@ -293,7 +293,7 @@ def sample_cpu() -> tuple[float, list[tuple[int, str, float]]]:
 重新允许下一次告警。
 
 `windows.Listener._emit()` 与 `macos.Listener._emit()` 命中 `event == "cpu-high"` 时，
-和 `power-changed` 一样另起一个守护线程调用
+和 `power-changed` 一样另起一个守护线程调用（macOS 为 `macos.show_cpu_high`，见下文）
 
 ```python
 events.notify_cpu_high(argument, self._last_cpu_processes)
@@ -318,3 +318,28 @@ Windows 侧有真实系统测试覆盖：`test_cpu_high_raises_a_real_notificati
 CPU 并不可靠、也拖慢测试），但 `Listener._poll_cpu` → `tracker.cpu()` → `_emit()` →
 `notify_cpu_high` → `notify()` → `windows.show_notification` 这条链路本身完全真实，
 断言气泡标题、正文（每个进程各占一行）及钩子都收到了 `cpu-high|75`。
+
+#### macOS：蜜蜂吉祥物弹窗
+
+macOS 的 `cpu-high` 不走 `events.notify()`，而是 `macos.show_cpu_high(percent, processes)`：
+正文同样由 `events.format_cpu_notification` 生成，交给 `macos.show_mascot_notification`
+弹出蜜蜂吉祥物弹窗——吉祥物从屏幕右下角飞入，随后在它旁边弹出一张卡片（标题
+"High CPU usage"、各进程一行、右上角关闭按钮、"Open Activity Monitor" 按钮打开活动监视器），
+`MASCOT_POPUP_SECONDS`（20 秒）后吉祥物带着卡片飞回右下角消失。
+
+- `assets/mascot_popup.html` 是页面模板；`macos.mascot_page()` 填入 HTML 转义后的标题、
+  正文和按钮文字，并把 `assets/bee-flying.webp`（由前端 `src/assets/bee-flying.webp`
+  缩到 240×240 的动画 WebP）以 data URI 内联，页面因此不依赖其他文件。页面写入系统临时目录。
+- `assets/mascot_popup.js` 由 `osascript -l JavaScript` 运行（JXA，系统自带，无新依赖）：
+  在主屏幕可见区域右下角创建无边框、透明、不抢焦点的 `NSPanel`（`NSStatusWindowLevel`，
+  在所有桌面空间与全屏应用上显示），内含透明背景的 `WKWebView`。页面通过
+  `document.title` 回传：`action` 时打开活动监视器，`done` 时关闭面板；另有
+  `MASCOT_POPUP_SECONDS + 10` 秒的兜底超时。面板关闭后脚本删除临时页面文件。
+- `show_mascot_notification` 在独立会话后台启动脚本，只等待 `MASCOT_STARTUP_SECONDS`
+  （3 秒）捕获启动失败：仍在运行或正常退出视为成功；非零退出时删除临时页面、记日志并
+  返回 `False`，`show_cpu_high` 随即退回 5.1 节的普通对话框。
+
+macOS 侧的真实系统测试 `tests/system_tests/test_desktop_events_macos.py::
+test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample_cpu`，经真实
+监听器链路 `_poll_cpu` → `tracker.cpu()` → `_emit()` → `show_cpu_high` →
+`show_mascot_notification` 弹出真实弹窗，断言标题、正文且弹窗成功显示。

@@ -95,3 +95,83 @@ def test_show_notification_is_false_when_osascript_cannot_start(monkeypatch, tmp
     assert macos.show_notification("title", "body") is False
     log = (tmp_path / "logs/desktop_events/events.log").read_text(encoding="utf-8")
     assert "notify: dialog failed" in log
+
+
+def test_mascot_page_escapes_the_text_and_inlines_the_bee() -> None:
+    page = macos.mascot_page("High <CPU>", "CPU at 86%\nevil<script> (PID 7): 99%", action_label="Open & go")
+    assert '<div class="title">High &lt;CPU&gt;</div>' in page
+    assert '<div class="lead">CPU at 86%</div><div class="row">evil&lt;script&gt; (PID 7): 99%</div>' in page
+    assert ">Open &amp; go</button>" in page
+    assert 'src="data:image/webp;base64,' in page
+    assert f"const SECONDS = {macos.MASCOT_POPUP_SECONDS};" in page
+    assert "{{" not in page
+
+
+def test_mascot_popup_assets_ship_with_the_package() -> None:
+    assert macos.MASCOT_SCRIPT_PATH.is_file()
+    assert macos.MASCOT_PAGE_TEMPLATE_PATH.is_file()
+    assert macos.MASCOT_IMAGE_PATH.read_bytes()[8:12] == b"WEBP"
+
+
+class _FakePopup:
+    def __init__(self, returncode, stderr: bytes = b"") -> None:
+        import io
+
+        self.returncode = returncode
+        self.stderr = io.BytesIO(stderr)
+
+    def wait(self, timeout):
+        if self.returncode is None:
+            raise macos.subprocess.TimeoutExpired("osascript", timeout)
+        return self.returncode
+
+
+def test_show_mascot_notification_is_true_while_the_popup_is_on_screen(monkeypatch) -> None:
+    launched = []
+
+    def fake_popen(args, **kwargs):
+        launched.append(args)
+        return _FakePopup(None)
+
+    monkeypatch.setattr(macos.subprocess, "Popen", fake_popen)
+    assert macos.show_mascot_notification("title", "body", "Open", "/Applications/X.app") is True
+    (args,) = launched
+    assert args[:4] == ["osascript", "-l", "JavaScript", str(macos.MASCOT_SCRIPT_PATH)]
+    assert args[-1] == "/Applications/X.app"
+    page = macos.Path(args[4])
+    assert '<div class="lead">body</div>' in page.read_text(encoding="utf-8")
+    page.unlink()  # the real script deletes it when the popup closes
+
+
+def test_show_mascot_notification_cleans_up_and_is_false_when_the_script_fails(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(macos.events, "get_logs_dir", lambda: tmp_path / "logs")
+    pages = []
+
+    def fake_popen(args, **kwargs):
+        pages.append(macos.Path(args[4]))
+        return _FakePopup(1, b"execution error: boom")
+
+    monkeypatch.setattr(macos.subprocess, "Popen", fake_popen)
+    assert macos.show_mascot_notification("title", "body") is False
+    assert not pages[0].exists()
+    log = (tmp_path / "logs/desktop_events/events.log").read_text(encoding="utf-8")
+    assert "notify: mascot popup failed (1): execution error: boom" in log
+
+
+def test_show_cpu_high_falls_back_to_a_dialog(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append(("mascot", args, kwargs)) or False)
+    monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append(("dialog", title, body)) or True)
+    macos.show_cpu_high("75", [(4321, "hog", 55.0)])
+    mascot, dialog = calls
+    assert mascot[1] == ("High CPU usage", "CPU at 75%\nhog (PID 4321): 55%")
+    assert mascot[2] == {"action_label": "Open Activity Monitor", "action_app": macos.ACTIVITY_MONITOR_PATH}
+    assert dialog == ("dialog", macos.events.CPU_HIGH_NOTIFICATION_TITLE, "CPU at 75%\nhog (PID 4321): 55%")
+
+
+def test_show_cpu_high_shows_no_dialog_when_the_mascot_works(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: True)
+    monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append(title) or True)
+    macos.show_cpu_high("75", [])
+    assert calls == []

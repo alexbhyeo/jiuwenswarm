@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -101,11 +102,12 @@ _CPU_HIGH_NOTIFY_SCRIPT = (
     "    time.sleep(0.05)\n"
     "    return 75.0, [tuple(item) for item in fake_processes]\n"
     "events.sample_cpu = fake_sample_cpu\n"
-    "real = macos.show_notification\n"
-    "def recording(title, body):\n"
-    "    marker.write_text(json.dumps([title, body]), encoding='utf-8')\n"
-    "    return real(title, body)\n"
-    "macos.show_notification = recording\n"
+    "real = macos.show_mascot_notification\n"
+    "def recording(title, body, *args, **kwargs):\n"
+    "    shown = real(title, body, *args, **kwargs)\n"
+    "    marker.write_text(json.dumps([title, body, shown]), encoding='utf-8')\n"
+    "    return shown\n"
+    "macos.show_mascot_notification = recording\n"
     "sys.exit(macos.listen(False, 10, cpu_threshold=60))\n"
 )
 
@@ -113,8 +115,8 @@ _CPU_HIGH_NOTIFY_SCRIPT = (
 def test_cpu_high_raises_a_real_notification_end_to_end(data_root: Path) -> None:
     """The poll loop for real, with a faked ``events.sample_cpu`` so the test does not depend
     on genuinely loading the CPU: Listener._poll_cpu -> tracker.cpu -> Listener._emit ->
-    events.notify_cpu_high -> events.notify -> macos.show_notification (a real dialog via
-    ``osascript``, which closes itself after ``macos.NOTIFICATION_DIALOG_SECONDS``)."""
+    macos.show_cpu_high -> macos.show_mascot_notification (the real bee popup via
+    ``osascript -l JavaScript``, which closes itself after ``macos.MASCOT_POPUP_SECONDS``)."""
     marker = data_root.parent / "cpu_notify_marker.json"
     process = subprocess.Popen(
         [sys.executable, "-c", _CPU_HIGH_NOTIFY_SCRIPT, str(marker)],
@@ -124,12 +126,13 @@ def test_cpu_high_raises_a_real_notification_end_to_end(data_root: Path) -> None
     try:
         assert _wait(macos.read_state) is not None
         assert _wait(lambda: marker.exists())
-        title, body = json.loads(marker.read_text(encoding="utf-8"))
-        assert title == events.CPU_HIGH_NOTIFICATION_TITLE
+        title, body, shown = json.loads(marker.read_text(encoding="utf-8"))
+        assert title == "High CPU usage"
         assert body == "CPU at 75%\nhog (PID 4321): 55%\nother (PID 8765): 20%"
+        assert shown is True
         assert _wait(lambda: "cpu-high|75" in _fired())
         assert macos.stop_listener()
-        assert process.wait(10) == 0
+        assert process.wait(10) == -signal.SIGTERM  # stop ends the run loop the default way
     finally:
         if process.poll() is None:
             process.kill()

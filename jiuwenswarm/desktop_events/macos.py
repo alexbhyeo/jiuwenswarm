@@ -23,8 +23,10 @@ starts the listener at login (which fires ``post-boot``), another watches
 
 from __future__ import annotations
 
+import base64
 import ctypes
 import datetime as dt
+import html
 import json
 import os
 import plistlib
@@ -32,6 +34,7 @@ import select
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -369,7 +372,7 @@ class Listener:
                 ).start()
             elif event == "cpu-high":
                 threading.Thread(
-                    target=events.notify_cpu_high, args=(argument, self._last_cpu_processes), daemon=True,
+                    target=show_cpu_high, args=(argument, self._last_cpu_processes), daemon=True,
                 ).start()
             try:
                 self.spawn(event, argument)
@@ -661,6 +664,84 @@ def show_notification(title: str, body: str) -> bool:
         events.log_line(f"notify: dialog failed: {error}")
         return False
     return True
+
+
+MASCOT_SCRIPT_PATH = Path(__file__).parent / "assets" / "mascot_popup.js"
+MASCOT_PAGE_TEMPLATE_PATH = Path(__file__).parent / "assets" / "mascot_popup.html"
+MASCOT_IMAGE_PATH = Path(__file__).parent / "assets" / "bee-flying.webp"
+MASCOT_POPUP_SIZE = (450, 250)
+MASCOT_POPUP_SECONDS = 20
+MASCOT_STARTUP_SECONDS = 3.0
+ACTIVITY_MONITOR_PATH = "/System/Applications/Utilities/Activity Monitor.app"
+
+
+def mascot_page(title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS) -> str:
+    """The mascot popup page: ``assets/mascot_popup.html`` with the escaped ``title``, one
+    line of ``body`` per row (the first one emphasized), the optional button, and the bee
+    inlined as a data URI so the page needs no other file."""
+    lines = body.splitlines() or [""]
+    rows = [f'<div class="lead">{html.escape(lines[0])}</div>']
+    rows += [f'<div class="row">{html.escape(line)}</div>' for line in lines[1:]]
+    bee = base64.b64encode(MASCOT_IMAGE_PATH.read_bytes()).decode("ascii")
+    template = MASCOT_PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
+    return (
+        template.replace("{{BEE_SRC}}", f"data:image/webp;base64,{bee}")
+        .replace("{{TITLE}}", html.escape(title))
+        .replace("{{BODY}}", "".join(rows))
+        .replace("{{ACTION_LABEL}}", html.escape(action_label))
+        .replace("{{SECONDS}}", str(int(seconds)))
+    )
+
+
+def show_mascot_notification(title: str, body: str, action_label: str = "", action_app: str = "") -> bool:
+    """The bee mascot flies in from the bottom-right corner and pops up a card with ``title``
+    and ``body``; True once it is on screen, best-effort.
+
+    Runs ``mascot_popup.js`` under ``osascript -l JavaScript`` (a transparent WebKit panel,
+    no extra dependency) and waits only ``MASCOT_STARTUP_SECONDS`` to catch a failure to
+    start; the popup then closes itself after ``MASCOT_POPUP_SECONDS``. ``action_label``
+    adds a button that opens the ``action_app`` bundle. The temporary page file is deleted
+    by the script, or here when the script never ran.
+    """
+    try:
+        page = mascot_page(title, body, action_label)
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", prefix="jiuwenswarm-mascot-", suffix=".html", delete=False,
+        ) as handle:
+            handle.write(page)
+        width, height = MASCOT_POPUP_SIZE
+        process = subprocess.Popen(
+            [
+                "osascript", "-l", "JavaScript", str(MASCOT_SCRIPT_PATH), handle.name,
+                str(width), str(height), str(MASCOT_POPUP_SECONDS + 10), action_app,
+            ],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+    except OSError as error:
+        events.log_line(f"notify: mascot popup failed: {error}")
+        return False
+    try:
+        returncode = process.wait(MASCOT_STARTUP_SECONDS)
+    except subprocess.TimeoutExpired:
+        return True  # still on screen: it started
+    if returncode == 0:
+        return True
+    detail = process.stderr.read().decode("utf-8", "replace").strip() if process.stderr else ""
+    Path(handle.name).unlink(missing_ok=True)
+    events.log_line(f"notify: mascot popup failed ({returncode}): {detail}")
+    return False
+
+
+def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None:
+    """The macOS ``cpu-high`` alert: the mascot popup with the overall percentage and the
+    processes measured by the same poll, with a button that opens Activity Monitor; a plain
+    dialog when the popup cannot be shown."""
+    body = events.format_cpu_notification(percent, processes)
+    if not show_mascot_notification(
+        "High CPU usage", body, action_label="Open Activity Monitor", action_app=ACTIVITY_MONITOR_PATH,
+    ):
+        show_notification(events.CPU_HIGH_NOTIFICATION_TITLE, body)
 
 
 # --- one listener per data root --------------------------------------------------------
