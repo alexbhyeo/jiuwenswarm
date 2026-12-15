@@ -51,3 +51,7 @@ tools.memory.channel_access_denied: "This operation is not allowed by the curren
 desktop_events.unplugged.title: "Unplugged"
 desktop_events.unplugged.body: "Now running on battery power."
 desktop_events.unplugged.battery_settings: "Battery Settings"
+desktop_events.cpu_high.title: "High CPU usage"
+desktop_events.cpu_high.lead: "Phew! I'm running out of CPU ({percent}% in use)."
+desktop_events.cpu_high.apps_intro: "These apps are pushing my limits:"
+desktop_events.cpu_high.open_activity_monitor: "Open Activity Monitor"

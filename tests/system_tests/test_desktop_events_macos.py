@@ -127,8 +127,12 @@ def test_cpu_high_raises_a_real_notification_end_to_end(data_root: Path) -> None
         assert _wait(macos.read_state) is not None
         assert _wait(lambda: marker.exists())
         title, body, shown = json.loads(marker.read_text(encoding="utf-8"))
-        assert title == "High CPU usage"
-        assert body == "CPU at 75%\nhog (PID 4321): 55%\nother (PID 8765): 20%"
+        title_expected, body_expected = macos.cpu_high_message(
+            "75", [(4321, "hog", 55.0), (8765, "other", 20.0)], events.notification_language(),
+        )
+        assert title == title_expected
+        assert body == body_expected
+        assert "hog (PID 4321): 55%\nother (PID 8765): 20%" in body
         assert shown is True
         assert _wait(lambda: "cpu-high|75" in _fired())
         assert macos.stop_listener()

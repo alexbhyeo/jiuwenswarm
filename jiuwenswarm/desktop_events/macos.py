@@ -668,7 +668,7 @@ def show_notification(title: str, body: str) -> bool:
 MASCOT_SCRIPT_PATH = Path(__file__).parent / "assets" / "mascot_popup.js"
 MASCOT_PAGE_TEMPLATE_PATH = Path(__file__).parent / "assets" / "mascot_popup.html"
 MASCOT_IMAGE_PATH = Path(__file__).parent / "assets" / "bee-flying.webp"
-MASCOT_POPUP_SIZE = (450, 250)
+MASCOT_POPUP_SIZE = (450, 280)
 MASCOT_POPUP_SECONDS = 20
 MASCOT_STARTUP_SECONDS = 3.0
 ACTIVITY_MONITOR_PATH = "/System/Applications/Utilities/Activity Monitor.app"
@@ -741,15 +741,28 @@ def show_mascot_notification(title: str, body: str, action_label: str = "", acti
     return False
 
 
+def cpu_high_message(percent: str, processes: list[tuple[int, str, float]], language: str) -> tuple[str, str]:
+    """The mascot's ``(title, body)`` for ``cpu-high`` in ``language``: the bee speaking in
+    the first person ("I'm running out of CPU..."), then one line per process."""
+    lines = [t("desktop_events.cpu_high.lead", language=language, percent=percent)]
+    if processes:
+        lines.append(t("desktop_events.cpu_high.apps_intro", language=language))
+        lines += [f"{name} (PID {pid}): {usage:.0f}%" for pid, name, usage in processes]
+    return t("desktop_events.cpu_high.title", language=language), "\n".join(lines)
+
+
 def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None:
-    """The macOS ``cpu-high`` alert: the mascot popup with the overall percentage and the
-    processes measured by the same poll, with a button that opens Activity Monitor; a plain
-    dialog when the popup cannot be shown."""
-    body = events.format_cpu_notification(percent, processes)
+    """The macOS ``cpu-high`` alert: the mascot popup, in ``events.notification_language()``,
+    with the overall percentage and the processes measured by the same poll, and a button
+    that opens Activity Monitor; a plain dialog when the popup cannot be shown."""
+    language = events.notification_language()
+    title, body = cpu_high_message(percent, processes, language)
     if not show_mascot_notification(
-        "High CPU usage", body, action_label="Open Activity Monitor", action_target=ACTIVITY_MONITOR_PATH,
+        title, body,
+        action_label=t("desktop_events.cpu_high.open_activity_monitor", language=language),
+        action_target=ACTIVITY_MONITOR_PATH,
     ):
-        show_notification(events.CPU_HIGH_NOTIFICATION_TITLE, body)
+        show_notification(title, body)
 
 
 

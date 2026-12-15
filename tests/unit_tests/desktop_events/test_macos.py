@@ -161,15 +161,49 @@ def test_show_mascot_notification_cleans_up_and_is_false_when_the_script_fails(m
     assert "notify: mascot popup failed (1): execution error: boom" in log
 
 
-def test_show_cpu_high_falls_back_to_a_dialog(monkeypatch) -> None:
+_FRIENDLY_CPU_BODY = (
+    "Phew! I'm running out of CPU (75% in use).\n"
+    "These apps are pushing my limits:\n"
+    "hog (PID 4321): 55%"
+)
+
+
+def test_show_cpu_high_falls_back_to_a_dialog(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(macos.events, "get_profile_data_dir", lambda: tmp_path / "profile")
     calls = []
     monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append(("mascot", args, kwargs)) or False)
     monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append(("dialog", title, body)) or True)
     macos.show_cpu_high("75", [(4321, "hog", 55.0)])
     mascot, dialog = calls
-    assert mascot[1] == ("High CPU usage", "CPU at 75%\nhog (PID 4321): 55%")
+    assert mascot[1] == ("High CPU usage", _FRIENDLY_CPU_BODY)
     assert mascot[2] == {"action_label": "Open Activity Monitor", "action_target": macos.ACTIVITY_MONITOR_PATH}
-    assert dialog == ("dialog", macos.events.CPU_HIGH_NOTIFICATION_TITLE, "CPU at 75%\nhog (PID 4321): 55%")
+    assert dialog == ("dialog", "High CPU usage", _FRIENDLY_CPU_BODY)
+
+
+def test_cpu_high_message_speaks_as_the_bee_in_either_language() -> None:
+    processes = [(4321, "hog", 55.0), (8765, "other", 20.4)]
+    assert macos.cpu_high_message("75", processes, "en") == (
+        "High CPU usage", _FRIENDLY_CPU_BODY + "\nother (PID 8765): 20%",
+    )
+    assert macos.cpu_high_message("75", processes, "zh") == (
+        "CPU 占用过高",
+        "呼～我的 CPU 快不够用了（已用 75%）。\n这些应用正在把我逼到极限：\nhog (PID 4321): 55%\nother (PID 8765): 20%",
+    )
+
+
+def test_cpu_high_message_leaves_out_the_app_intro_when_no_apps_were_measured() -> None:
+    assert macos.cpu_high_message("90", [], "en") == ("High CPU usage", "Phew! I'm running out of CPU (90% in use).")
+
+
+def test_show_cpu_high_follows_the_notification_language(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(macos.events, "get_profile_data_dir", lambda: tmp_path / "profile")
+    macos.events.set_notification_language("CN")
+    calls = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append((args, kwargs)) or True)
+    macos.show_cpu_high("75", [])
+    ((args, kwargs),) = calls
+    assert args == ("CPU 占用过高", "呼～我的 CPU 快不够用了（已用 75%）。")
+    assert kwargs == {"action_label": "打开活动监视器", "action_target": macos.ACTIVITY_MONITOR_PATH}
 
 
 def test_show_cpu_high_shows_no_dialog_when_the_mascot_works(monkeypatch) -> None:

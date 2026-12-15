@@ -126,7 +126,8 @@ _LANGUAGE_NAMES = {"en": "EN (English)", "zh": "CN (Chinese)"}
 
 
 def _cmd_language(args: argparse.Namespace) -> int:
-    """Show or set the language of the built-in notifications (the unplug alert)."""
+    """Show or set the language of the built-in notifications (the unplug alert, and the
+    cpu-high popup on macOS)."""
     from jiuwenswarm.desktop_events import events
 
     if args.language is None:
@@ -256,7 +257,7 @@ def build_parser() -> argparse.ArgumentParser:
     notify.set_defaults(handler=_cmd_notify)
 
     language = commands.add_parser(
-        "language", help="Show, or set to EN or CN, the language of the built-in notifications (unplug alert).",
+        "language", help="Show, or set to EN or CN, the language of the built-in notifications (unplug, cpu-high popup).",
     )
     language.add_argument("language", nargs="?", metavar="EN|CN")
     language.set_defaults(handler=_cmd_language)

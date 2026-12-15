@@ -334,9 +334,12 @@ CPU 并不可靠、也拖慢测试），但 `Listener._poll_cpu` → `tracker.cp
 
 macOS 的 `cpu-high` 与断电提醒（5.2 节 `macos.show_power_changed`）都不走 `events.notify()`。
 `cpu-high` 调用 `macos.show_cpu_high(percent, processes)`：
-正文同样由 `events.format_cpu_notification` 生成，交给 `macos.show_mascot_notification`
-弹出蜜蜂吉祥物弹窗——吉祥物从屏幕右下角飞入，随后在它旁边弹出一张卡片（标题
-"High CPU usage"、各进程一行、右上角关闭按钮、"Open Activity Monitor" 按钮打开活动监视器），
+正文由 `macos.cpu_high_message(percent, processes, language)` 以吉祥物第一人称的口吻生成
+（英文如 "Phew! I'm running out of CPU (100% in use)." + "These apps are pushing my
+limits:"，随后各进程一行；未测到进程时省略引导句），文案取自 i18n 词表
+`desktop_events.cpu_high.*`，语言同 5.2 节的 `events.notification_language()`；交给
+`macos.show_mascot_notification` 弹出蜜蜂吉祥物弹窗——吉祥物从屏幕右下角飞入，随后在它
+旁边弹出一张卡片（标题、上述正文、右上角关闭按钮、打开活动监视器的按钮），
 `MASCOT_POPUP_SECONDS`（20 秒）后吉祥物带着卡片飞回右下角消失。
 
 - `assets/mascot_popup.html` 是页面模板；`macos.mascot_page()` 填入 HTML 转义后的标题、

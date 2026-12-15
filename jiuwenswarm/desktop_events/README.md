@@ -80,7 +80,7 @@ jiuwenswarm-events listen --boot --battery-threshold 10 --cpu-threshold 60
 # 不启动监听器，直接手动触发一次事件（走钩子 + 提示词，用于单独测试某个事件）。
 jiuwenswarm-events fire power-changed battery
 
-# 查看或设置内置通知（目前为断电提醒）的语言：EN 英文（默认）或 CN 中文，下一条通知起生效，无需重启监听器。
+# 查看或设置内置通知（断电提醒，以及 macOS 上的 CPU 过高弹窗）的语言：EN 英文（默认）或 CN 中文，下一条通知起生效，无需重启监听器。
 jiuwenswarm-events language
 jiuwenswarm-events language CN
 
