@@ -101,6 +101,9 @@ def test_t_literal_ids_exist_in_both_catalogs():
         "tools.memory.group_write_forbidden",
         "tools.multi_session.empty",
         "tools.cron.proactive_cannot_delete",
+        "desktop_events.unplugged.title",
+        "desktop_events.unplugged.body",
+        "desktop_events.unplugged.battery_settings",
     ):
         assert message_id in en
         assert message_id in zh

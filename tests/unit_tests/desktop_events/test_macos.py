@@ -180,7 +180,8 @@ def test_show_cpu_high_shows_no_dialog_when_the_mascot_works(monkeypatch) -> Non
     assert calls == []
 
 
-def test_show_power_changed_shows_the_mascot_only_on_unplug(monkeypatch) -> None:
+def test_show_power_changed_shows_the_mascot_only_on_unplug(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(macos.events, "get_profile_data_dir", lambda: tmp_path / "profile")
     calls = []
     monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append((args, kwargs)) or True)
     monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append("dialog") or True)
@@ -192,7 +193,8 @@ def test_show_power_changed_shows_the_mascot_only_on_unplug(monkeypatch) -> None
     assert kwargs == {"action_label": "Battery Settings", "action_target": macos.BATTERY_SETTINGS_URL}
 
 
-def test_show_power_changed_falls_back_to_a_dialog(monkeypatch) -> None:
+def test_show_power_changed_falls_back_to_a_dialog(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(macos.events, "get_profile_data_dir", lambda: tmp_path / "profile")
     calls = []
     monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: False)
     monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append((title, body)) or True)
@@ -205,3 +207,14 @@ def test_dismiss_mascot_popups_kills_only_mascot_popup_scripts(monkeypatch) -> N
     monkeypatch.setattr(macos.subprocess, "run", lambda args, **kwargs: runs.append(args))
     macos.dismiss_mascot_popups()
     assert runs == [["pkill", "-f", str(macos.MASCOT_SCRIPT_PATH)]]
+
+
+def test_show_power_changed_in_chinese(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(macos.events, "get_profile_data_dir", lambda: tmp_path / "profile")
+    macos.events.set_notification_language("CN")
+    calls = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append((args, kwargs)) or True)
+    macos.show_power_changed("battery")
+    ((args, kwargs),) = calls
+    assert args == ("电源已断开", "现在正在使用电池供电。")
+    assert kwargs == {"action_label": "电池设置", "action_target": macos.BATTERY_SETTINGS_URL}

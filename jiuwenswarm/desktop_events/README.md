@@ -80,6 +80,10 @@ jiuwenswarm-events listen --boot --battery-threshold 10 --cpu-threshold 60
 # 不启动监听器，直接手动触发一次事件（走钩子 + 提示词，用于单独测试某个事件）。
 jiuwenswarm-events fire power-changed battery
 
+# 查看或设置内置通知（目前为断电提醒）的语言：EN 英文（默认）或 CN 中文，下一条通知起生效，无需重启监听器。
+jiuwenswarm-events language
+jiuwenswarm-events language CN
+
 # 立即弹出一条通知（macOS 上为蜜蜂吉祥物弹窗），每个位置参数为一行；钩子和提示词也可调用。
 jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python3 (PID 4821) 21%"
 ```
@@ -90,6 +94,8 @@ jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python
   建好空目录）。
 - 提示词：`<root>/profile/desktop_events/agent-events/<event>.md`；`install` 只会写
   `<event>.md.sample`，需要手动去掉 `.sample` 后缀才会被使用，避免覆盖已有自定义内容。
+- 设置：`<root>/profile/desktop_events/settings.json`（目前只有 `language`，由
+  `jiuwenswarm-events language EN|CN` 写入）。
 - 日志：`<root>/logs/desktop_events/events.log`。
 
 `<root>` 即 `JIUWENSWARM_DATA_DIR`，未设置时为 `~/.jiuwenswarm`。

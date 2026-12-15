@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import psutil
 
+from jiuwenswarm.common.i18n import t, try_normalize_preferred_language
 from jiuwenswarm.common.paths import get_logs_dir, get_profile_data_dir, get_user_workspace_dir
 
 # Every event the bridge knows, with what ``{{argument}}`` holds for it. The first six are
@@ -332,15 +334,68 @@ def notify(title: str, body: str) -> bool:
     return False
 
 
+# The English copy, also the default; desktop_events.unplugged.* in the i18n catalogs holds
+# both languages.
 UNPLUG_NOTIFICATION_TITLE = "Unplugged"
 UNPLUG_NOTIFICATION_BODY = "Now running on battery power."
+DEFAULT_NOTIFICATION_LANGUAGE = "en"
+
+
+def settings_path() -> Path:
+    """The user's desktop-events settings, next to their hooks and prompts."""
+    return events_root() / "settings.json"
+
+
+def _read_settings() -> dict:
+    try:
+        settings = json.loads(settings_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return settings if isinstance(settings, dict) else {}
+
+
+def notification_language() -> str:
+    """``zh`` or ``en``: the language the built-in notifications are shown in, read fresh
+    each time so a change applies without restarting the listener; English when unset or
+    unreadable."""
+    language = try_normalize_preferred_language(_read_settings().get("language"))
+    return language or DEFAULT_NOTIFICATION_LANGUAGE
+
+
+def set_notification_language(raw: str) -> str:
+    """Store the notification language: ``en`` or ``cn`` (``zh`` and other aliases the i18n
+    catalog accepts work too); returns it normalized to ``zh``/``en``.
+
+    Raises:
+        ValueError: ``raw`` is not a language the notifications come in.
+    """
+    language = try_normalize_preferred_language(raw)
+    if language is None:
+        raise ValueError(f"unsupported language {raw!r}; use EN or CN")
+    settings = _read_settings()
+    settings["language"] = language
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return language
+
+
+def unplug_notification(language: str | None = None) -> tuple[str, str]:
+    """The unplug notification's ``(title, body)`` in ``language`` (default: the stored
+    notification language)."""
+    language = language or notification_language()
+    return (
+        t("desktop_events.unplugged.title", language=language),
+        t("desktop_events.unplugged.body", language=language),
+    )
 
 
 def notify_power_changed(argument: str) -> None:
     """Default behavior for the built-in ``power-changed`` event: tell the user right away
-    when they unplug (``argument == "battery"``); plugging back in stays silent."""
+    when they unplug (``argument == "battery"``), in the stored notification language;
+    plugging back in stays silent."""
     if argument == "battery":
-        notify(UNPLUG_NOTIFICATION_TITLE, UNPLUG_NOTIFICATION_BODY)
+        notify(*unplug_notification())
 
 
 CPU_POLL_INTERVAL_SECONDS = 5.0

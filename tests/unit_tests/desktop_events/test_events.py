@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -137,7 +138,7 @@ def test_notify_dispatches_to_the_platform_backend(monkeypatch: pytest.MonkeyPat
     assert calls == [("title", "body")]
 
 
-def test_notify_power_changed_fires_only_on_unplug(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_notify_power_changed_fires_only_on_unplug(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[str, str]] = []
     monkeypatch.setattr(events, "notify", lambda title, body: calls.append((title, body)) or True)
 
@@ -181,3 +182,43 @@ def test_notify_is_false_for_an_unsupported_platform_or_a_failing_backend(
     monkeypatch.setattr(windows, "show_notification", boom)
     assert events.notify("title", "body") is False
     assert "notify: failed" in (data_root / "logs/desktop_events/events.log").read_text(encoding="utf-8")
+
+
+def test_notification_language_defaults_to_english(data_root: Path) -> None:
+    assert events.notification_language() == "en"
+    assert events.unplug_notification() == (events.UNPLUG_NOTIFICATION_TITLE, events.UNPLUG_NOTIFICATION_BODY)
+
+
+@pytest.mark.parametrize(("raw", "stored"), [("CN", "zh"), ("cn", "zh"), ("zh", "zh"), ("EN", "en"), ("en-US", "en")])
+def test_set_notification_language_accepts_en_and_cn(data_root: Path, raw: str, stored: str) -> None:
+    assert events.set_notification_language(raw) == stored
+    assert events.notification_language() == stored
+    assert json.loads(events.settings_path().read_text(encoding="utf-8")) == {"language": stored}
+
+
+def test_set_notification_language_refuses_other_languages(data_root: Path) -> None:
+    with pytest.raises(ValueError):
+        events.set_notification_language("fr")
+    assert not events.settings_path().exists()
+
+
+def test_set_notification_language_keeps_other_settings(data_root: Path) -> None:
+    events.settings_path().parent.mkdir(parents=True)
+    events.settings_path().write_text('{"other": 1}', encoding="utf-8")
+    events.set_notification_language("CN")
+    assert json.loads(events.settings_path().read_text(encoding="utf-8")) == {"other": 1, "language": "zh"}
+
+
+def test_an_unreadable_settings_file_means_english(data_root: Path) -> None:
+    events.settings_path().parent.mkdir(parents=True)
+    events.settings_path().write_text("not json", encoding="utf-8")
+    assert events.notification_language() == "en"
+
+
+def test_unplug_notification_in_chinese_comes_from_the_catalog(data_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    events.set_notification_language("CN")
+    assert events.unplug_notification() == ("电源已断开", "现在正在使用电池供电。")
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(events, "notify", lambda title, body: calls.append((title, body)) or True)
+    events.notify_power_changed("battery")
+    assert calls == [("电源已断开", "现在正在使用电池供电。")]

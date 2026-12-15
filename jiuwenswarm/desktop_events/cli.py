@@ -122,6 +122,25 @@ def _cmd_notify(args: argparse.Namespace) -> int:
     return 0 if shown else 1
 
 
+_LANGUAGE_NAMES = {"en": "EN (English)", "zh": "CN (Chinese)"}
+
+
+def _cmd_language(args: argparse.Namespace) -> int:
+    """Show or set the language of the built-in notifications (the unplug alert)."""
+    from jiuwenswarm.desktop_events import events
+
+    if args.language is None:
+        print(f"Notification language: {_LANGUAGE_NAMES[events.notification_language()]}")
+        return 0
+    try:
+        language = events.set_notification_language(args.language)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    print(f"Notification language set to {_LANGUAGE_NAMES[language]}; it applies from the next notification.")
+    return 0
+
+
 def _cmd_listen(args: argparse.Namespace) -> int:
     platform = backend()
     if platform is None:
@@ -235,6 +254,12 @@ def build_parser() -> argparse.ArgumentParser:
     notify.add_argument("--action-target", default="", help="What the button opens: an app path or a URL (macOS).")
     notify.add_argument("lines", nargs="+", metavar="LINE")
     notify.set_defaults(handler=_cmd_notify)
+
+    language = commands.add_parser(
+        "language", help="Show, or set to EN or CN, the language of the built-in notifications (unplug alert).",
+    )
+    language.add_argument("language", nargs="?", metavar="EN|CN")
+    language.set_defaults(handler=_cmd_language)
 
     listen = commands.add_parser("listen", help="Run the listener (Windows or macOS) in the foreground.")
     listen.add_argument("--boot", action="store_true", help="Fire post-boot once the listener is up.")

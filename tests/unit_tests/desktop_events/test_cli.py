@@ -39,3 +39,17 @@ def test_notify_elsewhere_uses_the_platform_notification(monkeypatch: pytest.Mon
     monkeypatch.setattr(events, "notify", lambda title, body: calls.append((title, body)) or True)
     assert cli.main(["notify", "--title", "t", "only line"]) == 0
     assert calls == [("t", "only line")]
+
+
+def test_language_shows_then_sets_en_or_cn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(events, "get_profile_data_dir", lambda: tmp_path / "profile")
+    assert cli.main(["language"]) == 0
+    assert "EN (English)" in capsys.readouterr().out
+    assert cli.main(["language", "CN"]) == 0
+    assert "CN (Chinese)" in capsys.readouterr().out
+    assert events.notification_language() == "zh"
+    assert cli.main(["language", "fr"]) == 2
+    assert "use EN or CN" in capsys.readouterr().err
+    assert events.notification_language() == "zh"

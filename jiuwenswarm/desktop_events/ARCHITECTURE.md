@@ -242,8 +242,16 @@ def start(self, emit) -> None:
 
 `power-changed` 是第一个默认接入 `events.notify()` 的内置事件：`events.py` 的
 `notify_power_changed(argument)` 在 `argument == "battery"`（刚拔掉电源）时调用
-`notify(UNPLUG_NOTIFICATION_TITLE, UNPLUG_NOTIFICATION_BODY)`；插回电源（`argument
-== "ac"`）保持静默，不弹通知。
+`notify(*unplug_notification())`；插回电源（`argument == "ac"`）保持静默，不弹通知。
+
+断电提醒的文案按语言取自 i18n 词表（`jiuwenswarm/common/i18n/catalog/{en,zh}.yaml` 的
+`desktop_events.unplugged.title` / `.body` / `.battery_settings`），语言由
+`events.notification_language()` 决定：每次弹通知时读取
+`<root>/profile/desktop_events/settings.json` 的 `language`（经
+`try_normalize_preferred_language` 归一为 `zh`/`en`），未设置或无法读取时为英文
+（`DEFAULT_NOTIFICATION_LANGUAGE`），因此修改后从下一条通知起生效、无需重启监听器。
+`jiuwenswarm-events language [EN|CN]` 查看或写入该设置（`set_notification_language`，
+不支持的语言抛 `ValueError`，CLI 返回 2）。`UNPLUG_NOTIFICATION_TITLE`/`BODY` 保留为英文文案。
 
 `windows.Listener._emit()` 与 `macos.Listener._emit()` 在写日志、调用 `self.spawn`
 之外，命中 `event == "power-changed"` 时额外调用一次 `notify_power_changed`——但不是

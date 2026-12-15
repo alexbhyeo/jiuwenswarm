@@ -40,6 +40,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from jiuwenswarm.common.i18n import t
 from jiuwenswarm.common.paths import get_user_workspace_dir
 from jiuwenswarm.desktop_events import events
 from jiuwenswarm.desktop_events.registry import EventSource, sources_for
@@ -754,15 +755,18 @@ def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None
 
 def show_power_changed(argument: str) -> None:
     """The macOS ``power-changed`` alert: on unplugging (``argument == "battery"``) the
-    mascot popup with a button that opens Battery settings, or a plain dialog when the popup
+    mascot popup, in ``events.notification_language()``, with a button that opens Battery settings, or a plain dialog when the popup
     cannot be shown; plugging back in stays silent, as ``events.notify_power_changed`` does."""
     if argument != "battery":
         return
+    language = events.notification_language()
+    title, body = events.unplug_notification(language)
     if not show_mascot_notification(
-        events.UNPLUG_NOTIFICATION_TITLE, events.UNPLUG_NOTIFICATION_BODY,
-        action_label="Battery Settings", action_target=BATTERY_SETTINGS_URL,
+        title, body,
+        action_label=t("desktop_events.unplugged.battery_settings", language=language),
+        action_target=BATTERY_SETTINGS_URL,
     ):
-        show_notification(events.UNPLUG_NOTIFICATION_TITLE, events.UNPLUG_NOTIFICATION_BODY)
+        show_notification(title, body)
 
 # --- one listener per data root --------------------------------------------------------
 
