@@ -255,6 +255,9 @@ def start(self, emit) -> None:
 threading.Thread(target=events.notify_power_changed, args=(argument,), daemon=True).start()
 ```
 
+（macOS 的目标函数是 `macos.show_power_changed`：断电时弹出 5.3 节末尾的蜜蜂吉祥物弹窗，
+带 "Battery Settings" 按钮打开"系统设置 → 电池"，弹窗无法启动时退回普通对话框；插电同样静默。）
+
 把这次通知丢到独立的守护线程上执行，消息泵本身立即继续处理下一条消息，与"一个很慢
 的钩子不应卡住消息循环"是同一条设计原则（见第 1 节要点）。
 
@@ -321,7 +324,8 @@ CPU 并不可靠、也拖慢测试），但 `Listener._poll_cpu` → `tracker.cp
 
 #### macOS：蜜蜂吉祥物弹窗
 
-macOS 的 `cpu-high` 不走 `events.notify()`，而是 `macos.show_cpu_high(percent, processes)`：
+macOS 的 `cpu-high` 与断电提醒（5.2 节 `macos.show_power_changed`）都不走 `events.notify()`。
+`cpu-high` 调用 `macos.show_cpu_high(percent, processes)`：
 正文同样由 `events.format_cpu_notification` 生成，交给 `macos.show_mascot_notification`
 弹出蜜蜂吉祥物弹窗——吉祥物从屏幕右下角飞入，随后在它旁边弹出一张卡片（标题
 "High CPU usage"、各进程一行、右上角关闭按钮、"Open Activity Monitor" 按钮打开活动监视器），
@@ -333,8 +337,12 @@ macOS 的 `cpu-high` 不走 `events.notify()`，而是 `macos.show_cpu_high(perc
 - `assets/mascot_popup.js` 由 `osascript -l JavaScript` 运行（JXA，系统自带，无新依赖）：
   在主屏幕可见区域右下角创建无边框、透明、不抢焦点的 `NSPanel`（`NSStatusWindowLevel`，
   在所有桌面空间与全屏应用上显示），内含透明背景的 `WKWebView`。页面通过
-  `document.title` 回传：`action` 时打开活动监视器，`done` 时关闭面板；另有
-  `MASCOT_POPUP_SECONDS + 10` 秒的兜底超时。面板关闭后脚本删除临时页面文件。
+  `document.title` 回传：`action` 时打开按钮目标（应用路径用 `fileURLWithPath`，
+  其余如 `x-apple.systempreferences:` 按 URL 打开），`done` 时关闭面板；另有
+  `MASCOT_POPUP_SECONDS + 10` 秒的兜底超时。页面加载完成即删除临时页面文件。
+- 同一时刻只保留一个弹窗：`show_mascot_notification` 启动前先调用
+  `dismiss_mascot_popups()`（`pkill -f <mascot_popup.js 路径>`）关闭仍在屏幕上的旧弹窗，
+  新弹窗取而代之，不在同一角落叠放。
 - `show_mascot_notification` 在独立会话后台启动脚本，只等待 `MASCOT_STARTUP_SECONDS`
   （3 秒）捕获启动失败：仍在运行或正常退出视为成功；非零退出时删除临时页面、记日志并
   返回 `False`，`show_cpu_high` 随即退回 5.1 节的普通对话框。
@@ -343,3 +351,8 @@ macOS 侧的真实系统测试 `tests/system_tests/test_desktop_events_macos.py:
 test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample_cpu`，经真实
 监听器链路 `_poll_cpu` → `tracker.cpu()` → `_emit()` → `show_cpu_high` →
 `show_mascot_notification` 弹出真实弹窗，断言标题、正文且弹窗成功显示。
+
+钩子或提示词也可以弹出同样的弹窗：`jiuwenswarm-events notify --title <标题>
+[--action-label <按钮文字> --action-target <应用路径或 URL>] <行> [<行> ...]`，
+每个位置参数为正文一行；macOS 上走 `show_mascot_notification`（失败时退回对话框），
+其他平台走 `events.notify()`；成功显示返回 0，否则返回 1。

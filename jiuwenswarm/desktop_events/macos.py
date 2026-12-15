@@ -365,11 +365,9 @@ class Listener:
         for event, argument in fired:
             events.log_line(f"listener: {event}" + (f" {argument}" if argument else ""))
             if event == "power-changed":
-                # notify_power_changed() shells out and can take a moment; this runs on the
+                # show_power_changed() shells out and can take a moment; this runs on the
                 # run loop's own thread, so it must not block here.
-                threading.Thread(
-                    target=events.notify_power_changed, args=(argument,), daemon=True,
-                ).start()
+                threading.Thread(target=show_power_changed, args=(argument,), daemon=True).start()
             elif event == "cpu-high":
                 threading.Thread(
                     target=show_cpu_high, args=(argument, self._last_cpu_processes), daemon=True,
@@ -673,6 +671,7 @@ MASCOT_POPUP_SIZE = (450, 250)
 MASCOT_POPUP_SECONDS = 20
 MASCOT_STARTUP_SECONDS = 3.0
 ACTIVITY_MONITOR_PATH = "/System/Applications/Utilities/Activity Monitor.app"
+BATTERY_SETTINGS_URL = "x-apple.systempreferences:com.apple.Battery-Settings.extension"
 
 
 def mascot_page(title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS) -> str:
@@ -693,16 +692,24 @@ def mascot_page(title: str, body: str, action_label: str = "", seconds: int = MA
     )
 
 
-def show_mascot_notification(title: str, body: str, action_label: str = "", action_app: str = "") -> bool:
+def dismiss_mascot_popups() -> None:
+    """Close any mascot popup still on screen, so a newer one takes its place instead of
+    stacking on top of it in the same corner."""
+    subprocess.run(["pkill", "-f", str(MASCOT_SCRIPT_PATH)], capture_output=True, check=False)
+
+
+def show_mascot_notification(title: str, body: str, action_label: str = "", action_target: str = "") -> bool:
     """The bee mascot flies in from the bottom-right corner and pops up a card with ``title``
     and ``body``; True once it is on screen, best-effort.
 
     Runs ``mascot_popup.js`` under ``osascript -l JavaScript`` (a transparent WebKit panel,
     no extra dependency) and waits only ``MASCOT_STARTUP_SECONDS`` to catch a failure to
-    start; the popup then closes itself after ``MASCOT_POPUP_SECONDS``. ``action_label``
-    adds a button that opens the ``action_app`` bundle. The temporary page file is deleted
-    by the script, or here when the script never ran.
+    start; the popup then closes itself after ``MASCOT_POPUP_SECONDS``. A popup still on
+    screen is replaced. ``action_label`` adds a button that opens ``action_target``: an app
+    bundle path or a URL such as ``x-apple.systempreferences:...``. The temporary page file
+    is deleted by the script once loaded, or here when the script never ran.
     """
+    dismiss_mascot_popups()
     try:
         page = mascot_page(title, body, action_label)
         with tempfile.NamedTemporaryFile(
@@ -713,7 +720,7 @@ def show_mascot_notification(title: str, body: str, action_label: str = "", acti
         process = subprocess.Popen(
             [
                 "osascript", "-l", "JavaScript", str(MASCOT_SCRIPT_PATH), handle.name,
-                str(width), str(height), str(MASCOT_POPUP_SECONDS + 10), action_app,
+                str(width), str(height), str(MASCOT_POPUP_SECONDS + 10), action_target,
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             start_new_session=True,
@@ -739,10 +746,23 @@ def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None
     dialog when the popup cannot be shown."""
     body = events.format_cpu_notification(percent, processes)
     if not show_mascot_notification(
-        "High CPU usage", body, action_label="Open Activity Monitor", action_app=ACTIVITY_MONITOR_PATH,
+        "High CPU usage", body, action_label="Open Activity Monitor", action_target=ACTIVITY_MONITOR_PATH,
     ):
         show_notification(events.CPU_HIGH_NOTIFICATION_TITLE, body)
 
+
+
+def show_power_changed(argument: str) -> None:
+    """The macOS ``power-changed`` alert: on unplugging (``argument == "battery"``) the
+    mascot popup with a button that opens Battery settings, or a plain dialog when the popup
+    cannot be shown; plugging back in stays silent, as ``events.notify_power_changed`` does."""
+    if argument != "battery":
+        return
+    if not show_mascot_notification(
+        events.UNPLUG_NOTIFICATION_TITLE, events.UNPLUG_NOTIFICATION_BODY,
+        action_label="Battery Settings", action_target=BATTERY_SETTINGS_URL,
+    ):
+        show_notification(events.UNPLUG_NOTIFICATION_TITLE, events.UNPLUG_NOTIFICATION_BODY)
 
 # --- one listener per data root --------------------------------------------------------
 

@@ -28,7 +28,7 @@ run loop）；某些内置事件（目前是 `power-changed` 断电、`cpu-high`
 | --- | --- |
 | `post-boot` | 空（登录触发，或 `listen --boot`） |
 | `battery-low` | 电量百分比（默认 ≤10% 触发一次） |
-| `power-changed` | `battery`（断电，额外弹通知）/ `ac`（插电） |
+| `power-changed` | `battery`（断电，额外弹通知；macOS 上为蜜蜂吉祥物弹窗）/ `ac`（插电） |
 | `cpu-high` | CPU 百分比（默认 ≥60% 触发一次，额外弹出带 PID/进程名/占比的通知；macOS 上为从右下角飞入的蜜蜂吉祥物弹窗） |
 | `network-changed` | `internet`/`constrained`/`local`/`none` |
 | `theme-set` | `light`/`dark` |
@@ -79,6 +79,9 @@ jiuwenswarm-events listen --boot --battery-threshold 10 --cpu-threshold 60
 
 # 不启动监听器，直接手动触发一次事件（走钩子 + 提示词，用于单独测试某个事件）。
 jiuwenswarm-events fire power-changed battery
+
+# 立即弹出一条通知（macOS 上为蜜蜂吉祥物弹窗），每个位置参数为一行；钩子和提示词也可调用。
+jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python3 (PID 4821) 21%"
 ```
 
 ## 钩子与提示词的位置

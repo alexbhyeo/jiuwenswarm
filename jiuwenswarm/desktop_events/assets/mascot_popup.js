@@ -4,11 +4,12 @@
 // bottom-right corner of the main screen, holding a WKWebView that renders the page built
 // from assets/mascot_popup.html. Run with JavaScript for Automation:
 //
-//   osascript -l JavaScript assets/mascot_popup.js <page.html> <width> <height> <max-seconds> [<app-to-open>]
+//   osascript -l JavaScript assets/mascot_popup.js <page.html> <width> <height> <max-seconds> [<target>]
 //
-// The page reports back through its document.title: "action" opens <app-to-open> (when
-// given), "done" closes the panel. <max-seconds> is a hard stop in case the page never
-// says "done". The page file is deleted once the panel closes.
+// The page reports back through its document.title: "action" opens <target> (when given:
+// an app bundle path, or a URL such as x-apple.systempreferences:...), "done" closes the
+// panel. <max-seconds> is a hard stop in case the page never says "done". The page file is
+// deleted as soon as it has loaded, so a popup that is killed early leaves nothing behind.
 
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
@@ -34,7 +35,7 @@ function run(argv) {
   const width = Number(argv[1]);
   const height = Number(argv[2]);
   const maxSeconds = Number(argv[3]);
-  const appToOpen = argv[4] || '';
+  const target = argv[4] || '';
 
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
@@ -65,18 +66,25 @@ function run(argv) {
 
   const deadline = Date.now() + maxSeconds * 1000;
   let opened = false;
+  let pageRemoved = false;
+  const removePage = () => {
+    if (!pageRemoved) $.NSFileManager.defaultManager.removeItemAtPathError(pagePath, null);
+    pageRemoved = true;
+  };
   try {
     while (Date.now() < deadline) {
       pumpEvents(app, 0.05);
+      if (!pageRemoved && !webView.loading && webView.estimatedProgress >= 1) removePage();
       const title = ObjC.unwrap(webView.title) || '';
-      if (title === 'action' && !opened && appToOpen) {
+      if (title === 'action' && !opened && target) {
         opened = true;
-        $.NSWorkspace.sharedWorkspace.openURL($.NSURL.fileURLWithPath(appToOpen));
+        const url = target.startsWith('/') ? $.NSURL.fileURLWithPath(target) : $.NSURL.URLWithString(target);
+        $.NSWorkspace.sharedWorkspace.openURL(url);
       }
       if (title === 'done') break;
     }
   } finally {
     panel.orderOut(null);
-    $.NSFileManager.defaultManager.removeItemAtPathError(pagePath, null);
+    removePage();
   }
 }

@@ -105,6 +105,23 @@ def _cmd_run_agent(args: argparse.Namespace) -> int:
     return events.run_agent(args.event, args.argument, Path(args.log))
 
 
+def _cmd_notify(args: argparse.Namespace) -> int:
+    """Show a notification now: the bee mascot popup on macOS (a plain dialog if it cannot
+    start), the platform notification elsewhere. Each ``lines`` item is one line."""
+    from jiuwenswarm.desktop_events import events
+
+    body = "\n".join(args.lines)
+    if sys.platform == "darwin":
+        from jiuwenswarm.desktop_events import macos
+
+        shown = macos.show_mascot_notification(
+            args.title, body, action_label=args.action_label, action_target=args.action_target,
+        ) or macos.show_notification(args.title, body)
+    else:
+        shown = events.notify(args.title, body)
+    return 0 if shown else 1
+
+
 def _cmd_listen(args: argparse.Namespace) -> int:
     platform = backend()
     if platform is None:
@@ -209,6 +226,15 @@ def build_parser() -> argparse.ArgumentParser:
     fire.add_argument("event")
     fire.add_argument("argument", nargs="?", default="")
     fire.set_defaults(handler=_cmd_fire)
+
+    notify = commands.add_parser(
+        "notify", help="Show a notification now (the bee mascot popup on macOS); each LINE is one line.",
+    )
+    notify.add_argument("--title", required=True)
+    notify.add_argument("--action-label", default="", help="Add a button with this text (macOS).")
+    notify.add_argument("--action-target", default="", help="What the button opens: an app path or a URL (macOS).")
+    notify.add_argument("lines", nargs="+", metavar="LINE")
+    notify.set_defaults(handler=_cmd_notify)
 
     listen = commands.add_parser("listen", help="Run the listener (Windows or macOS) in the foreground.")
     listen.add_argument("--boot", action="store_true", help="Fire post-boot once the listener is up.")

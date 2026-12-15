@@ -134,8 +134,10 @@ def test_show_mascot_notification_is_true_while_the_popup_is_on_screen(monkeypat
         return _FakePopup(None)
 
     monkeypatch.setattr(macos.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(macos, "dismiss_mascot_popups", lambda: launched.append("dismissed"))
     assert macos.show_mascot_notification("title", "body", "Open", "/Applications/X.app") is True
-    (args,) = launched
+    dismissed, args = launched
+    assert dismissed == "dismissed"  # an older popup makes way before the new one starts
     assert args[:4] == ["osascript", "-l", "JavaScript", str(macos.MASCOT_SCRIPT_PATH)]
     assert args[-1] == "/Applications/X.app"
     page = macos.Path(args[4])
@@ -152,6 +154,7 @@ def test_show_mascot_notification_cleans_up_and_is_false_when_the_script_fails(m
         return _FakePopup(1, b"execution error: boom")
 
     monkeypatch.setattr(macos.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(macos, "dismiss_mascot_popups", lambda: None)
     assert macos.show_mascot_notification("title", "body") is False
     assert not pages[0].exists()
     log = (tmp_path / "logs/desktop_events/events.log").read_text(encoding="utf-8")
@@ -165,7 +168,7 @@ def test_show_cpu_high_falls_back_to_a_dialog(monkeypatch) -> None:
     macos.show_cpu_high("75", [(4321, "hog", 55.0)])
     mascot, dialog = calls
     assert mascot[1] == ("High CPU usage", "CPU at 75%\nhog (PID 4321): 55%")
-    assert mascot[2] == {"action_label": "Open Activity Monitor", "action_app": macos.ACTIVITY_MONITOR_PATH}
+    assert mascot[2] == {"action_label": "Open Activity Monitor", "action_target": macos.ACTIVITY_MONITOR_PATH}
     assert dialog == ("dialog", macos.events.CPU_HIGH_NOTIFICATION_TITLE, "CPU at 75%\nhog (PID 4321): 55%")
 
 
@@ -175,3 +178,30 @@ def test_show_cpu_high_shows_no_dialog_when_the_mascot_works(monkeypatch) -> Non
     monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append(title) or True)
     macos.show_cpu_high("75", [])
     assert calls == []
+
+
+def test_show_power_changed_shows_the_mascot_only_on_unplug(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append((args, kwargs)) or True)
+    monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append("dialog") or True)
+    macos.show_power_changed("ac")
+    assert calls == []
+    macos.show_power_changed("battery")
+    ((args, kwargs),) = calls
+    assert args == (macos.events.UNPLUG_NOTIFICATION_TITLE, macos.events.UNPLUG_NOTIFICATION_BODY)
+    assert kwargs == {"action_label": "Battery Settings", "action_target": macos.BATTERY_SETTINGS_URL}
+
+
+def test_show_power_changed_falls_back_to_a_dialog(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: False)
+    monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append((title, body)) or True)
+    macos.show_power_changed("battery")
+    assert calls == [(macos.events.UNPLUG_NOTIFICATION_TITLE, macos.events.UNPLUG_NOTIFICATION_BODY)]
+
+
+def test_dismiss_mascot_popups_kills_only_mascot_popup_scripts(monkeypatch) -> None:
+    runs = []
+    monkeypatch.setattr(macos.subprocess, "run", lambda args, **kwargs: runs.append(args))
+    macos.dismiss_mascot_popups()
+    assert runs == [["pkill", "-f", str(macos.MASCOT_SCRIPT_PATH)]]
