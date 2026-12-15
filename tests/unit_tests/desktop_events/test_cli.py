@@ -21,7 +21,43 @@ def test_notify_on_macos_shows_the_mascot_with_one_line_per_argument(monkeypatch
     assert code == 0
     ((args, kwargs),) = calls
     assert args == ("On battery", "Battery: 80%\nTop CPU:\npython3 (PID 1) 20%")
-    assert kwargs == {"action_label": "Open", "action_target": "/Applications/X.app"}
+    assert kwargs == {"action_label": "Open", "action_target": "/Applications/X.app", "actions": []}
+
+
+def test_notify_extra_action_adds_a_button(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append(kwargs) or True)
+    cli.main(["notify", "--title", "t", "--extra-action", "Power saving", "event:power-saving:en", "line"])
+    assert calls[0]["actions"] == [("Power saving", "event:power-saving:en")]
+
+
+def test_brightness_dims_shows_and_restores(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(macos, "dim_screen", lambda points: (0.48, 0.48 - points))
+    monkeypatch.setattr(macos, "get_brightness", lambda: 0.23)
+    monkeypatch.setattr(macos, "restore_brightness", lambda: 0.48)
+    assert cli.main(["brightness", "--dim", "25"]) == 0
+    assert "Screen brightness: 48% -> 23%" in capsys.readouterr().out
+    assert cli.main(["brightness"]) == 0
+    assert "Screen brightness: 23%" in capsys.readouterr().out
+    assert cli.main(["brightness", "--restore"]) == 0
+    assert "restored to 48%" in capsys.readouterr().out
+
+
+def test_brightness_reports_a_display_that_cannot_be_dimmed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+
+    def fail(points):
+        raise OSError("cannot set the display brightness (status 7)")
+
+    monkeypatch.setattr(macos, "dim_screen", fail)
+    assert cli.main(["brightness", "--dim", "25"]) == 1
+    assert "status 7" in capsys.readouterr().err
 
 
 def test_notify_on_macos_falls_back_to_a_dialog(monkeypatch: pytest.MonkeyPatch) -> None:

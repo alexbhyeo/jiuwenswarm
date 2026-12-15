@@ -264,7 +264,24 @@ threading.Thread(target=events.notify_power_changed, args=(argument,), daemon=Tr
 ```
 
 （macOS 的目标函数是 `macos.show_power_changed`：断电时弹出 5.3 节末尾的蜜蜂吉祥物弹窗，
-带 "Battery Settings" 按钮打开"系统设置 → 电池"，弹窗无法启动时退回普通对话框；插电同样静默。）
+带 "Battery Settings" 按钮打开"系统设置 → 电池"，以及 "Power saving"（省电模式）按钮，
+弹窗无法启动时退回普通对话框；插电不弹窗，但会恢复省电模式调暗前的亮度。）
+
+#### macOS：省电模式与亮度恢复
+
+- "Power saving" 按钮的目标是 `macos.agent_action("power-saving", <语言>)`，即
+  `event:power-saving:<zh|en>`。点击后 `mascot_popup.js` 用传入的 Python 解释器执行
+  `-m jiuwenswarm.desktop_events fire power-saving <语言>`，与其他事件一样运行
+  `hooks/power-saving.d/` 与 `agent-events/power-saving.md` 提示词；由用户的提示词决定 agent
+  做什么（例如执行 `jiuwenswarm-events brightness --dim 25` 后用 `notify` 汇报）。
+- 亮度通过私有框架 DisplayServices 读写主显示器（无需任何权限）：`get_brightness()`、
+  `set_brightness()`；`dim_screen(points)` 调低亮度（不低于 `MIN_DIM_BRIGHTNESS` 即 10%，
+  也不会调亮），并把调暗前的亮度记在 `<root>/run/desktop-events-brightness.json`（本机系统
+  状态，非用户数据）；已有记录时不覆盖，连续调暗仍恢复最初亮度。
+- 插电（`power-changed ac`）时 `show_power_changed` 调用 `restore_brightness()`：有记录则
+  恢复并删除记录、记日志 "brightness restored to N%"；没有调暗过则什么也不做。
+- "电池上略微调暗显示屏"与"电池供电时优化视频流"两项系统设置无法由本模块直接修改：前者
+  需管理员权限（`pmset -b lessbright 1`），后者只能由带 Apple 私有授权的系统设置修改。
 
 把这次通知丢到独立的守护线程上执行，消息泵本身立即继续处理下一条消息，与"一个很慢
 的钩子不应卡住消息循环"是同一条设计原则（见第 1 节要点）。
@@ -354,6 +371,10 @@ limits:"，随后各进程一行；未测到进程时省略引导句），文案
 - 同一时刻只保留一个弹窗：`show_mascot_notification` 启动前先调用
   `dismiss_mascot_popups()`（`pkill -f <mascot_popup.js 路径>`）关闭仍在屏幕上的旧弹窗，
   新弹窗取而代之，不在同一角落叠放。
+- 弹窗可有多个按钮：`show_mascot_notification(..., actions=[(文字, 目标), ...])` 追加在
+  `action_label` 之后；目标为应用路径、URL，或 `event:<事件>[:<参数>]`（由 `agent_action`
+  生成，按钮高亮显示）。页面点击第 n 个按钮时把 `document.title` 设为 `action:<n>`，脚本执行
+  对应目标；脚本参数为页面、宽、高、兜底秒数、Python 解释器（`sys.executable`）及各按钮目标。
 - `show_mascot_notification` 在独立会话后台启动脚本，只等待 `MASCOT_STARTUP_SECONDS`
   （3 秒）捕获启动失败：仍在运行或正常退出视为成功；非零退出时删除临时页面、记日志并
   返回 `False`，`show_cpu_high` 随即退回 5.1 节的普通对话框。

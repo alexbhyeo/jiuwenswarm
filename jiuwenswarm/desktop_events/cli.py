@@ -116,10 +116,33 @@ def _cmd_notify(args: argparse.Namespace) -> int:
 
         shown = macos.show_mascot_notification(
             args.title, body, action_label=args.action_label, action_target=args.action_target,
+            actions=[tuple(action) for action in args.extra_action],
         ) or macos.show_notification(args.title, body)
     else:
         shown = events.notify(args.title, body)
     return 0 if shown else 1
+
+
+def _cmd_brightness(args: argparse.Namespace) -> int:
+    """Show, dim or restore the main display's brightness (macOS)."""
+    if sys.platform != "darwin":
+        print("Screen brightness is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import macos
+
+    try:
+        if args.dim is not None:
+            before, after = macos.dim_screen(args.dim / 100)
+            print(f"Screen brightness: {round(before * 100)}% -> {round(after * 100)}%")
+        elif args.restore:
+            restored = macos.restore_brightness()
+            print("Nothing to restore." if restored is None else f"Screen brightness restored to {round(restored * 100)}%")
+        else:
+            print(f"Screen brightness: {round(macos.get_brightness() * 100)}%")
+    except OSError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
 
 
 _LANGUAGE_NAMES = {"en": "EN (English)", "zh": "CN (Chinese)"}
@@ -253,6 +276,10 @@ def build_parser() -> argparse.ArgumentParser:
     notify.add_argument("--title", required=True)
     notify.add_argument("--action-label", default="", help="Add a button with this text (macOS).")
     notify.add_argument("--action-target", default="", help="What the button opens: an app path or a URL (macOS).")
+    notify.add_argument(
+        "--extra-action", nargs=2, action="append", default=[], metavar=("LABEL", "TARGET"),
+        help="Another button (macOS); TARGET may also be event:<name>[:<argument>] to fire an event.",
+    )
     notify.add_argument("lines", nargs="+", metavar="LINE")
     notify.set_defaults(handler=_cmd_notify)
 
@@ -261,6 +288,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     language.add_argument("language", nargs="?", metavar="EN|CN")
     language.set_defaults(handler=_cmd_language)
+
+    brightness = commands.add_parser(
+        "brightness", help="Show the screen brightness, dim it (remembering the level), or restore it (macOS).",
+    )
+    which = brightness.add_mutually_exclusive_group()
+    which.add_argument(
+        "--dim", type=int, metavar="POINTS",
+        help="Lower the brightness by POINTS percent (not below 10%%); plugging in restores it.",
+    )
+    which.add_argument("--restore", action="store_true", help="Put back the brightness from before --dim.")
+    brightness.set_defaults(handler=_cmd_brightness)
 
     listen = commands.add_parser("listen", help="Run the listener (Windows or macOS) in the foreground.")
     listen.add_argument("--boot", action="store_true", help="Fire post-boot once the listener is up.")

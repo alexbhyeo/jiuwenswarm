@@ -4,12 +4,16 @@
 // bottom-right corner of the main screen, holding a WKWebView that renders the page built
 // from assets/mascot_popup.html. Run with JavaScript for Automation:
 //
-//   osascript -l JavaScript assets/mascot_popup.js <page.html> <width> <height> <max-seconds> [<target>]
+//   osascript -l JavaScript assets/mascot_popup.js <page.html> <width> <height> <max-seconds> \
+//       <python> [<target> ...]
 //
-// The page reports back through its document.title: "action" opens <target> (when given:
-// an app bundle path, or a URL such as x-apple.systempreferences:...), "done" closes the
-// panel. <max-seconds> is a hard stop in case the page never says "done". The page file is
-// deleted as soon as it has loaded, so a popup that is killed early leaves nothing behind.
+// The page reports back through its document.title: "action:<n>" runs the n-th <target>
+// (one per button), "done" closes the panel. A target is an app bundle path, a URL such as
+// x-apple.systempreferences:..., or event:<name>[:<argument>], which fires that desktop
+// event (its hooks and its JiuwenSwarm prompt) with
+// `<python> -m jiuwenswarm.desktop_events fire <name> [<argument>]`. <max-seconds> is a hard
+// stop in case the page never says "done". The page file is deleted as soon as it has
+// loaded, so a popup that is killed early leaves nothing behind.
 
 ObjC.import('Cocoa');
 ObjC.import('WebKit');
@@ -30,12 +34,27 @@ function pumpEvents(app, seconds) {
   }
 }
 
+function runTarget(target, python) {
+  if (!target) return;
+  if (target.startsWith('event:')) {
+    if (!python) return;
+    const [name, ...rest] = target.slice('event:'.length).split(':');
+    const args = ['-m', 'jiuwenswarm.desktop_events', 'fire', name];
+    if (rest.length && rest.join(':')) args.push(rest.join(':'));
+    $.NSTask.launchedTaskWithLaunchPathArguments(python, $(args));
+    return;
+  }
+  const url = target.startsWith('/') ? $.NSURL.fileURLWithPath(target) : $.NSURL.URLWithString(target);
+  $.NSWorkspace.sharedWorkspace.openURL(url);
+}
+
 function run(argv) {
   const pagePath = argv[0];
   const width = Number(argv[1]);
   const height = Number(argv[2]);
   const maxSeconds = Number(argv[3]);
-  const target = argv[4] || '';
+  const python = argv[4] || '';
+  const targets = argv.slice(5);
 
   const app = $.NSApplication.sharedApplication;
   app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
@@ -65,7 +84,7 @@ function run(argv) {
   panel.orderFrontRegardless;
 
   const deadline = Date.now() + maxSeconds * 1000;
-  let opened = false;
+  let acted = false;
   let pageRemoved = false;
   const removePage = () => {
     if (!pageRemoved) $.NSFileManager.defaultManager.removeItemAtPathError(pagePath, null);
@@ -76,10 +95,9 @@ function run(argv) {
       pumpEvents(app, 0.05);
       if (!pageRemoved && !webView.loading && webView.estimatedProgress >= 1) removePage();
       const title = ObjC.unwrap(webView.title) || '';
-      if (title === 'action' && !opened && target) {
-        opened = true;
-        const url = target.startsWith('/') ? $.NSURL.fileURLWithPath(target) : $.NSURL.URLWithString(target);
-        $.NSWorkspace.sharedWorkspace.openURL(url);
+      if (title.startsWith('action:') && !acted) {
+        acted = true;
+        runTarget(targets[Number(title.slice('action:'.length))] || '', python);
       }
       if (title === 'done') break;
     }

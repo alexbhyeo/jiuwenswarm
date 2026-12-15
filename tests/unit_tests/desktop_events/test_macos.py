@@ -219,12 +219,17 @@ def test_show_power_changed_shows_the_mascot_only_on_unplug(monkeypatch, tmp_pat
     calls = []
     monkeypatch.setattr(macos, "show_mascot_notification", lambda *args, **kwargs: calls.append((args, kwargs)) or True)
     monkeypatch.setattr(macos, "show_notification", lambda title, body: calls.append("dialog") or True)
+    monkeypatch.setattr(macos, "restore_brightness", lambda: None)
     macos.show_power_changed("ac")
     assert calls == []
     macos.show_power_changed("battery")
     ((args, kwargs),) = calls
     assert args == (macos.events.UNPLUG_NOTIFICATION_TITLE, macos.events.UNPLUG_NOTIFICATION_BODY)
-    assert kwargs == {"action_label": "Battery Settings", "action_target": macos.BATTERY_SETTINGS_URL}
+    assert kwargs == {
+        "action_label": "Battery Settings",
+        "action_target": macos.BATTERY_SETTINGS_URL,
+        "actions": [("Power saving", "event:power-saving:en")],
+    }
 
 
 def test_show_power_changed_falls_back_to_a_dialog(monkeypatch, tmp_path) -> None:
@@ -251,4 +256,85 @@ def test_show_power_changed_in_chinese(monkeypatch, tmp_path) -> None:
     macos.show_power_changed("battery")
     ((args, kwargs),) = calls
     assert args == ("电源已断开", "现在正在使用电池供电。")
-    assert kwargs == {"action_label": "电池设置", "action_target": macos.BATTERY_SETTINGS_URL}
+    assert kwargs == {
+        "action_label": "电池设置",
+        "action_target": macos.BATTERY_SETTINGS_URL,
+        "actions": [("省电模式", "event:power-saving:zh")],
+    }
+
+
+def test_agent_action_names_the_event_and_its_argument() -> None:
+    assert macos.agent_action("power-saving", "zh") == "event:power-saving:zh"
+    assert macos.agent_action("power-saving") == "event:power-saving"
+
+
+def test_mascot_page_lists_every_button_and_highlights_agent_ones() -> None:
+    page = macos.mascot_page(
+        "t", "b", action_label="Battery Settings",
+        actions=[("Power saving", macos.agent_action("power-saving", "en"))],
+    )
+    assert '<button class="action" data-index="0">Battery Settings</button>' in page
+    assert '<button class="action agent" data-index="1">Power saving</button>' in page
+
+
+def test_show_mascot_notification_passes_python_and_one_target_per_button(monkeypatch) -> None:
+    launched = []
+    monkeypatch.setattr(macos, "dismiss_mascot_popups", lambda: None)
+    monkeypatch.setattr(macos.subprocess, "Popen", lambda args, **kwargs: launched.append(args) or _FakePopup(None))
+    assert macos.show_mascot_notification(
+        "t", "b", "Battery Settings", macos.BATTERY_SETTINGS_URL, actions=[("Power saving", "event:power-saving:en")],
+    )
+    (args,) = launched
+    assert args[8:] == [macos.sys.executable, macos.BATTERY_SETTINGS_URL, "event:power-saving:en"]
+    macos.Path(args[4]).unlink()
+
+
+class _FakeDisplay:
+    def __init__(self, level: float) -> None:
+        self.level = level
+
+    def get(self) -> float:
+        return self.level
+
+    def set(self, level: float) -> float:
+        self.level = min(max(level, 0.0), 1.0)
+        return self.level
+
+
+def _fake_display(monkeypatch, tmp_path, level: float) -> _FakeDisplay:
+    display = _FakeDisplay(level)
+    monkeypatch.setattr(macos, "get_brightness", display.get)
+    monkeypatch.setattr(macos, "set_brightness", display.set)
+    monkeypatch.setattr(macos, "get_user_workspace_dir", lambda: tmp_path)
+    return display
+
+
+def test_dim_screen_lowers_the_brightness_and_plugging_in_restores_it(monkeypatch, tmp_path) -> None:
+    display = _fake_display(monkeypatch, tmp_path, 0.6)
+    monkeypatch.setattr(macos.events, "get_logs_dir", lambda: tmp_path / "logs")
+    before, after = macos.dim_screen(0.25)
+    assert (before, round(after, 2)) == (0.6, 0.35)
+    macos.show_power_changed("ac")
+    assert display.level == 0.6
+    assert "brightness restored to 60%" in (tmp_path / "logs/desktop_events/events.log").read_text(encoding="utf-8")
+    assert macos.restore_brightness() is None  # restored once, then forgotten
+
+
+def test_dimming_twice_still_restores_the_original_level(monkeypatch, tmp_path) -> None:
+    display = _fake_display(monkeypatch, tmp_path, 0.6)
+    macos.dim_screen(0.25)
+    macos.dim_screen(0.25)
+    assert round(display.level, 2) == 0.10  # never below MIN_DIM_BRIGHTNESS
+    assert macos.restore_brightness() == 0.6
+
+
+def test_dim_screen_never_brightens_an_already_dark_screen(monkeypatch, tmp_path) -> None:
+    display = _fake_display(monkeypatch, tmp_path, 0.05)
+    assert macos.dim_screen(0.25) == (0.05, 0.05)
+    assert display.level == 0.05
+
+
+def test_plugging_in_without_dimming_changes_nothing(monkeypatch, tmp_path) -> None:
+    display = _fake_display(monkeypatch, tmp_path, 0.42)
+    macos.show_power_changed("ac")
+    assert display.level == 0.42

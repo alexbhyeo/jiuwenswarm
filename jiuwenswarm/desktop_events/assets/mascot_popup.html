@@ -44,7 +44,7 @@
     position: absolute;
     left: 132px;
     top: 14px;
-    width: 300px;
+    width: 320px;
     box-sizing: border-box;
     padding: 18px 20px 16px;
     border-radius: 22px;
@@ -98,12 +98,13 @@
   .body .lead { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
   .body .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  .actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 
   .action {
     font: inherit;
     font-size: 14px;
-    padding: 7px 20px;
+    padding: 7px 16px;
+    white-space: nowrap;
     border-radius: 999px;
     border: 1px solid #3a3a42;
     background: rgba(255, 255, 255, 0.6);
@@ -112,6 +113,10 @@
   }
 
   .action:hover { background: #ffffff; }
+
+  /* A button that asks the JiuwenSwarm agent to act stands out from the plain links. */
+  .action.agent { background: #1f1f24; border-color: #1f1f24; color: #ffffff; }
+  .action.agent:hover { background: #3a3a42; }
 
   body.leaving .card {
     animation: leave-card 0.25s ease-in forwards;
@@ -150,10 +155,11 @@
       </button>
     </div>
     <div class="body">{{BODY}}</div>
-    <div class="actions" id="actions"><button class="action" id="action">{{ACTION_LABEL}}</button></div>
+    <div class="actions" id="actions">{{ACTIONS}}</div>
   </div>
 <script>
-  // The host (mascot_popup.js) watches document.title: "action" runs the action, "done" quits.
+  // The host (mascot_popup.js) watches document.title: "action:<n>" runs button n's target,
+  // "done" quits.
   const SECONDS = {{SECONDS}};
   let leaving = false;
 
@@ -165,11 +171,14 @@
     setTimeout(() => { document.title = 'done'; }, 950);
   }
 
-  if (!document.getElementById('action').textContent.trim()) {
+  const buttons = document.querySelectorAll('#actions .action');
+  if (!buttons.length) {
     document.getElementById('actions').remove();
   }
+  buttons.forEach((button) => {
+    button.addEventListener('click', () => leave('action:' + button.dataset.index));
+  });
   document.getElementById('close').addEventListener('click', () => leave(''));
-  document.getElementById('action').addEventListener('click', () => leave('action'));
   setTimeout(() => leave(''), SECONDS * 1000);
 </script>
 </body>

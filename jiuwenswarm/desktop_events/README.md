@@ -28,7 +28,7 @@ run loop）；某些内置事件（目前是 `power-changed` 断电、`cpu-high`
 | --- | --- |
 | `post-boot` | 空（登录触发，或 `listen --boot`） |
 | `battery-low` | 电量百分比（默认 ≤10% 触发一次） |
-| `power-changed` | `battery`（断电，额外弹通知；macOS 上为蜜蜂吉祥物弹窗）/ `ac`（插电） |
+| `power-changed` | `battery`（断电，额外弹通知；macOS 上为蜜蜂吉祥物弹窗，带「省电模式」按钮）/ `ac`（插电；macOS 上恢复省电模式调暗前的亮度） |
 | `cpu-high` | CPU 百分比（默认 ≥60% 触发一次，额外弹出带 PID/进程名/占比的通知；macOS 上为从右下角飞入的蜜蜂吉祥物弹窗） |
 | `network-changed` | `internet`/`constrained`/`local`/`none` |
 | `theme-set` | `light`/`dark` |
@@ -84,7 +84,13 @@ jiuwenswarm-events fire power-changed battery
 jiuwenswarm-events language
 jiuwenswarm-events language CN
 
+# 查看、调暗或恢复屏幕亮度（macOS）。--dim 会记住原亮度，插上电源时监听器自动恢复。
+jiuwenswarm-events brightness
+jiuwenswarm-events brightness --dim 25
+jiuwenswarm-events brightness --restore
+
 # 立即弹出一条通知（macOS 上为蜜蜂吉祥物弹窗），每个位置参数为一行；钩子和提示词也可调用。
+# --extra-action LABEL TARGET 再加一个按钮；TARGET 为 event:<事件>[:<参数>] 时点击即触发该事件。
 jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python3 (PID 4821) 21%"
 ```
 

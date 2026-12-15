@@ -37,7 +37,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from jiuwenswarm.common.i18n import t
@@ -668,17 +668,34 @@ def show_notification(title: str, body: str) -> bool:
 MASCOT_SCRIPT_PATH = Path(__file__).parent / "assets" / "mascot_popup.js"
 MASCOT_PAGE_TEMPLATE_PATH = Path(__file__).parent / "assets" / "mascot_popup.html"
 MASCOT_IMAGE_PATH = Path(__file__).parent / "assets" / "bee-flying.webp"
-MASCOT_POPUP_SIZE = (450, 280)
+MASCOT_POPUP_SIZE = (470, 280)
 MASCOT_POPUP_SECONDS = 20
 MASCOT_STARTUP_SECONDS = 3.0
 ACTIVITY_MONITOR_PATH = "/System/Applications/Utilities/Activity Monitor.app"
 BATTERY_SETTINGS_URL = "x-apple.systempreferences:com.apple.Battery-Settings.extension"
+POWER_SAVING_EVENT = "power-saving"
 
 
-def mascot_page(title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS) -> str:
+def agent_action(event: str, argument: str = "") -> str:
+    """A popup button target that fires desktop ``event`` (its hooks and its JiuwenSwarm
+    prompt) with ``argument`` when clicked, instead of opening an app or a URL."""
+    return f"event:{event}:{argument}" if argument else f"event:{event}"
+
+
+def _buttons(action_label: str, action_target: str, actions: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    first = [(action_label, action_target)] if action_label else []
+    return first + [(label, target) for label, target in actions if label]
+
+
+def mascot_page(
+    title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS,
+    *, actions: Sequence[tuple[str, str]] = (),
+) -> str:
     """The mascot popup page: ``assets/mascot_popup.html`` with the escaped ``title``, one
-    line of ``body`` per row (the first one emphasized), the optional button, and the bee
-    inlined as a data URI so the page needs no other file."""
+    line of ``body`` per row (the first one emphasized), the buttons (``action_label`` first,
+    then each ``(label, target)`` in ``actions``; one that fires an event via
+    ``agent_action`` is highlighted), and the bee inlined as a data URI so the page needs no
+    other file."""
     lines = body.splitlines() or [""]
     rows = [f'<div class="lead">{html.escape(lines[0])}</div>']
     rows += [f'<div class="row">{html.escape(line)}</div>' for line in lines[1:]]
@@ -688,7 +705,11 @@ def mascot_page(title: str, body: str, action_label: str = "", seconds: int = MA
         template.replace("{{BEE_SRC}}", f"data:image/webp;base64,{bee}")
         .replace("{{TITLE}}", html.escape(title))
         .replace("{{BODY}}", "".join(rows))
-        .replace("{{ACTION_LABEL}}", html.escape(action_label))
+        .replace("{{ACTIONS}}", "".join(
+            f'<button class="action{" agent" if target.startswith("event:") else ""}" data-index="{index}">'
+            f"{html.escape(label)}</button>"
+            for index, (label, target) in enumerate(_buttons(action_label, "", actions))
+        ))
         .replace("{{SECONDS}}", str(int(seconds)))
     )
 
@@ -699,7 +720,10 @@ def dismiss_mascot_popups() -> None:
     subprocess.run(["pkill", "-f", str(MASCOT_SCRIPT_PATH)], capture_output=True, check=False)
 
 
-def show_mascot_notification(title: str, body: str, action_label: str = "", action_target: str = "") -> bool:
+def show_mascot_notification(
+    title: str, body: str, action_label: str = "", action_target: str = "",
+    *, actions: Sequence[tuple[str, str]] = (),
+) -> bool:
     """The bee mascot flies in from the bottom-right corner and pops up a card with ``title``
     and ``body``; True once it is on screen, best-effort.
 
@@ -707,12 +731,15 @@ def show_mascot_notification(title: str, body: str, action_label: str = "", acti
     no extra dependency) and waits only ``MASCOT_STARTUP_SECONDS`` to catch a failure to
     start; the popup then closes itself after ``MASCOT_POPUP_SECONDS``. A popup still on
     screen is replaced. ``action_label`` adds a button that opens ``action_target``: an app
-    bundle path or a URL such as ``x-apple.systempreferences:...``. The temporary page file
-    is deleted by the script once loaded, or here when the script never ran.
+    bundle path, a URL such as ``x-apple.systempreferences:...``, or ``agent_action(...)``
+    to fire a desktop event; ``actions`` adds more ``(label, target)`` buttons after it. The
+    temporary page file is deleted by the script once loaded, or here when the script never
+    ran.
     """
     dismiss_mascot_popups()
     try:
-        page = mascot_page(title, body, action_label)
+        buttons = _buttons(action_label, action_target, actions)
+        page = mascot_page(title, body, actions=buttons)
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", prefix="jiuwenswarm-mascot-", suffix=".html", delete=False,
         ) as handle:
@@ -721,7 +748,8 @@ def show_mascot_notification(title: str, body: str, action_label: str = "", acti
         process = subprocess.Popen(
             [
                 "osascript", "-l", "JavaScript", str(MASCOT_SCRIPT_PATH), handle.name,
-                str(width), str(height), str(MASCOT_POPUP_SECONDS + 10), action_target,
+                str(width), str(height), str(MASCOT_POPUP_SECONDS + 10), sys.executable,
+                *(target for _label, target in buttons),
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             start_new_session=True,
@@ -767,9 +795,23 @@ def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None
 
 
 def show_power_changed(argument: str) -> None:
-    """The macOS ``power-changed`` alert: on unplugging (``argument == "battery"``) the
-    mascot popup, in ``events.notification_language()``, with a button that opens Battery settings, or a plain dialog when the popup
-    cannot be shown; plugging back in stays silent, as ``events.notify_power_changed`` does."""
+    """The macOS ``power-changed`` alert.
+
+    On unplugging (``argument == "battery"``): the mascot popup, in
+    ``events.notification_language()``, with a button that opens Battery settings and a
+    "Power saving" one that fires ``power-saving`` (argument: the language) for the agent;
+    a plain dialog when the popup cannot be shown. On plugging back in (``"ac"``): no popup,
+    but a brightness that ``dim_screen`` lowered is put back (``restore_brightness``).
+    """
+    if argument == "ac":
+        try:
+            restored = restore_brightness()
+        except OSError as error:
+            events.log_line(f"power-changed: could not restore the brightness: {error}")
+        else:
+            if restored is not None:
+                events.log_line(f"power-changed: brightness restored to {round(restored * 100)}%")
+        return
     if argument != "battery":
         return
     language = events.notification_language()
@@ -778,8 +820,97 @@ def show_power_changed(argument: str) -> None:
         title, body,
         action_label=t("desktop_events.unplugged.battery_settings", language=language),
         action_target=BATTERY_SETTINGS_URL,
+        actions=[
+            (t("desktop_events.unplugged.power_saving", language=language), agent_action(POWER_SAVING_EVENT, language)),
+        ],
     ):
         show_notification(title, body)
+
+
+# --- screen brightness -------------------------------------------------------------------
+
+DISPLAY_SERVICES_PATH = "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices"
+MIN_DIM_BRIGHTNESS = 0.10
+
+
+def _display_services():
+    """DisplayServices (no permission needed) and the main display's id."""
+    services = ctypes.cdll.LoadLibrary(DISPLAY_SERVICES_PATH)
+    services.DisplayServicesGetBrightness.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_float)]
+    services.DisplayServicesGetBrightness.restype = ctypes.c_int
+    services.DisplayServicesSetBrightness.argtypes = [ctypes.c_uint32, ctypes.c_float]
+    services.DisplayServicesSetBrightness.restype = ctypes.c_int
+    graphics = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    graphics.CGMainDisplayID.restype = ctypes.c_uint32
+    return services, graphics.CGMainDisplayID()
+
+
+def get_brightness() -> float:
+    """The main display's brightness, 0.0 to 1.0.
+
+    Raises:
+        OSError: the display does not report a brightness (an external monitor, say).
+    """
+    services, display = _display_services()
+    level = ctypes.c_float()
+    status = services.DisplayServicesGetBrightness(display, ctypes.byref(level))
+    if status != 0:
+        raise OSError(f"cannot read the display brightness (status {status})")
+    return float(level.value)
+
+
+def set_brightness(level: float) -> float:
+    """Set the main display's brightness, clamped to 0.0..1.0; returns the level set.
+
+    Raises:
+        OSError: the display's brightness cannot be set.
+    """
+    level = min(max(level, 0.0), 1.0)
+    services, display = _display_services()
+    status = services.DisplayServicesSetBrightness(display, ctypes.c_float(level))
+    if status != 0:
+        raise OSError(f"cannot set the display brightness (status {status})")
+    return level
+
+
+def _saved_brightness_path() -> Path:
+    # Machine state, not user data: which brightness this Mac had before power saving.
+    return get_user_workspace_dir() / "run" / "desktop-events-brightness.json"
+
+
+def dim_screen(points: float) -> tuple[float, float]:
+    """Lower the brightness by ``points`` (0.0 to 1.0), not below ``MIN_DIM_BRIGHTNESS``,
+    and remember the level from before, unless one is already remembered (dimming twice
+    still restores the original). Returns ``(before, after)``.
+
+    Raises:
+        OSError: the brightness cannot be read or set.
+    """
+    before = get_brightness()
+    after = set_brightness(min(before, max(before - points, MIN_DIM_BRIGHTNESS)))
+    path = _saved_brightness_path()
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"brightness": before}), encoding="utf-8")
+    return before, after
+
+
+def restore_brightness() -> float | None:
+    """Put back the brightness ``dim_screen`` remembered, then forget it; the level restored,
+    or None when nothing was dimmed.
+
+    Raises:
+        OSError: the brightness cannot be set (the remembered level is kept for next time).
+    """
+    path = _saved_brightness_path()
+    try:
+        saved = float(json.loads(path.read_text(encoding="utf-8"))["brightness"])
+    except (OSError, ValueError, KeyError, TypeError):
+        path.unlink(missing_ok=True)
+        return None
+    level = set_brightness(saved)
+    path.unlink(missing_ok=True)
+    return level
 
 # --- one listener per data root --------------------------------------------------------
 
