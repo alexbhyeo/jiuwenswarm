@@ -49,8 +49,8 @@ flowchart TB
         Fire["fire(event, argument)"]
         Hooks["run_hooks()<br/>按文件名顺序执行<br/><profile>/desktop_events/hooks/&lt;event&gt;.d/*"]
         Prompt["render_prompt()<br/><profile>/desktop_events/agent-events/&lt;event&gt;.md"]
-        StartAgent["start_agent()<br/>spawn_detached 再次后台启动"]
-        RunAgent["run_agent()<br/>一次有头预算的无头对话"]
+        StartAgent["start_agent()<br/>决定是否跑 prompt、准备答案日志<br/>spawn_detached 启动 run-agent 助手后立即返回"]
+        RunAgent["run_agent()：run-agent 助手进程（轻量，约 0.05 s 启动）<br/>不跑模型，只负责交付、等待、写答案日志"]
     end
 
     DeskAgent["常驻桌面 Agent (agent_service.py)<br/>LaunchAgent: ...desktop-events.agent<br/>一个预热的 Runtime，Unix socket 收 prompt<br/>逐个执行，每个 prompt 一个新 Session"]
@@ -73,8 +73,8 @@ flowchart TB
     Fire --> Prompt
     Prompt -- "存在非空 prompt 且找到 agent" --> StartAgent
     StartAgent -- "子进程: ... run-agent &lt;event&gt; &lt;argument&gt; --log ..." --> RunAgent
-    RunAgent -- "1. ask_agent(): &lt;root&gt;/run/desktop-events-agent.sock" --> DeskAgent
-    RunAgent -. "2. 无人监听时兜底" .-> Agent
+    RunAgent -- "1. 常规：ask_agent() 经 &lt;root&gt;/run/desktop-events-agent.sock<br/>交付 prompt 并等待答案（模型在这里跑）" --> DeskAgent
+    RunAgent -. "2. 仅当桌面 Agent 无人监听：<br/>新建 jiuwenswarm-process（启动整个 Runtime）" .-> Agent
     Hooks --> Log
     RunAgent --> Log
 ```
@@ -92,6 +92,52 @@ flowchart TB
 - 监听器调用 `self.spawn`（默认 `events.fire_in_background`），即"再 fork 一个子进程去跑
   `fire`"，不是在消息循环线程里直接跑钩子——这样一个很慢的钩子脚本不会卡住窗口消息泵，
   也不会卡住电源广播等系统期望快速返回的回调。
+- **模型只在桌面 Agent（或兜底的 `jiuwenswarm-process`）里运行。** `start_agent` 与
+  `run-agent` 助手都不加载 Runtime、不调用模型：前者决定要不要跑并立即返回，后者只把
+  prompt 交给桌面 Agent、等答案、写日志，并在桌面 Agent 不在时负责兜底（见第 6 节）。
+
+### 1.1 进程一览
+
+| 进程 | 生命周期 | 由谁启动 | 做什么 | 调用模型 |
+| --- | --- | --- | --- | --- |
+| 监听器 `listen` | 常驻 | LaunchAgent `...listener`（登录时） | 把系统信号变成事件；弹出内置提示（蜜蜂弹窗）；插电恢复亮度 | 否 |
+| 桌面 Agent `agent-serve` | 常驻（约 270 MB） | LaunchAgent `...agent`（登录时） | 持有一个预热的 Runtime，逐个回答 prompt，每个 prompt 一个新 Session | **是** |
+| `fire` 进程 | 每个事件，几秒 | 监听器 / 弹窗按钮 / CLI | 记录事件、按序运行钩子、调用 `start_agent` | 否 |
+| `run-agent` 助手 | 每个 prompt，等到答案为止 | `start_agent` | 交付 prompt 给桌面 Agent、等待、写答案日志；无人监听时兜底 | 否 |
+| `jiuwenswarm-process` | 每个 prompt（仅兜底） | `run-agent` 助手 | 新建整个 Runtime 跑一次 prompt 后退出 | **是** |
+| 蜜蜂弹窗 `mascot_popup.js` | 每个弹窗，最长 20/60 s | 监听器 / `notify` 命令 / 「优化」按钮 | 显示卡片或表单；按钮打开应用、触发事件或运行命令 | 否 |
+
+### 1.2 一次按钮事件的时序（桌面 Agent 在线）
+
+以「优化」表单里按「停止」为例（2026-12-16 实测：点击到完成 8 s，其中模型约 6.6 s）：
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 用户
+    participant P as 蜜蜂弹窗<br/>mascot_popup.js
+    participant F as fire 进程
+    participant H as run-agent 助手
+    participant A as 桌面 Agent<br/>（预热 Runtime）
+    participant M as 模型
+
+    U->>P: 勾选应用，点击「停止」
+    P->>F: python -m ... fire cpu-optimise "zh 9023 9024"
+    F->>F: 记录 events.log，运行 hooks/cpu-optimise.d/（若有）
+    F->>H: start_agent()：spawn run-agent（F 随即退出）
+    H->>A: socket：{"prompt": ..., "timeout": 240}
+    Note over A: 排队（一次一个），新建 Session
+    A->>M: prompt
+    M-->>A: 调用工具：jiuwenswarm-events stop-apps 9023 9024
+    A->>A: stop-apps 复核安全并停止应用
+    M-->>A: 调用工具：jiuwenswarm-events notify ...（蜜蜂汇报弹窗）
+    A-->>H: {"code": 0, "output": 答案}
+    Note over A: 清理 Session，Runtime 保持预热
+    H->>H: 写答案日志 "(desktop agent)"，events.log 记 finished
+```
+
+桌面 Agent 不在线时，第 5 步改为助手新建 `jiuwenswarm-process`（Runtime 冷启动，热缓存约
+12 s、冷缓存可达 21–28 s），其余步骤相同。
 
 ## 2. 单次事件从触发到抵达 JiuwenSwarm 的流程
 
