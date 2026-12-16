@@ -117,6 +117,24 @@
   /* A button that asks the JiuwenSwarm agent to act stands out from the plain links. */
   .action.agent { background: #1f1f24; border-color: #1f1f24; color: #ffffff; }
   .action.agent:hover { background: #3a3a42; }
+  .action:disabled { opacity: 0.35; cursor: default; }
+  .action.agent:disabled:hover { background: #1f1f24; }
+
+  /* Checkbox rows of a form popup (macos.mascot_page(..., choices=...)). */
+  .choices { margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 6px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .choice:hover { background: rgba(0, 0, 0, 0.05); }
+  .choice input { margin: 0; accent-color: #1f1f24; }
+  .choice .name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .choice .usage { color: #6b6b75; font-variant-numeric: tabular-nums; }
+  .body .note { font-size: 12px; color: #6b6b75; margin-top: 6px; }
 
   body.leaving .card {
     animation: leave-card 0.25s ease-in forwards;
@@ -159,7 +177,8 @@
   </div>
 <script>
   // The host (mascot_popup.js) watches document.title: "action:<n>" runs button n's target,
-  // "done" quits.
+  // "action:<n>:<values>" does so with the ticked choices' values (space separated) for a
+  // submit button, "done" quits.
   const SECONDS = {{SECONDS}};
   let leaving = false;
 
@@ -175,8 +194,17 @@
   if (!buttons.length) {
     document.getElementById('actions').remove();
   }
+  const choices = document.querySelectorAll('.choice input');
+  const checked = () => Array.from(choices).filter((box) => box.checked).map((box) => box.value);
+  const submits = document.querySelectorAll('#actions .action[data-submit]');
+  const refresh = () => submits.forEach((button) => { button.disabled = checked().length === 0; });
+  choices.forEach((box) => box.addEventListener('change', refresh));
+  refresh();
   buttons.forEach((button) => {
-    button.addEventListener('click', () => leave('action:' + button.dataset.index));
+    button.addEventListener('click', () => {
+      const values = button.dataset.submit ? ':' + checked().join(' ') : '';
+      leave('action:' + button.dataset.index + values);
+    });
   });
   document.getElementById('close').addEventListener('click', () => leave(''));
   setTimeout(() => leave(''), SECONDS * 1000);

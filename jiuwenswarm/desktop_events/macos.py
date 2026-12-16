@@ -38,7 +38,10 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+
+import psutil
 
 from jiuwenswarm.common.i18n import t
 from jiuwenswarm.common.paths import get_user_workspace_dir
@@ -670,6 +673,8 @@ MASCOT_PAGE_TEMPLATE_PATH = Path(__file__).parent / "assets" / "mascot_popup.htm
 MASCOT_IMAGE_PATH = Path(__file__).parent / "assets" / "bee-flying.webp"
 MASCOT_POPUP_SIZE = (470, 280)
 MASCOT_POPUP_SECONDS = 20
+FORM_ROW_HEIGHT = 28
+FORM_NOTE_HEIGHT = 24
 MASCOT_STARTUP_SECONDS = 3.0
 ACTIVITY_MONITOR_PATH = "/System/Applications/Utilities/Activity Monitor.app"
 BATTERY_SETTINGS_URL = "x-apple.systempreferences:com.apple.Battery-Settings.extension"
@@ -687,42 +692,72 @@ def _buttons(action_label: str, action_target: str, actions: Sequence[tuple[str,
     return first + [(label, target) for label, target in actions if label]
 
 
+def _is_agent_target(target: str) -> bool:
+    return target.startswith(("event:", "run:"))
+
+
 def mascot_page(
     title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS,
-    *, actions: Sequence[tuple[str, str]] = (),
+    *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
+    note: str = "", submit: tuple[str, str] | None = None,
 ) -> str:
     """The mascot popup page: ``assets/mascot_popup.html`` with the escaped ``title``, one
     line of ``body`` per row (the first one emphasized), the buttons (``action_label`` first,
-    then each ``(label, target)`` in ``actions``; one that fires an event via
-    ``agent_action`` is highlighted), and the bee inlined as a data URI so the page needs no
-    other file."""
+    then each ``(label, target)`` in ``actions``; one that fires an event or runs a command is
+    highlighted), and the bee inlined as a data URI so the page needs no other file.
+
+    A form adds ``choices``, one checkbox row per ``(value, name, detail)``, an optional
+    small ``note`` under them, and a ``submit`` ``(label, target)`` button, last and enabled
+    only while a box is ticked, that sends the ticked values with its target.
+    """
     lines = body.splitlines() or [""]
     rows = [f'<div class="lead">{html.escape(lines[0])}</div>']
     rows += [f'<div class="row">{html.escape(line)}</div>' for line in lines[1:]]
+    if choices:
+        rows.append('<div class="choices">' + "".join(
+            f'<label class="choice"><input type="checkbox" value="{html.escape(value)}">'
+            f'<span class="name">{html.escape(name)}</span><span class="usage">{html.escape(detail)}</span></label>'
+            for value, name, detail in choices
+        ) + "</div>")
+    if note:
+        rows.append(f'<div class="note">{html.escape(note)}</div>')
+    buttons = _buttons(action_label, "", actions)
+    button_html = [
+        f'<button class="action{" agent" if _is_agent_target(target) else ""}" data-index="{index}">'
+        f"{html.escape(label)}</button>"
+        for index, (label, target) in enumerate(buttons)
+    ]
+    if submit is not None:
+        button_html.append(
+            f'<button class="action agent" data-index="{len(buttons)}" data-submit="1">{html.escape(submit[0])}</button>'
+        )
     bee = base64.b64encode(MASCOT_IMAGE_PATH.read_bytes()).decode("ascii")
     template = MASCOT_PAGE_TEMPLATE_PATH.read_text(encoding="utf-8")
     return (
         template.replace("{{BEE_SRC}}", f"data:image/webp;base64,{bee}")
         .replace("{{TITLE}}", html.escape(title))
         .replace("{{BODY}}", "".join(rows))
-        .replace("{{ACTIONS}}", "".join(
-            f'<button class="action{" agent" if target.startswith("event:") else ""}" data-index="{index}">'
-            f"{html.escape(label)}</button>"
-            for index, (label, target) in enumerate(_buttons(action_label, "", actions))
-        ))
+        .replace("{{ACTIONS}}", "".join(button_html))
         .replace("{{SECONDS}}", str(int(seconds)))
     )
 
 
-def dismiss_mascot_popups() -> None:
-    """Close any mascot popup still on screen, so a newer one takes its place instead of
-    stacking on top of it in the same corner."""
-    subprocess.run(["pkill", "-f", str(MASCOT_SCRIPT_PATH)], capture_output=True, check=False)
+MASCOT_NOTE_PREFIX = "jiuwenswarm-mascot-note-"
+MASCOT_FORM_PREFIX = "jiuwenswarm-mascot-form-"
+
+
+def dismiss_mascot_popups(include_forms: bool = True) -> None:
+    """Close mascot popups still on screen, so a newer one takes their place instead of
+    stacking on top of them in the same corner. ``include_forms=False`` spares open forms:
+    a notification must not throw away a choice the user is still making."""
+    pattern = str(MASCOT_SCRIPT_PATH) if include_forms else f"{MASCOT_SCRIPT_PATH} .*{MASCOT_NOTE_PREFIX}"
+    subprocess.run(["pkill", "-f", pattern], capture_output=True, check=False)
 
 
 def show_mascot_notification(
     title: str, body: str, action_label: str = "", action_target: str = "",
-    *, actions: Sequence[tuple[str, str]] = (),
+    *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
+    note: str = "", submit: tuple[str, str] | None = None, seconds: int = MASCOT_POPUP_SECONDS,
 ) -> bool:
     """The bee mascot flies in from the bottom-right corner and pops up a card with ``title``
     and ``body``; True once it is on screen, best-effort.
@@ -730,26 +765,32 @@ def show_mascot_notification(
     Runs ``mascot_popup.js`` under ``osascript -l JavaScript`` (a transparent WebKit panel,
     no extra dependency) and waits only ``MASCOT_STARTUP_SECONDS`` to catch a failure to
     start; the popup then closes itself after ``MASCOT_POPUP_SECONDS``. A popup still on
-    screen is replaced. ``action_label`` adds a button that opens ``action_target``: an app
-    bundle path, a URL such as ``x-apple.systempreferences:...``, or ``agent_action(...)``
-    to fire a desktop event; ``actions`` adds more ``(label, target)`` buttons after it. The
-    temporary page file is deleted by the script once loaded, or here when the script never
-    ran.
+    screen is replaced, except that only a new form replaces an open form. ``action_label``
+    adds a button that opens ``action_target``: an app bundle path, a URL such as
+    ``x-apple.systempreferences:...``, ``agent_action(...)`` to fire a desktop event, or
+    ``run:optimise:<language>`` to open the optimise form; ``actions`` adds more
+    ``(label, target)`` buttons after it.
+    ``choices``/``note``/``submit`` make it a form (see ``mascot_page``), which grows to fit
+    its rows; ``seconds`` is how long it stays up. The temporary page file is deleted by the
+    script once loaded, or here when the script never ran.
     """
-    dismiss_mascot_popups()
+    is_form = bool(choices)
+    dismiss_mascot_popups(include_forms=is_form)
     try:
         buttons = _buttons(action_label, action_target, actions)
-        page = mascot_page(title, body, actions=buttons)
+        page = mascot_page(title, body, seconds=seconds, actions=buttons, choices=choices, note=note, submit=submit)
+        targets = [target for _label, target in buttons] + ([submit[1]] if submit else [])
         with tempfile.NamedTemporaryFile(
-            "w", encoding="utf-8", prefix="jiuwenswarm-mascot-", suffix=".html", delete=False,
+            "w", encoding="utf-8", prefix=MASCOT_FORM_PREFIX if is_form else MASCOT_NOTE_PREFIX,
+            suffix=".html", delete=False,
         ) as handle:
             handle.write(page)
         width, height = MASCOT_POPUP_SIZE
+        height += FORM_ROW_HEIGHT * len(choices) + (FORM_NOTE_HEIGHT if note else 0)
         process = subprocess.Popen(
             [
                 "osascript", "-l", "JavaScript", str(MASCOT_SCRIPT_PATH), handle.name,
-                str(width), str(height), str(MASCOT_POPUP_SECONDS + 10), sys.executable,
-                *(target for _label, target in buttons),
+                str(width), str(height), str(seconds + 10), sys.executable, *targets,
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             start_new_session=True,
@@ -781,14 +822,16 @@ def cpu_high_message(percent: str, processes: list[tuple[int, str, float]], lang
 
 def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None:
     """The macOS ``cpu-high`` alert: the mascot popup, in ``events.notification_language()``,
-    with the overall percentage and the processes measured by the same poll, and a button
-    that opens Activity Monitor; a plain dialog when the popup cannot be shown."""
+    with the overall percentage and the processes measured by the same poll, a button that
+    opens Activity Monitor and an "Optimise" one that opens ``show_optimise_form``; a plain
+    dialog when the popup cannot be shown."""
     language = events.notification_language()
     title, body = cpu_high_message(percent, processes, language)
     if not show_mascot_notification(
         title, body,
         action_label=t("desktop_events.cpu_high.open_activity_monitor", language=language),
         action_target=ACTIVITY_MONITOR_PATH,
+        actions=[(t("desktop_events.cpu_high.optimise", language=language), f"run:optimise:{language}")],
     ):
         show_notification(title, body)
 
@@ -826,6 +869,221 @@ def show_power_changed(argument: str) -> None:
     ):
         show_notification(title, body)
 
+
+
+# --- optimise: stop busy apps the user picks -------------------------------------------
+
+OPTIMISE_EVENT = "cpu-optimise"
+OPTIMISE_FORM_SECONDS = 60
+OPTIMISE_MAX_APPS = 8
+OPTIMISE_OPEN_APPS = 4
+OPTIMISE_MIN_CPU = 1.0
+OPTIMISE_SAMPLE_SECONDS = 1.0
+STOP_GRACE_SECONDS = 3.0
+# Executables under these belong to macOS (or are shared tools), never offered or stopped.
+SYSTEM_PATH_PREFIXES = (
+    "/System/", "/usr/", "/bin/", "/sbin/", "/private/", "/Library/Apple/", "/Library/Developer/",
+)
+# Parts of the desktop session that live outside the system folders, or might in future.
+PROTECTED_NAMES = frozenset({
+    "Finder", "Dock", "SystemUIServer", "ControlCenter", "NotificationCenter", "WindowServer",
+    "loginwindow", "launchd", "osascript", "Spotlight",
+})
+# Apple's own apps (Notes, Terminal, Activity Monitor...): quitting one is as safe as
+# choosing Quit, unlike the system services elsewhere under /System.
+APPLE_APPS_PREFIX = "/System/Applications/"
+_INTERPRETER_PREFIXES = ("python", "node", "uv", "bun", "deno")
+
+
+@dataclass(frozen=True)
+class StoppableApp:
+    """One app the optimise form may offer: ``pid`` is the process to stop (an app bundle's
+    main process, or a standalone program), ``members`` every process counted for it."""
+
+    pid: int
+    name: str
+    cpu: float
+    members: tuple[int, ...]
+    memory: int = 0  # bytes, all members together
+
+
+def _app_bundle(exe: str) -> str | None:
+    """The outermost ``.app`` bundle ``exe`` lives in, or None for a standalone program."""
+    parts = Path(exe).parts
+    for index, part in enumerate(parts):
+        if part.endswith(".app"):
+            return str(Path(*parts[: index + 1]))
+    return None
+
+
+def _is_protected(proc_info: dict, own_pids: set[int]) -> bool:
+    exe = proc_info.get("exe") or ""
+    name = proc_info.get("name") or ""
+    if not exe or proc_info["pid"] in own_pids or name in PROTECTED_NAMES:
+        return True
+    if exe.startswith(SYSTEM_PATH_PREFIXES) and not exe.startswith(APPLE_APPS_PREFIX):
+        return True
+    # JiuwenSwarm itself (its services, the listener, the agent) runs as an interpreter
+    # with jiuwenswarm on its command line: stopping it would stop the helper.
+    command = " ".join(proc_info.get("cmdline") or [])
+    return Path(exe).name.lower().startswith(_INTERPRETER_PREFIXES) and "jiuwenswarm" in command
+
+
+def _own_pids() -> set[int]:
+    """This process and its ancestors: never offered."""
+    pids: set[int] = set()
+    try:
+        proc = psutil.Process()
+        while proc is not None:
+            pids.add(proc.pid)
+            proc = proc.parent()
+    except psutil.Error:
+        pass
+    return pids
+
+
+def _stoppable_groups(cpu: dict[int, float] | None = None) -> list[StoppableApp]:
+    """The current user's apps that are safe to stop, by app: a bundle's processes are one
+    entry, stopped through its main process (the one in ``<bundle>/Contents/MacOS/``)."""
+    uid = os.getuid()
+    own = _own_pids()
+    groups: dict[str, dict] = {}
+    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline", "uids", "memory_info"]):
+        info = proc.info
+        if not info.get("uids") or info["uids"].real != uid or _is_protected(info, own):
+            continue
+        exe = info["exe"]
+        bundle = _app_bundle(exe)
+        key = bundle or f"pid:{info['pid']}"
+        group = groups.setdefault(key, {"main": None, "name": info["name"], "members": [], "memory": 0})
+        group["members"].append(info["pid"])
+        group["memory"] += info["memory_info"].rss if info.get("memory_info") else 0
+        if bundle is None:
+            group["main"] = info["pid"]
+        elif Path(exe).parent == Path(bundle) / "Contents" / "MacOS":
+            group["main"] = info["pid"]
+            group["name"] = Path(bundle).stem
+    apps = [
+        StoppableApp(
+            pid=group["main"], name=group["name"],
+            cpu=sum((cpu or {}).get(pid, 0.0) for pid in group["members"]),
+            members=tuple(group["members"]), memory=group["memory"],
+        )
+        for group in groups.values()
+        if group["main"] is not None
+    ]
+    return sorted(apps, key=lambda app: app.cpu, reverse=True)
+
+
+def open_app_pids() -> set[int]:
+    """PIDs of the apps open on the desktop (a Dock icon: NSApplicationActivationPolicyRegular),
+    read through NSWorkspace with no permission needed; empty if that fails."""
+    script = (
+        'ObjC.import("AppKit"); const apps = $.NSWorkspace.sharedWorkspace.runningApplications; '
+        "const pids = []; for (let i = 0; i < apps.count; i++) { const app = apps.objectAtIndex(i); "
+        "if (Number(app.activationPolicy) === 0) pids.push(app.processIdentifier); } JSON.stringify(pids)"
+    )
+    try:
+        result = subprocess.run(
+            ["osascript", "-l", "JavaScript", "-e", script], capture_output=True, text=True, timeout=10, check=False,
+        )
+        return {int(pid) for pid in json.loads(result.stdout)}
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired):
+        return set()
+
+
+def stoppable_apps(
+    limit: int = OPTIMISE_MAX_APPS, sample_seconds: float = OPTIMISE_SAMPLE_SECONDS,
+    open_apps: int = OPTIMISE_OPEN_APPS,
+) -> list[StoppableApp]:
+    """The apps the optimise form offers, at most ``limit``: first the busiest that are safe
+    to stop, measured over ``sample_seconds`` and each using at least ``OPTIMISE_MIN_CPU``
+    percent; then up to ``open_apps`` more of the apps open on the desktop that are safe to
+    quit, biggest memory first, so there is something to choose besides the busy ones."""
+    procs = list(psutil.process_iter(["pid"]))
+    for proc in procs:
+        try:
+            proc.cpu_percent()
+        except psutil.Error:
+            pass
+    time.sleep(sample_seconds)
+    cpu: dict[int, float] = {}
+    for proc in procs:
+        try:
+            cpu[proc.pid] = proc.cpu_percent()
+        except psutil.Error:
+            pass
+    groups = _stoppable_groups(cpu)
+    busy = [app for app in groups if app.cpu >= OPTIMISE_MIN_CPU][:limit]
+    shown = {app.pid for app in busy}
+    desktop = open_app_pids()
+    idle = sorted(
+        (app for app in groups if app.pid in desktop and app.pid not in shown),
+        key=lambda app: app.memory, reverse=True,
+    )
+    return busy + idle[: max(0, min(open_apps, limit - len(busy)))]
+
+
+def _format_memory(size: int) -> str:
+    gigabytes = size / 1024**3
+    return f"{gigabytes:.1f} GB" if gigabytes >= 1 else f"{size / 1024**2:.0f} MB"
+
+
+def show_optimise_form(language: str | None = None) -> bool:
+    """The optimise form: the bee lists the busiest apps that are safe to stop, each with a
+    checkbox; "Stop" fires ``cpu-optimise`` with ``"<language> <pid> <pid>..."`` so the
+    JiuwenSwarm agent stops the ticked ones (``stop_apps``). When nothing is safe to stop it
+    says so instead. True once shown."""
+    language = language or events.notification_language()
+    apps = stoppable_apps()
+    title = t("desktop_events.optimise.title", language=language)
+    if not apps:
+        return show_mascot_notification(title, t("desktop_events.optimise.none", language=language))
+    return show_mascot_notification(
+        title, t("desktop_events.optimise.lead", language=language),
+        choices=[(str(app.pid), app.name, f"{app.cpu:.0f}% · {_format_memory(app.memory)}") for app in apps],
+        note=t("desktop_events.optimise.note", language=language),
+        submit=(t("desktop_events.optimise.stop", language=language), agent_action(OPTIMISE_EVENT, language)),
+        seconds=OPTIMISE_FORM_SECONDS,
+    )
+
+
+def stop_apps(pids: Sequence[int], grace_seconds: float = STOP_GRACE_SECONDS) -> list[tuple[int, str, str]]:
+    """Stop the apps whose main process is in ``pids``, after checking again that each is
+    still one ``stoppable_apps`` would offer (a PID may have been reused since the form, and
+    the agent may pass anything). Asks politely (SIGTERM), then forces (SIGKILL) whatever is
+    left after ``grace_seconds``. Returns ``(pid, name, outcome)`` per PID, outcome one of
+    ``stopped``, ``refused`` (not a safe app to stop) or ``gone`` (already ended)."""
+    groups = {app.pid: app for app in _stoppable_groups()}
+    results: list[tuple[int, str, str]] = []
+    targets: list[psutil.Process] = []
+    for pid in dict.fromkeys(pids):
+        app = groups.get(pid)
+        if app is None:
+            name = ""
+            try:
+                name = psutil.Process(pid).name()
+            except psutil.Error:
+                results.append((pid, name, "gone"))
+                continue
+            results.append((pid, name, "refused"))
+            continue
+        for member in app.members:
+            try:
+                proc = psutil.Process(member)
+                proc.terminate()
+                targets.append(proc)
+            except psutil.Error:
+                pass
+        results.append((pid, app.name, "stopped"))
+    _gone, alive = psutil.wait_procs(targets, timeout=grace_seconds)
+    for proc in alive:
+        try:
+            proc.kill()
+        except psutil.Error:
+            pass
+    psutil.wait_procs(alive, timeout=grace_seconds)
+    return results
 
 # --- screen brightness -------------------------------------------------------------------
 

@@ -8,10 +8,15 @@
 //       <python> [<target> ...]
 //
 // The page reports back through its document.title: "action:<n>" runs the n-th <target>
-// (one per button), "done" closes the panel. A target is an app bundle path, a URL such as
-// x-apple.systempreferences:..., or event:<name>[:<argument>], which fires that desktop
-// event (its hooks and its JiuwenSwarm prompt) with
-// `<python> -m jiuwenswarm.desktop_events fire <name> [<argument>]`. <max-seconds> is a hard
+// (one per button), "action:<n>:<values>" does so for a form's submit button with the
+// ticked values, "done" closes the panel. A target is:
+//   - an app bundle path, or a URL such as x-apple.systempreferences:...: opened;
+//   - event:<name>[:<argument>]: fires that desktop event (its hooks and its JiuwenSwarm
+//     prompt) with `<python> -m jiuwenswarm.desktop_events fire <name> <argument>`, the
+//     ticked values appended to <argument> after a space;
+//   - run:<command>[:<argument>]: runs `<python> -m jiuwenswarm.desktop_events <command>
+//     <argument>` right away, for a command in RUNNABLE_COMMANDS only (opening a form).
+// <max-seconds> is a hard
 // stop in case the page never says "done". The page file is deleted as soon as it has
 // loaded, so a popup that is killed early leaves nothing behind.
 
@@ -34,13 +39,29 @@ function pumpEvents(app, seconds) {
   }
 }
 
-function runTarget(target, python) {
+const RUNNABLE_COMMANDS = ['optimise'];
+
+function splitTarget(target, scheme) {
+  const [name, ...rest] = target.slice(scheme.length).split(':');
+  return [name, rest.join(':')];
+}
+
+function runTarget(target, python, values) {
   if (!target) return;
   if (target.startsWith('event:')) {
     if (!python) return;
-    const [name, ...rest] = target.slice('event:'.length).split(':');
+    const [name, argument] = splitTarget(target, 'event:');
     const args = ['-m', 'jiuwenswarm.desktop_events', 'fire', name];
-    if (rest.length && rest.join(':')) args.push(rest.join(':'));
+    const full = [argument, values].filter((part) => part).join(' ');
+    if (full) args.push(full);
+    $.NSTask.launchedTaskWithLaunchPathArguments(python, $(args));
+    return;
+  }
+  if (target.startsWith('run:')) {
+    const [command, argument] = splitTarget(target, 'run:');
+    if (!python || !RUNNABLE_COMMANDS.includes(command)) return;
+    const args = ['-m', 'jiuwenswarm.desktop_events', command];
+    if (argument) args.push(argument);
     $.NSTask.launchedTaskWithLaunchPathArguments(python, $(args));
     return;
   }
@@ -97,7 +118,8 @@ function run(argv) {
       const title = ObjC.unwrap(webView.title) || '';
       if (title.startsWith('action:') && !acted) {
         acted = true;
-        runTarget(targets[Number(title.slice('action:'.length))] || '', python);
+        const [index, ...values] = title.slice('action:'.length).split(':');
+        runTarget(targets[Number(index)] || '', python, values.join(':'));
       }
       if (title === 'done') break;
     }

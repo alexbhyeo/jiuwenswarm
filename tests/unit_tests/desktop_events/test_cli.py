@@ -89,3 +89,36 @@ def test_language_shows_then_sets_en_or_cn(
     assert cli.main(["language", "fr"]) == 2
     assert "use EN or CN" in capsys.readouterr().err
     assert events.notification_language() == "zh"
+
+
+def test_stop_apps_prints_each_outcome_and_fails_on_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(macos, "stop_apps", lambda pids: [
+        (2328, "Google Chrome", "stopped"), (1, "launchd", "refused"), (7, "", "gone"),
+    ])
+    assert cli.main(["stop-apps", "2328", "1", "7"]) == 1
+    out = capsys.readouterr().out
+    assert "Stopped: Google Chrome (PID 2328)" in out
+    assert "Refused (not safe to stop): launchd (PID 1)" in out
+    assert "Already gone: ? (PID 7)" in out
+    monkeypatch.setattr(macos, "stop_apps", lambda pids: [(2328, "Google Chrome", "stopped")])
+    assert cli.main(["stop-apps", "2328"]) == 0
+
+
+def test_optimise_opens_the_form_in_the_given_language(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(macos, "show_optimise_form", lambda language=None: calls.append(language) or True)
+    assert cli.main(["optimise", "zh"]) == 0
+    assert calls == ["zh"]
+
+
+def test_samples_include_the_button_events_with_this_python(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.setattr(events, "get_profile_data_dir", lambda: tmp_path / "profile")
+    written = {path.name for path in cli.write_samples()}
+    assert {"power-saving.md.sample", "cpu-optimise.md.sample"} <= written
+    sample = (events.events_root() / "agent-events" / "cpu-optimise.md.sample").read_text(encoding="utf-8")
+    assert f"{cli.sys.executable} -m jiuwenswarm.desktop_events stop-apps" in sample
+    assert "{python}" not in sample and "{{argument}}" in sample

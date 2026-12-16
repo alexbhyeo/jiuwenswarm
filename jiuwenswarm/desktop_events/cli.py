@@ -15,6 +15,24 @@ from jiuwenswarm.desktop_events.tracker import DEFAULT_CPU_THRESHOLD
 # JiuwenSwarm's own permission settings, which allow every tool by default, so a prompt that
 # asks for changes gets them made with the user's rights.
 SAMPLE_PROMPTS: dict[str, str] = {
+    # Fired by the macOS popups' buttons (macos.agent_action), not by the OS itself.
+    "power-saving": (
+        "The user unplugged the charger and clicked Power saving in the JiuwenSwarm popup. Dim the "
+        "screen by running {python} -m jiuwenswarm.desktop_events brightness --dim 25 (it prints "
+        "Screen brightness: <before>% -> <after>%; plugging in restores it). Do nothing else to the "
+        "system. Then report it with {python} -m jiuwenswarm.desktop_events notify --title <title> "
+        "<line> <line>, in Simplified Chinese if this language code is zh, otherwise in English: "
+        "{{argument}}"
+    ),
+    "cpu-optimise": (
+        "In the JiuwenSwarm Optimise form the user ticked apps to stop. The selection is: "
+        "{{argument}}. Its first word is the popup language code (zh or en), the rest are the PIDs "
+        "of the chosen apps. Stop exactly those by running {python} -m jiuwenswarm.desktop_events "
+        "stop-apps <the PIDs>; do not stop anything else or use any other command to stop "
+        "processes, since stop-apps refuses apps that are not safe to stop. Then report what it "
+        "printed with {python} -m jiuwenswarm.desktop_events notify --title <title> <line> <line>, "
+        "one app per line, in Simplified Chinese if the language code is zh, otherwise in English."
+    ),
     "post-boot": (
         "The user has just signed in to {os}. Check free space on the system drive and whether "
         "a restart is pending, and answer in two short lines. Do not change anything."
@@ -82,7 +100,8 @@ def write_samples() -> list[Path]:
         sample = events.prompt_path(event).with_name(f"{event}.md.sample")
         sample.parent.mkdir(parents=True, exist_ok=True)
         if not sample.exists():
-            sample.write_text(prompt.replace("{os}", _os_name()) + "\n", encoding="utf-8")
+            text = prompt.replace("{os}", _os_name()).replace("{python}", sys.executable)
+            sample.write_text(text + "\n", encoding="utf-8")
             written.append(sample)
     return written
 
@@ -143,6 +162,30 @@ def _cmd_brightness(args: argparse.Namespace) -> int:
         print(str(error), file=sys.stderr)
         return 1
     return 0
+
+
+def _cmd_optimise(args: argparse.Namespace) -> int:
+    """Show the optimise form: the busiest apps that are safe to stop (macOS)."""
+    if sys.platform != "darwin":
+        print("The optimise form is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import macos
+
+    return 0 if macos.show_optimise_form(args.language) else 1
+
+
+def _cmd_stop_apps(args: argparse.Namespace) -> int:
+    """Stop the apps with these main PIDs, if each is still safe to stop (macOS)."""
+    if sys.platform != "darwin":
+        print("Stopping apps is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import macos
+
+    results = macos.stop_apps(args.pids)
+    for pid, name, outcome in results:
+        label = {"stopped": "Stopped", "refused": "Refused (not safe to stop)", "gone": "Already gone"}[outcome]
+        print(f"{label}: {name or '?'} (PID {pid})")
+    return 0 if all(outcome != "refused" for _pid, _name, outcome in results) else 1
 
 
 _LANGUAGE_NAMES = {"en": "EN (English)", "zh": "CN (Chinese)"}
@@ -299,6 +342,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     which.add_argument("--restore", action="store_true", help="Put back the brightness from before --dim.")
     brightness.set_defaults(handler=_cmd_brightness)
+
+    optimise = commands.add_parser(
+        "optimise", help="Show a form of the busiest apps that are safe to stop; Stop asks the agent (macOS).",
+    )
+    optimise.add_argument("language", nargs="?", help="en or zh; default the notification language.")
+    optimise.set_defaults(handler=_cmd_optimise)
+
+    stop_apps = commands.add_parser(
+        "stop-apps", help="Stop these apps by main PID, refusing any that is not safe to stop (macOS).",
+    )
+    stop_apps.add_argument("pids", nargs="+", type=int, metavar="PID")
+    stop_apps.set_defaults(handler=_cmd_stop_apps)
 
     listen = commands.add_parser("listen", help="Run the listener (Windows or macOS) in the foreground.")
     listen.add_argument("--boot", action="store_true", help="Fire post-boot once the listener is up.")

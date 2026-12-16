@@ -109,6 +109,12 @@ def test_t_literal_ids_exist_in_both_catalogs():
         "desktop_events.cpu_high.apps_intro",
         "desktop_events.cpu_high.open_activity_monitor",
         "desktop_events.unplugged.power_saving",
+        "desktop_events.cpu_high.optimise",
+        "desktop_events.optimise.title",
+        "desktop_events.optimise.lead",
+        "desktop_events.optimise.note",
+        "desktop_events.optimise.none",
+        "desktop_events.optimise.stop",
     ):
         assert message_id in en
         assert message_id in zh

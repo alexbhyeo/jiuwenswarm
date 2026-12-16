@@ -267,6 +267,38 @@ threading.Thread(target=events.notify_power_changed, args=(argument,), daemon=Tr
 带 "Battery Settings" 按钮打开"系统设置 → 电池"，以及 "Power saving"（省电模式）按钮，
 弹窗无法启动时退回普通对话框；插电不弹窗，但会恢复省电模式调暗前的亮度。）
 
+#### macOS：「优化」表单与停止应用
+
+- `cpu-high` 弹窗的「优化」按钮目标为 `run:optimise:<语言>`：`mascot_popup.js` 只对
+  `RUNNABLE_COMMANDS`（目前仅 `optimise`）执行 `<python> -m jiuwenswarm.desktop_events
+  optimise <语言>`，立即打开表单，不经 agent。
+- `macos.show_optimise_form()` 用 `stoppable_apps()` 采样 `OPTIMISE_SAMPLE_SECONDS`（1 秒）
+  的各进程 CPU，先列出占用不低于 `OPTIMISE_MIN_CPU`（1%）的可安全停止的繁忙应用，再补上至多
+  `OPTIMISE_OPEN_APPS`（4）个桌面上已打开（有 Dock 图标，`open_app_pids()` 经 NSWorkspace 读取
+  `activationPolicy == regular`，无需权限）且可安全退出的应用，按内存从大到小；总数不超过
+  `OPTIMISE_MAX_APPS`（8）。每个一行复选框，右侧显示 CPU 与内存（如 `84% · 2.0 GB`）；表单
+  停留 `OPTIMISE_FORM_SECONDS`（60 秒）。没有可停止的应用时改为一条说明。
+- 可安全停止 = 当前用户的进程，且不属于 `_is_protected`：可执行文件在
+  `SYSTEM_PATH_PREFIXES`（`/System/`、`/usr/`、`/bin/`、`/sbin/`、`/private/`、
+  `/Library/Apple/`、`/Library/Developer/`）下（但 `APPLE_APPS_PREFIX` 即
+  `/System/Applications/` 下的 Apple 自带应用如备忘录、终端、活动监视器除外：退出它们与选择
+  "退出"一样安全）、名字在 `PROTECTED_NAMES`（Finder、Dock 等）中、
+  是本进程或其祖先，或是命令行含 `jiuwenswarm` 的解释器（JiuwenSwarm 自身的服务、监听器与
+  agent）。同一 `.app` 包的进程合并为一项，CPU 相加，通过包内 `Contents/MacOS/` 下的主进程
+  停止；找不到主进程的包不列出。
+- 表单的「停止」是 `submit` 按钮：勾选后才可点；点击时页面把 `document.title` 设为
+  `action:<n>:<pid> <pid>...`，脚本把勾选值追加到 `event:cpu-optimise:<语言>` 的参数后，
+  触发 `cpu-optimise` 事件，参数形如 `zh 2328 1954`，由 `agent-events/cpu-optimise.md`
+  提示词交给 agent。
+- agent 只应调用 `jiuwenswarm-events stop-apps <PID...>`：`macos.stop_apps()` 重新计算可停止
+  列表（PID 可能已被复用，agent 也可能传入任意值），不在列表中的拒绝（`refused`），已结束
+  的为 `gone`；其余对整组进程先 SIGTERM，`STOP_GRACE_SECONDS`（3 秒）后仍在的 SIGKILL。
+  CLI 逐行输出结果，有拒绝时返回 1。
+- 弹窗替换规则：通知只替换通知（临时页面前缀 `MASCOT_NOTE_PREFIX`），不关闭用户正在填写的
+  表单（`MASCOT_FORM_PREFIX`）；新的表单会替换所有弹窗。
+- `install` 写出的提示词样例包含 `power-saving` 与 `cpu-optimise`（`{python}` 替换为当前
+  解释器），供按钮触发的这两个事件使用。
+
 #### macOS：省电模式与亮度恢复
 
 - "Power saving" 按钮的目标是 `macos.agent_action("power-saving", <语言>)`，即
@@ -388,3 +420,14 @@ test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample
 [--action-label <按钮文字> --action-target <应用路径或 URL>] <行> [<行> ...]`，
 每个位置参数为正文一行；macOS 上走 `show_mascot_notification`（失败时退回对话框），
 其他平台走 `events.notify()`；成功显示返回 0，否则返回 1。
+
+#### 演示页面：`chrome-cpu-demo.html`
+
+同目录的 `chrome-cpu-demo.html` 是供演示用的独立页面（不打包进 wheel）：在 Chrome 中每个 CPU
+核心起一个 Web Worker 持续计算，让 `cpu-high` 以 Google Chrome 为繁忙应用触发，进而演示
+「优化」表单停止 Chrome。页面显示倒计时圆环与各核心实时负载，支持 `?seconds=<n>`（默认 45）、
+`?lang=zh|en`（默认按浏览器语言）、`?autostart=0`；关闭标签页即停止。
+
+```bash
+open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-demo.html"
+```
