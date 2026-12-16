@@ -610,6 +610,30 @@ async def test_one_command_owns_one_runtime_lifecycle(
 
 
 @pytest.mark.asyncio
+async def test_a_borrowed_runtime_runs_commands_back_to_back_and_stays_open(
+    monkeypatch,
+    tmp_path: Path,
+    capsys,
+) -> None:
+    FakeClient.delay = 0.0
+    created: list[FakeClient] = []
+    monkeypatch.setattr(app, "InProcessRuntimeClient", lambda: created.append(FakeClient()) or created[-1])
+    shared = FakeClient()
+
+    assert await app.run(_args(tmp_path), client=shared) == 0
+    assert await app.run(_args(tmp_path), client=shared) == 0
+
+    assert created == []  # no Runtime of its own
+    assert shared.calls == [
+        "start",
+        "session:process_cli:",
+        "stream:runtime-session",
+        "cleanup:process_cli:runtime-session",
+    ] * 2  # each command still cleans up its Session, but nobody closes the Runtime
+    assert capsys.readouterr().out.count('"event_type": "chat.final"') == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["team.work.normal", "team.code.normal"])
 async def test_team_round_returns_on_terminal_status_and_closes_persistent_stream(
     monkeypatch,

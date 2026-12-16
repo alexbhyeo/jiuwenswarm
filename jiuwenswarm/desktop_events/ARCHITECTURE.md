@@ -1,14 +1,15 @@
 # desktop_events 架构与事件流程
 
 本文档只描述本目录（`jiuwenswarm/desktop_events/`）当前代码的真实行为：一个操作系统事件
-如何被接收、去重、触发，直至交给 JiuwenSwarm（`jiuwenswarm-process`）执行一次无头
-（headless）对话。对应 Omarchy 的 `omarchy-hook` / `omarchy-agent-event`。
+如何被接收、去重、触发，直至交给 JiuwenSwarm 执行一次无头（headless）对话——优先交给
+常驻的桌面 Agent（`agent_service.py`，保持一个已预热的 Runtime，见第 6 节），它不在时才
+另起一个 `jiuwenswarm-process`。对应 Omarchy 的 `omarchy-hook` / `omarchy-agent-event`。
 
 涉及文件：`cli.py`（入口）、`events.py`（触发核心）、`tracker.py`（去重决策）、
-`registry.py`（第三方事件源注册协议）、`windows.py` / `macos.py`（各平台监听与系统注册）、
-`__main__.py`（`python -m` 入口）。
+`agent_service.py`（常驻桌面 Agent）、`registry.py`（第三方事件源注册协议）、
+`windows.py` / `macos.py`（各平台监听与系统注册）、`__main__.py`（`python -m` 入口）。
 
-开发者接入事件的完整步骤见同目录的 `desktop_events_protocol.pdf`。
+开发者接入事件的完整步骤见同目录的 `desktop_events_protocol.pdf`。该 PDF 由 `scripts/build_desktop_events_protocol_pdf.py` 生成，修改文字后重新生成，不直接编辑 PDF。
 
 ## 1. 系统架构图
 
@@ -52,7 +53,8 @@ flowchart TB
         RunAgent["run_agent()<br/>一次有头预算的无头对话"]
     end
 
-    Agent["jiuwenswarm-process<br/>(同一安装目录内，或 PATH 中)"]
+    DeskAgent["常驻桌面 Agent (agent_service.py)<br/>LaunchAgent: ...desktop-events.agent<br/>一个预热的 Runtime，Unix socket 收 prompt<br/>逐个执行，每个 prompt 一个新 Session"]
+    Agent["jiuwenswarm-process<br/>(兜底：桌面 Agent 不在时，每次新建 Runtime)"]
     Log["<root>/logs/desktop_events/events.log<br/>与 &lt;event&gt;-&lt;时间戳&gt;-&lt;pid&gt;.log"]
     CLIFire["jiuwenswarm-events fire &lt;event&gt; [argument]<br/>(cli.py，例如字体/更新命令自行调用)"]
 
@@ -71,7 +73,8 @@ flowchart TB
     Fire --> Prompt
     Prompt -- "存在非空 prompt 且找到 agent" --> StartAgent
     StartAgent -- "子进程: ... run-agent &lt;event&gt; &lt;argument&gt; --log ..." --> RunAgent
-    RunAgent --> Agent
+    RunAgent -- "1. ask_agent(): &lt;root&gt;/run/desktop-events-agent.sock" --> DeskAgent
+    RunAgent -. "2. 无人监听时兜底" .-> Agent
     Hooks --> Log
     RunAgent --> Log
 ```
@@ -119,19 +122,22 @@ flowchart TD
     RenderPrompt["render_prompt(event, argument):<br/>读取 agent-events/&lt;event&gt;.md,<br/>替换 {{argument}}"]
     RenderPrompt --> HasPrompt{"文件存在<br/>且替换后非空?"}
     HasPrompt -- "否" --> NoAgent(["start_agent 返回 None<br/>本次只跑了钩子，流程结束"])
-    HasPrompt -- "是" --> FindAgent{"find_agent():<br/>同目录或 PATH 中<br/>是否有 jiuwenswarm-process?"}
-    FindAgent -- "否" --> LogMissing(["log_line('prompt 已设置但未找到<br/>jiuwenswarm-process')，流程结束"])
+    HasPrompt -- "是" --> FindAgent{"桌面 Agent 的 socket 存在<br/>或 find_agent() 找到<br/>jiuwenswarm-process?"}
+    FindAgent -- "否" --> LogMissing(["log_line('prompt 已设置但桌面 Agent 与<br/>jiuwenswarm-process 都不在')，流程结束"])
     FindAgent -- "是" --> SpawnAgent["start_agent():<br/>准备日志文件路径，<br/>spawn_detached 启动子进程<br/>module_command('run-agent', event, argument, '--log', log)"]
 
     SpawnAgent --> RunAgentProc["子进程: cli._cmd_run_agent<br/>→ events.run_agent(event, argument, log)"]
     RunAgentProc --> WriteHeader["写入 log 头部:<br/>event / argument / started 时间 / prompt 原文"]
-    WriteHeader --> CallAgent["subprocess.run(<br/>[jiuwenswarm-process, --timeout 240,<br/>--cwd ~, prompt],<br/>stdout/stderr 重定向到 log,<br/>kill 上限 300s)"]
+    WriteHeader --> AskAgent{"ask_agent(prompt, 240):<br/>桌面 Agent 应答?"}
+    AskAgent -- "是(或已收下 prompt 但连接中断,<br/>记 exit -1，不再重跑)" --> AgentReply["写入桌面 Agent 返回的输出,<br/>'exit: &lt;code&gt; ... (desktop agent)'"]
+    AgentReply --> FinalLog
+    AskAgent -- "无人监听" --> CallAgent["兜底 subprocess.run(<br/>[jiuwenswarm-process, --timeout 240,<br/>--cwd ~, prompt],<br/>stdout/stderr 重定向到 log,<br/>kill 上限 300s)"]
     CallAgent --> AgentDone{"在 300s 内<br/>正常退出?"}
     AgentDone -- "否(超时)" --> KillWrite["写入 'killed after 300s'，<br/>exit code 记为 -1"]
     AgentDone -- "是" --> ExitWrite["写入实际 exit code<br/>与耗时"]
     KillWrite --> FinalLog
     ExitWrite --> FinalLog
-    FinalLog["log_line('&lt;event&gt;: JiuwenSwarm finished<br/>with exit &lt;code&gt;, answer in &lt;log&gt;')"] --> End(["结束：一次事件的完整生命周期落盘"])
+    FinalLog["log_line('&lt;event&gt;: JiuwenSwarm finished<br/>with exit &lt;code&gt; (desktop agent | new process),<br/>answer in &lt;log&gt;')"] --> End(["结束：一次事件的完整生命周期落盘"])
 ```
 
 **要点**
@@ -169,7 +175,12 @@ flowchart TD
 ## 4. 关键超时与路径常量
 
 - `HOOK_TIMEOUT_SECONDS = 120`：单个钩子脚本的超时。
-- `AGENT_TIMEOUT_SECONDS = 240`：传给 `jiuwenswarm-process --timeout` 的预算。
+- `AGENT_TIMEOUT_SECONDS = 240`：每个 prompt 的预算，桌面 Agent 与兜底的
+  `jiuwenswarm-process --timeout` 相同。
+- `agent_service.agent_socket_path() = get_user_workspace_dir() / "run" /
+  "desktop-events-agent.sock"`：桌面 Agent 的 Unix socket（权限 0600，系统数据）。
+  `ask_agent` 连接超时 `CONNECT_TIMEOUT_SECONDS = 2`，等待应答上限为
+  `timeout * 2 + REPLY_GRACE_SECONDS(30)`（可能排在另一个 prompt 之后）。
 - `AGENT_KILL_SECONDS = 300`：`run_agent` 用 `subprocess.run(timeout=...)` 强制终止的上限
   （对应 Omarchy 的 `--timeout 240` 置于 `RuntimeMaxSec=300` 之内）。
 - `events_root() = get_profile_data_dir() / "desktop_events"`：钩子与提示词属于用户业务数据。
@@ -432,3 +443,71 @@ test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample
 ```bash
 open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-demo.html"
 ```
+
+## 6. 常驻桌面 Agent（`agent_service.py`）
+
+### 6.1 为什么
+
+不使用桌面 Agent 时，每个带提示词的事件都另起一个 `jiuwenswarm-process`：启动 Python、建立
+Runtime、构建 agent（技能、工具、rails）、答完即整个丢弃。2026-12-16 在 macOS 上实测，
+一次「停止」从触发到完成 21–28 s，其中启动与构建约占 12–17 s（磁盘缓存热时总耗时降到约 12 s）。
+桌面 Agent 把这部分常驻：Runtime 只启动一次，之后每个 prompt 只剩模型思考与工具调用。
+
+### 6.2 结构
+
+- **进程**：`python -m jiuwenswarm.desktop_events agent-serve`，由 LaunchAgent
+  `com.jiuwenswarm.desktop-events.agent`（`macos.agent_plist()`）在登录时启动；
+  `KeepAlive = {Crashed: true, SuccessfulExit: false}` 加 `ThrottleInterval = 60`：崩溃或
+  启动失败（返回 1）后由 launchd 重启，但 `agent stop` / 卸载后不会。`install` 会写入并
+  立即加载它（不同于监听器，它没有 `--boot` 副作用）。
+- **Runtime**：`_runtime_prompt_runner()` 先做与 `jiuwenswarm-process` 相同的凭据预热
+  （`prewarm_from_config`），再启动一个 `InProcessRuntimeClient`。每个 prompt 都走
+  `process_cli.app.run(args, ..., client=client)`——与一次性命令完全相同的请求路径与超时处理，
+  但借用这个已启动的 Runtime：`run()` 仍为每个 prompt 新建并清理自己的 Session、刷新
+  Session 写入，只是不关闭 Runtime（`AgentRuntime` 本就支持长生命周期，AgentServer 即如此）。
+  默认模型与 `jiuwenswarm-process` 不带 `-m` 时相同；改了模型或配置需
+  `jiuwenswarm-events agent restart`。
+- **协议**：Unix socket `<root>/run/desktop-events-agent.sock`（0600），一行 JSON 请求、
+  一行 JSON 应答后关闭连接：`{"prompt": ..., "timeout": 240}` →
+  `{"code": 0, "output": ...}`；`{"ping": true}` → `{"ready": true, "pid", "busy", "jobs",
+  "started"}`。请求上限 1 MiB；错误请求返回 `code 2`，不影响服务。
+- **排队**：一个 `asyncio.Lock`，prompt 按到达顺序逐个执行；`serve()` 内所有阻塞调用
+  （启动时对已有实例的 `ping_agent`）都放到线程里，不阻塞事件循环。
+- **单实例**：启动时若已有实例应答 ping，新进程直接返回 0；否则删除崩溃遗留的 socket 文件。
+
+### 6.3 调用方与兜底（`events.run_agent`）
+
+1. `agent_service.ask_agent(prompt, AGENT_TIMEOUT_SECONDS)`：socket 不存在或连接被拒
+   （无人监听）→ 返回 `None`；
+2. 返回 `None` 时照旧运行 `jiuwenswarm-process`（日志标注 `(new process)`）；
+3. 已把 prompt 交给桌面 Agent 之后若连接中断，返回 `(-1, "no answer from the desktop
+   agent...")`，**不**再兜底重跑——prompt 可能已执行（例如已停止应用），重跑会重复副作用。
+
+`events.log` 中 `JiuwenSwarm finished with exit N (desktop agent)` / `(new process)` 表明
+本次走的哪条路径；桌面 Agent 自身记 `agent: ready / answered a prompt with exit N in Xs /
+stopped after N prompt(s)`。
+
+### 6.4 命令
+
+- `jiuwenswarm-events agent [status]`：是否在运行、pid、空闲/忙碌、已答 prompt 数。
+- `jiuwenswarm-events agent restart | start | stop`：经 launchctl 重启 / 加载 / 卸载
+  （`stop` 后事件回到每次新建进程，直到下次登录或 `start`）。
+- `jiuwenswarm-events status` 也会显示桌面 Agent 是否在运行。
+
+### 6.5 端到端验证（2026-12-16，macOS 15.6.1，默认模型）
+
+| 场景 | 预期 | 结果 |
+| --- | --- | --- |
+| 基线：无桌面 Agent，「省电模式」 | 新进程完成 | 12 s，`(new process)`，亮度 47%→22% |
+| 安装后启动 | `install` 写入并加载 LaunchAgent | 1.8 s 就绪 |
+| 「省电模式」经桌面 Agent ×2 | 调暗并弹出中文汇报 | 9 s / 7 s，`(desktop agent)`，各自独立 Session |
+| 「停止」（经 `mascot_popup.js` 提交 2 个 PID + PID 1） | 停止所选，拒绝 launchd，不碰未选 | 点击到完成 8 s；2 个停止，`launchd (PID 1)` 拒绝，第 3 个仍在运行 |
+| 两个事件同时到达 | 排队逐个完成 | 7 s + 7 s，均正确 |
+| `agent stop` 后触发 | 兜底新进程 | 11 s，`(new process)` |
+| `kill -9` 桌面 Agent | launchd 自动重启 | 56 s 后新 pid 就绪（受 `ThrottleInterval` 限制；期间事件走兜底） |
+| 真实 CPU 负载经监听器 | 弹出「CPU 占用过高」，「优化」即时打开表单 | 均正常 |
+| 常驻内存 | — | 约 271 MB |
+
+自动化测试：`tests/unit_tests/desktop_events/test_agent_service.py`（真实 socket、排队、
+失败与兜底，使用替身 Runtime）与 `tests/unit_tests/process_cli/test_process_cli.py::
+test_a_borrowed_runtime_runs_commands_back_to_back_and_stays_open`。

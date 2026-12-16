@@ -252,8 +252,10 @@ def start_agent(event: str, argument: str) -> Path | None:
     """Start the event's JiuwenSwarm turn in the background; returns its log, or None."""
     if render_prompt(event, argument) is None:
         return None
-    if find_agent() is None:
-        log_line(f"{event}: a prompt is set but jiuwenswarm-process was not found")
+    from jiuwenswarm.desktop_events import agent_service
+
+    if find_agent() is None and not agent_service.agent_socket_path().exists():
+        log_line(f"{event}: a prompt is set but neither the desktop agent nor jiuwenswarm-process was found")
         return None
     directory = log_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -265,18 +267,34 @@ def start_agent(event: str, argument: str) -> Path | None:
 
 
 def run_agent(event: str, argument: str, log: Path) -> int:
-    """One headless JiuwenSwarm turn for the event, its answer written to ``log``."""
+    """One headless JiuwenSwarm turn for the event, its answer written to ``log``.
+
+    The desktop agent (``agent_service``), when running, answers on its warm Runtime;
+    otherwise a new ``jiuwenswarm-process`` runs the prompt, as before.
+    """
+    from jiuwenswarm.desktop_events import agent_service
+
     prompt = render_prompt(event, argument)
-    agent = find_agent()
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "w", encoding="utf-8") as handle:
         handle.write(f"event: {event}\nargument: {argument}\nstarted: {datetime.now().astimezone().isoformat()}\n")
-        if prompt is None or agent is None:
-            handle.write("nothing to run: no prompt or no jiuwenswarm-process\n")
+        if prompt is None:
+            handle.write("nothing to run: no prompt\n")
             return 0
         handle.write(f"prompt:\n{prompt.strip()}\n\nanswer:\n")
         handle.flush()
         started = time.monotonic()
+        answer = agent_service.ask_agent(prompt, AGENT_TIMEOUT_SECONDS)
+        if answer is not None:
+            code, output = answer
+            handle.write(output)
+            handle.write(f"\nexit: {code} after {time.monotonic() - started:.0f}s (desktop agent)\n")
+            log_line(f"{event}: JiuwenSwarm finished with exit {code} (desktop agent), answer in {log.name}")
+            return code
+        agent = find_agent()
+        if agent is None:
+            handle.write("nothing to run: no desktop agent and no jiuwenswarm-process\n")
+            return 0
         try:
             completed = subprocess.run(
                 [*agent, "--timeout", str(AGENT_TIMEOUT_SECONDS), "--cwd", str(Path.home()), prompt],
@@ -291,8 +309,8 @@ def run_agent(event: str, argument: str, log: Path) -> int:
         except subprocess.TimeoutExpired:
             code = -1
             handle.write(f"\nkilled after {AGENT_KILL_SECONDS}s\n")
-        handle.write(f"\nexit: {code} after {time.monotonic() - started:.0f}s\n")
-    log_line(f"{event}: JiuwenSwarm finished with exit {code}, answer in {log.name}")
+        handle.write(f"\nexit: {code} after {time.monotonic() - started:.0f}s (new process)\n")
+    log_line(f"{event}: JiuwenSwarm finished with exit {code} (new process), answer in {log.name}")
     return code
 
 

@@ -751,10 +751,20 @@ async def run(
     *,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
+    client: InProcessRuntimeClient | None = None,
 ) -> int:
-    """Own exactly one Runtime lifecycle for one CLI command."""
+    """Run one CLI command.
+
+    By default the command owns exactly one Runtime lifecycle: it starts a new
+    Runtime and closes it at the end. A long-lived host (the desktop events
+    agent) passes ``client`` to run the command on its own warm Runtime
+    instead: the command still gets and cleans up its own Session and flushes
+    Session writes, but leaves the Runtime started for the next command.
+    """
     args.work_mode = resolve_cli_work_mode(args.mode, args.work_mode)
-    client = InProcessRuntimeClient()
+    owns_runtime = client is None
+    if client is None:
+        client = InProcessRuntimeClient()
     request: AgentRequest | None = None
     session_id = str(args.session or "").strip()
     request_id = _new_request_id()
@@ -934,8 +944,10 @@ async def run(
             # Runtime close must run even when session cleanup itself is
             # cancelled.  The original cancellation still propagates after
             # this finally block; only resource ownership is made reliable.
+            # A borrowed Runtime stays open: its host closes it.
             try:
-                await _bounded_cleanup(client.close())
+                if owns_runtime:
+                    await _bounded_cleanup(client.close())
             finally:
                 # close() shares its deadline with Runtime teardown. Give the
                 # writer barriers a fresh window even after close times out or

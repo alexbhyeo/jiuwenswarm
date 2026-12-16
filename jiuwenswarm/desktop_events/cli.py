@@ -216,6 +216,45 @@ def _cmd_listen(args: argparse.Namespace) -> int:
     return platform.listen(args.boot, args.battery_threshold, args.cpu_threshold)
 
 
+def _cmd_agent_serve(_args: argparse.Namespace) -> int:
+    """What the desktop agent's LaunchAgent runs: a warm Runtime answering event prompts."""
+    import asyncio
+
+    from jiuwenswarm.desktop_events import agent_service
+
+    if not agent_service.supported():
+        print("The desktop agent needs Unix sockets (macOS or Linux).", file=sys.stderr)
+        return 1
+    return asyncio.run(agent_service.serve())
+
+
+def _cmd_agent(args: argparse.Namespace) -> int:
+    """Show, restart, start or stop the desktop agent (macOS)."""
+    from jiuwenswarm.desktop_events import agent_service
+
+    if args.action == "status":
+        state = agent_service.ping_agent()
+        if state is None:
+            print("Desktop agent: not running (event prompts start a new jiuwenswarm-process)")
+            return 1
+        busy = "busy" if state.get("busy") else "idle"
+        print(f"Desktop agent: running, pid {state.get('pid')}, {busy}, "
+              f"{state.get('jobs', 0)} prompt(s) answered since {state.get('started')}")
+        return 0
+    if sys.platform != "darwin":
+        print("Starting and stopping the desktop agent is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import macos
+
+    action = {"restart": macos.restart_agent, "start": macos.start_agent, "stop": macos.stop_agent}[args.action]
+    if not action():
+        print(f"Could not {args.action} the desktop agent; is it installed (jiuwenswarm-events install)?",
+              file=sys.stderr)
+        return 1
+    print(f"Desktop agent: {args.action} requested")
+    return 0
+
+
 def _cmd_check_updates(_args: argparse.Namespace) -> int:
     from jiuwenswarm.desktop_events import macos
 
@@ -280,6 +319,10 @@ def _cmd_status(_args: argparse.Namespace) -> int:
             print(f"Listening for: {', '.join(state['sources'])}")
         for name in platform.task_names().values():
             print(f"{name}: {'registered' if platform.task_exists(name) else 'missing'}")
+    from jiuwenswarm.desktop_events import agent_service
+
+    state = agent_service.ping_agent()
+    print(f"Desktop agent: {'running, pid ' + str(state['pid']) if state else 'not running'}")
     agent = events.find_agent()
     print(f"JiuwenSwarm: {agent[0] if agent else 'jiuwenswarm-process not found'}")
     print(f"Log: {events.log_dir() / 'events.log'}")
@@ -385,6 +428,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("check-updates", help=argparse.SUPPRESS).set_defaults(handler=_cmd_check_updates)
+    commands.add_parser("agent-serve", help=argparse.SUPPRESS).set_defaults(handler=_cmd_agent_serve)
+    agent = commands.add_parser(
+        "agent", help="The desktop agent, a warm JiuwenSwarm that answers event prompts: status, restart, start, stop.",
+    )
+    agent.add_argument("action", nargs="?", default="status", choices=["status", "restart", "start", "stop"])
+    agent.set_defaults(handler=_cmd_agent)
 
     run_agent = commands.add_parser("run-agent", help=argparse.SUPPRESS)
     run_agent.add_argument("event")

@@ -6,14 +6,19 @@
 1. **用户自己的钩子脚本**（`hooks/<event>.d/` 下任意可执行文件，按文件名顺序运行，
    参数和环境变量里都带着事件的 `{{argument}}`）；
 2. **一次 JiuwenSwarm headless 对话**（把 `agent-events/<event>.md` 这份提示词模板里的
-   `{{argument}}` 换成真实值后交给 `jiuwenswarm-process` 跑一轮，答案写进日志）。
+   `{{argument}}` 换成真实值后交给常驻的**桌面 Agent** 跑一轮；它不在时另起
+   `jiuwenswarm-process`。答案写进日志）。
+
+macOS 上 `install` 会同时注册桌面 Agent（LaunchAgent `com.jiuwenswarm.desktop-events.agent`）：
+它在登录时启动一个预热好的 JiuwenSwarm Runtime 常驻等待，事件到来时省去每次启动 Runtime 与
+构建 agent 的时间（实测「省电模式」「停止」约 7–9 s，原先 12–28 s），常驻内存约 270 MB。
 
 两条路径互不依赖，事件触发时都会尝试，各自失败不影响另一条，也不影响监听器本身。
 
 支持 Windows（Task Scheduler + 隐藏窗口消息循环）和 macOS（launchd + CoreFoundation
 run loop）；某些内置事件（目前是 `power-changed` 断电、`cpu-high` CPU 过高）还会额外
-立即弹出一条原生系统通知（Windows 为通知区域气泡，macOS 为 30 秒后自动关闭的对话框，
-无需通知权限），不等钩子或 JiuwenSwarm 跑完。
+立即弹出一条通知（Windows 为通知区域气泡；macOS 为从右下角飞入的蜜蜂吉祥物弹窗，带
+「省电模式」「优化」等按钮，无需通知权限），不等钩子或 JiuwenSwarm 跑完。
 
 完整架构、每个事件的触发来源、关键超时常量、通知实现细节见同目录
 [`ARCHITECTURE.md`](ARCHITECTURE.md)；给第三方接入自定义事件源（`registry.py`）的
@@ -83,6 +88,11 @@ jiuwenswarm-events fire power-changed battery
 # 查看或设置内置通知（断电提醒，以及 macOS 上的 CPU 过高弹窗）的语言：EN 英文（默认）或 CN 中文，下一条通知起生效，无需重启监听器。
 jiuwenswarm-events language
 jiuwenswarm-events language CN
+
+# 桌面 Agent（macOS）：查看状态；改了模型或配置后重启；停止后事件回到每次新建进程。
+jiuwenswarm-events agent
+jiuwenswarm-events agent restart
+jiuwenswarm-events agent stop
 
 # 查看、调暗或恢复屏幕亮度（macOS）。--dim 会记住原亮度，插上电源时监听器自动恢复。
 jiuwenswarm-events brightness

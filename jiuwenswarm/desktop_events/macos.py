@@ -125,6 +125,7 @@ def task_names() -> dict[str, str]:
     return {
         "listener": f"{LABEL_PREFIX}.listener{suffix}",
         "post-update": f"{LABEL_PREFIX}.post-update{suffix}",
+        "agent": f"{LABEL_PREFIX}.agent{suffix}",
     }
 
 
@@ -168,6 +169,21 @@ def listener_plist(battery_threshold: int, cpu_threshold: int = DEFAULT_CPU_THRE
     )
 
 
+def agent_plist() -> bytes:
+    """The desktop agent (``agent_service``): starts at login and keeps a warm JiuwenSwarm
+    Runtime for event prompts. launchd restarts it after a crash or a failed start (a
+    non-zero exit), but not after ``agent stop`` or uninstall."""
+    return _agent(
+        task_names()["agent"],
+        ["agent-serve"],
+        {
+            "RunAtLoad": True,
+            "KeepAlive": {"Crashed": True, "SuccessfulExit": False},
+            "ThrottleInterval": 60,
+        },
+    )
+
+
 def update_plist() -> bytes:
     return _agent(
         task_names()["post-update"],
@@ -189,7 +205,7 @@ def register_tasks(
 ) -> dict[str, str]:
     names = task_names()
     listener_body = listener_plist(battery_threshold, cpu_threshold)
-    for key, body in (("listener", listener_body), ("post-update", update_plist())):
+    for key, body in (("listener", listener_body), ("post-update", update_plist()), ("agent", agent_plist())):
         path = plist_path(names[key])
         path.parent.mkdir(parents=True, exist_ok=True)
         events.log_dir().mkdir(parents=True, exist_ok=True)
@@ -202,7 +218,32 @@ def register_tasks(
     if result.returncode != 0:
         raise RuntimeError(f"launchctl could not load {update}: {(result.stderr or result.stdout).strip()}")
     check_updates()  # records where the install history stands, firing nothing
+    # The desktop agent is loaded now too: it has no --boot side effect, and event prompts
+    # are fast from the start.
+    start_agent()
     return names
+
+
+def start_agent() -> bool:
+    """(Re)load and start the desktop agent's LaunchAgent; True once launchd accepted it."""
+    path = plist_path(task_names()["agent"])
+    if not path.is_file():
+        return False
+    _launchctl("bootout", _domain(), str(path))
+    return _launchctl("bootstrap", _domain(), str(path)).returncode == 0
+
+
+def restart_agent() -> bool:
+    """Restart the desktop agent, e.g. after changing the model or its configuration."""
+    result = _launchctl("kickstart", "-k", f"{_domain()}/{task_names()['agent']}")
+    return result.returncode == 0 or start_agent()
+
+
+def stop_agent() -> bool:
+    """Stop the desktop agent until the next login or ``start_agent``; event prompts then
+    run in a new jiuwenswarm-process each, as without it."""
+    path = plist_path(task_names()["agent"])
+    return _launchctl("bootout", _domain(), str(path)).returncode == 0
 
 
 def task_exists(name: str) -> bool:

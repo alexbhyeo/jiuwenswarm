@@ -122,3 +122,27 @@ def test_samples_include_the_button_events_with_this_python(monkeypatch: pytest.
     sample = (events.events_root() / "agent-events" / "cpu-optimise.md.sample").read_text(encoding="utf-8")
     assert f"{cli.sys.executable} -m jiuwenswarm.desktop_events stop-apps" in sample
     assert "{python}" not in sample and "{{argument}}" in sample
+
+
+def test_agent_status_reports_a_running_or_missing_agent(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jiuwenswarm.desktop_events import agent_service
+
+    monkeypatch.setattr(agent_service, "ping_agent", lambda: {"ready": True, "pid": 42, "busy": False, "jobs": 3,
+                                                              "started": "2026-12-16T18:00:00+08:00"})
+    assert cli.main(["agent"]) == 0
+    assert "running, pid 42, idle, 3 prompt(s) answered" in capsys.readouterr().out
+    monkeypatch.setattr(agent_service, "ping_agent", lambda: None)
+    assert cli.main(["agent", "status"]) == 1
+    assert "not running" in capsys.readouterr().out
+
+
+def test_agent_restart_and_stop_go_through_launchd(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    monkeypatch.setattr(macos, "restart_agent", lambda: calls.append("restart") or True)
+    monkeypatch.setattr(macos, "stop_agent", lambda: calls.append("stop") or False)
+    assert cli.main(["agent", "restart"]) == 0
+    assert cli.main(["agent", "stop"]) == 1
+    assert calls == ["restart", "stop"]

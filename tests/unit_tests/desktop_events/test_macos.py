@@ -593,3 +593,12 @@ def test_dismissing_only_notifications_matches_note_pages(monkeypatch) -> None:
     monkeypatch.setattr(macos.subprocess, "run", lambda args, **kwargs: runs.append(args))
     macos.dismiss_mascot_popups(include_forms=False)
     assert runs == [["pkill", "-f", f"{macos.MASCOT_SCRIPT_PATH} .*{macos.MASCOT_NOTE_PREFIX}"]]
+
+
+def test_the_agent_launch_agent_serves_at_login_and_restarts_after_a_failure() -> None:
+    plist = macos.plistlib.loads(macos.agent_plist())
+    assert plist["Label"] == macos.task_names()["agent"]
+    assert plist["ProgramArguments"][-1] == "agent-serve"
+    assert plist["RunAtLoad"] is True
+    assert plist["KeepAlive"] == {"Crashed": True, "SuccessfulExit": False}
+    assert "agent" in macos.task_names()  # so uninstall removes it with the others
