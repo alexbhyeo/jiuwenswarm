@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<!--
+  Chrome CPU 压力演示（中文版）：JiuwenSwarm 桌面事件演示页面。每个 CPU 核心运行一个 Web Worker
+  持续计算，让「CPU 占用过高」提醒以 Google Chrome 为繁忙应用触发，再用「优化」表单停止它。
+  与 chrome-cpu-demo.html 相同，但无论浏览器语言如何，始终显示中文。在 Chrome 中打开：
+
+    open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-demo-zh.html"
+
+  地址参数：seconds=<秒数>（默认 180），autostart=0 表示等待点击「开始」。关闭标签页即立即停止。
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chrome CPU 压力演示 · JiuwenSwarm</title>
+<style>
+  :root {
+    --ink: #f4f1ff;
+    --muted: #b9b2d9;
+    --glass: rgba(255, 255, 255, 0.08);
+    --stroke: rgba(255, 255, 255, 0.14);
+    --honey: #ffc94a;
+    --honey-deep: #ff9f1c;
+    --hot: #ff5d73;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+    color: var(--ink);
+    background: radial-gradient(1200px 700px at 15% 10%, #3b2a7a 0%, transparent 60%),
+                radial-gradient(900px 600px at 90% 90%, #6a2c5f 0%, transparent 55%),
+                linear-gradient(160deg, #120d2b 0%, #1d1440 55%, #12102a 100%);
+    background-attachment: fixed;
+  }
+
+  body { display: grid; place-items: center; padding: 48px 20px; }
+
+  .orb {
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(70px);
+    opacity: 0.35;
+    pointer-events: none;
+    animation: drift 14s ease-in-out infinite alternate;
+  }
+  .orb.one { width: 380px; height: 380px; background: #7c5cff; top: -80px; left: -60px; }
+  .orb.two { width: 320px; height: 320px; background: #ff8a3d; bottom: -90px; right: -40px; animation-delay: -6s; }
+  body.hot .orb.two { background: var(--hot); opacity: 0.5; }
+
+  @keyframes drift {
+    from { transform: translate(0, 0) scale(1); }
+    to   { transform: translate(40px, 30px) scale(1.12); }
+  }
+
+  .card {
+    position: relative;
+    width: min(760px, 100%);
+    padding: 40px 44px 36px;
+    border-radius: 28px;
+    background: var(--glass);
+    border: 1px solid var(--stroke);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    backdrop-filter: blur(18px);
+  }
+
+  header { display: flex; align-items: center; gap: 18px; }
+
+  .bee {
+    width: 96px;
+    height: 96px;
+    flex: none;
+    filter: drop-shadow(0 10px 18px rgba(255, 180, 40, 0.35));
+    animation: hover 2.6s ease-in-out infinite;
+  }
+  body.running .bee { animation: hover 0.9s ease-in-out infinite, wobble 0.45s ease-in-out infinite; }
+
+  @keyframes hover {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-8px); }
+  }
+  @keyframes wobble {
+    0%, 100% { rotate: -3deg; }
+    50%      { rotate: 3deg; }
+  }
+
+  h1 { margin: 0; font-size: 30px; letter-spacing: 0.2px; }
+  .subtitle { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+
+  .stage {
+    display: grid;
+    grid-template-columns: 220px 1fr;
+    gap: 36px;
+    align-items: center;
+    margin-top: 32px;
+  }
+
+  .ring { position: relative; width: 220px; height: 220px; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring .track { stroke: rgba(255, 255, 255, 0.1); }
+  .ring .progress {
+    stroke: url(#honey);
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.25s linear;
+  }
+  .ring .center {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    text-align: center;
+  }
+  .seconds { font-size: 54px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
+  .unit { color: var(--muted); font-size: 13px; margin-top: 6px; letter-spacing: 1px; text-transform: uppercase; }
+
+  .cores-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .cores-head .label { color: var(--muted); font-size: 14px; }
+  .cores-head .state { font-weight: 600; font-size: 15px; }
+  .state .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: #6b6488;
+    vertical-align: 1px;
+  }
+  body.running .state .dot { background: var(--hot); box-shadow: 0 0 0 0 rgba(255, 93, 115, 0.7); animation: pulse 1.2s infinite; }
+  body.done .state .dot { background: #4ade80; }
+
+  @keyframes pulse {
+    0%   { box-shadow: 0 0 0 0 rgba(255, 93, 115, 0.7); }
+    100% { box-shadow: 0 0 0 10px rgba(255, 93, 115, 0); }
+  }
+
+  .cores {
+    display: grid;
+    grid-template-columns: repeat(var(--count, 8), 1fr);
+    gap: 10px;
+    height: 150px;
+    margin-top: 14px;
+    align-items: end;
+  }
+  .core {
+    position: relative;
+    height: 100%;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.06);
+    overflow: hidden;
+  }
+  .core .fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4%;
+    border-radius: 10px;
+    background: linear-gradient(180deg, var(--hot) 0%, var(--honey-deep) 45%, var(--honey) 100%);
+    transition: height 0.25s ease-out;
+  }
+  .core .name {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 6px;
+    text-align: center;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.75);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 30px; }
+  #chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip, .primary {
+    font: inherit;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 0.15s, transform 0.1s, border-color 0.15s;
+  }
+  .chip {
+    padding: 8px 16px;
+    font-size: 14px;
+    color: var(--ink);
+    background: transparent;
+    border: 1px solid var(--stroke);
+  }
+  .chip:hover { border-color: rgba(255, 255, 255, 0.4); }
+  .chip.on { background: rgba(255, 201, 74, 0.16); border-color: var(--honey); color: var(--honey); }
+  .chip:disabled { opacity: 0.4; cursor: default; }
+  .spacer { flex: 1; }
+  .primary {
+    padding: 11px 28px;
+    font-size: 16px;
+    font-weight: 600;
+    color: #2a1a00;
+    border: 0;
+    background: linear-gradient(135deg, var(--honey) 0%, var(--honey-deep) 100%);
+    box-shadow: 0 8px 24px rgba(255, 159, 28, 0.35);
+  }
+  .primary:active { transform: scale(0.97); }
+  body.running .primary { color: var(--ink); background: rgba(255, 93, 115, 0.2); box-shadow: none; border: 1px solid var(--hot); }
+
+  .steps {
+    margin: 30px 0 0;
+    padding: 20px 22px;
+    list-style: none;
+    border-radius: 18px;
+    background: rgba(0, 0, 0, 0.18);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    counter-reset: step;
+  }
+  .steps li {
+    position: relative;
+    padding-left: 38px;
+    margin: 10px 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.6;
+    counter-increment: step;
+  }
+  .steps li::before {
+    content: counter(step);
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 12px;
+    font-weight: 700;
+    color: #2a1a00;
+    background: var(--honey);
+  }
+  .steps b { color: var(--ink); font-weight: 600; }
+
+  footer { margin-top: 18px; text-align: center; color: rgba(255, 255, 255, 0.35); font-size: 12px; }
+
+  @media (max-width: 640px) {
+    .stage { grid-template-columns: 1fr; justify-items: center; }
+    .card { padding: 28px 22px; }
+  }
+</style>
+</head>
+<body>
+  <div class="orb one"></div>
+  <div class="orb two"></div>
+
+  <main class="card">
+    <header>
+      <img class="bee" src="assets/bee-flying.webp" alt="">
+      <div>
+        <h1 data-i18n="title"></h1>
+        <p class="subtitle" data-i18n="subtitle"></p>
+      </div>
+    </header>
+
+    <section class="stage">
+      <div class="ring">
+        <svg viewBox="0 0 220 220" aria-hidden="true">
+          <defs>
+            <linearGradient id="honey" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ffc94a"/>
+              <stop offset="100%" stop-color="#ff5d73"/>
+            </linearGradient>
+          </defs>
+          <circle class="track" cx="110" cy="110" r="96" fill="none" stroke-width="14"/>
+          <circle class="progress" id="progress" cx="110" cy="110" r="96" fill="none" stroke-width="14"/>
+        </svg>
+        <div class="center">
+          <div>
+            <div class="seconds" id="seconds">0</div>
+            <div class="unit" data-i18n="secondsLeft"></div>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="cores-head">
+          <span class="label" id="coresLabel"></span>
+          <span class="state"><span class="dot"></span><span id="state"></span></span>
+        </div>
+        <div class="cores" id="cores"></div>
+      </div>
+    </section>
+
+    <div class="controls">
+      <span id="chips"></span>
+      <span class="spacer"></span>
+      <button class="primary" id="toggle"></button>
+    </div>
+
+    <ol class="steps">
+      <li data-i18n-html="step1"></li>
+      <li data-i18n-html="step2"></li>
+      <li data-i18n-html="step3"></li>
+    </ol>
+  </main>
+
+  <footer data-i18n="footer"></footer>
+
+<script>
+  const TEXT = {
+    zh: {
+      title: 'Chrome CPU 压力演示',
+      subtitle: '让 Chrome 占满所有 CPU 核心，看看小九如何帮你找出并停止它。',
+      secondsLeft: '秒',
+      cores: (n) => `${n} 个 CPU 核心`,
+      idle: '待命', running: '满负荷运行中', done: '已完成，CPU 已恢复',
+      start: '开始', stop: '停止', sec: (n) => `${n} 秒`,
+      step1: '稍等片刻，小九会从右下角飞出，提示 <b>「CPU 占用过高」</b>。',
+      step2: '点击 <b>「优化」</b>，在表单中勾选 <b>Google Chrome</b>。',
+      step3: '点击 <b>「停止」</b>，JiuwenSwarm 智能体会帮你关闭 Chrome 并汇报结果。',
+      footer: 'JiuwenSwarm 桌面事件演示 · 关闭此标签页即可立即停止',
+    },
+    en: {
+      title: 'Chrome CPU Stress Demo',
+      subtitle: 'Max out every CPU core from Chrome and watch JiuwenSwarm find and stop it.',
+      secondsLeft: 'seconds',
+      cores: (n) => `${n} CPU cores`,
+      idle: 'Ready', running: 'Running flat out', done: 'Done, CPU back to normal',
+      start: 'Start', stop: 'Stop', sec: (n) => `${n}s`,
+      step1: 'In a moment the bee flies in from the bottom right with <b>High CPU usage</b>.',
+      step2: 'Click <b>Optimise</b> and tick <b>Google Chrome</b> in the form.',
+      step3: 'Press <b>Stop</b>: the JiuwenSwarm agent quits Chrome and reports back.',
+      footer: 'JiuwenSwarm desktop events demo · close this tab to stop at once',
+    },
+  };
+
+  const params = new URLSearchParams(location.search);
+  // The Chinese edition: always Chinese, whatever the browser's language.
+  const lang = 'zh';
+  const T = TEXT[lang];
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+  document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = T[el.dataset.i18n]; });
+  document.querySelectorAll('[data-i18n-html]').forEach((el) => { el.innerHTML = T[el.dataset.i18nHtml]; });
+
+  const cores = navigator.hardwareConcurrency || 4;
+  const durations = [30, 60, 120, 180];
+  let duration = Number(params.get('seconds')) || 180;
+  if (!durations.includes(duration)) durations.push(duration), durations.sort((a, b) => a - b);
+
+  const $ = (id) => document.getElementById(id);
+  const circumference = 2 * Math.PI * 96;
+  $('progress').style.strokeDasharray = circumference;
+  $('progress').style.strokeDashoffset = circumference;
+  $('coresLabel').textContent = T.cores(cores);
+
+  // One bar per core.
+  const coresEl = $('cores');
+  coresEl.style.setProperty('--count', cores);
+  const fills = [];
+  for (let i = 0; i < cores; i++) {
+    const core = document.createElement('div');
+    core.className = 'core';
+    core.innerHTML = `<div class="fill"></div><div class="name">${i + 1}</div>`;
+    coresEl.appendChild(core);
+    fills.push(core.firstChild);
+  }
+
+  // Duration chips.
+  const chipsEl = $('chips');
+  const chips = durations.map((seconds) => {
+    const chip = document.createElement('button');
+    chip.className = 'chip';
+    chip.textContent = T.sec(seconds);
+    chip.addEventListener('click', () => { duration = seconds; render(); });
+    chipsEl.appendChild(chip);
+    return chip;
+  });
+
+  // Each worker spins until told to stop, reporting how much it got done every 250 ms so the
+  // bars show real work. An inline worker keeps the page working straight from disk (file://).
+  const WORKER = `
+    let busy = false;
+    onmessage = (e) => {
+      if (e.data !== 'go') { busy = false; return; }
+      busy = true;
+      let x = 0, done = 0, mark = Date.now();
+      const spin = () => {
+        const sliceEnd = Date.now() + 250;
+        while (Date.now() < sliceEnd) { x += Math.sqrt(x + 1); done++; }
+        postMessage(done); done = 0;
+        if (busy) setTimeout(spin, 0);
+      };
+      spin();
+    };`;
+  const workerUrl = URL.createObjectURL(new Blob([WORKER], { type: 'text/javascript' }));
+
+  let workers = [];
+  let peak = 1;
+  let endAt = 0;
+  let timer = null;
+  let state = 'idle';
+
+  function start() {
+    stop(null);
+    state = 'running';
+    endAt = Date.now() + duration * 1000;
+    peak = 1;
+    workers = fills.map((fill) => {
+      const worker = new Worker(workerUrl);
+      worker.onmessage = (e) => {
+        peak = Math.max(peak, e.data);
+        fill.style.height = `${Math.max(6, (e.data / peak) * 100)}%`;
+      };
+      worker.postMessage('go');
+      return worker;
+    });
+    timer = setInterval(() => { if (Date.now() >= endAt) stop('done'); else render(); }, 200);
+    render();
+  }
+
+  // next: the state to show afterwards ('done' or 'idle'), or null to leave it to the caller.
+  function stop(next) {
+    workers.forEach((worker) => worker.terminate());
+    workers = [];
+    clearInterval(timer);
+    fills.forEach((fill) => { fill.style.height = '4%'; });
+    if (next) state = next;
+    render();
+  }
+
+  function render() {
+    const running = state === 'running';
+    const left = running ? Math.max(0, (endAt - Date.now()) / 1000) : (state === 'done' ? 0 : duration);
+    $('seconds').textContent = Math.ceil(left);
+    $('progress').style.strokeDashoffset = circumference * (1 - left / duration);
+    $('state').textContent = T[state];
+    $('toggle').textContent = running ? T.stop : T.start;
+    document.body.classList.toggle('running', running);
+    document.body.classList.toggle('done', state === 'done');
+    document.body.classList.toggle('hot', running);
+    chips.forEach((chip, i) => {
+      chip.classList.toggle('on', durations[i] === duration);
+      chip.disabled = running;
+    });
+  }
+
+  $('toggle').addEventListener('click', () => (state === 'running' ? stop('idle') : start()));
+  render();
+  if (params.get('autostart') !== '0') start();
+</script>
+</body>
+</html>

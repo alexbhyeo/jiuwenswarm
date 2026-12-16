@@ -425,8 +425,9 @@ test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample
 
 同目录的 `chrome-cpu-demo.html` 是供演示用的独立页面（不打包进 wheel）：在 Chrome 中每个 CPU
 核心起一个 Web Worker 持续计算，让 `cpu-high` 以 Google Chrome 为繁忙应用触发，进而演示
-「优化」表单停止 Chrome。页面显示倒计时圆环与各核心实时负载，支持 `?seconds=<n>`（默认 45）、
+「优化」表单停止 Chrome。页面显示倒计时圆环与各核心实时负载，支持 `?seconds=<n>`（默认 180）、
 `?lang=zh|en`（默认按浏览器语言）、`?autostart=0`；关闭标签页即停止。
+`chrome-cpu-demo-zh.html` 为中文版，内容相同，但无论浏览器语言如何始终显示中文。
 
 ```bash
 open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-demo.html"

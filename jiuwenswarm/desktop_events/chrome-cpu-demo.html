@@ -6,7 +6,7 @@
 
     open -a "Google Chrome" "file://<repo>/jiuwenswarm/desktop_events/chrome-cpu-demo.html"
 
-  Query parameters: seconds=<n> (default 45), lang=zh|en (default: the browser's language),
+  Query parameters: seconds=<n> (default 180), lang=zh|en (default: the browser's language),
   autostart=0 to wait for the Start button. Closing the tab stops the load at once.
 -->
 <html>
@@ -340,8 +340,8 @@
   document.querySelectorAll('[data-i18n-html]').forEach((el) => { el.innerHTML = T[el.dataset.i18nHtml]; });
 
   const cores = navigator.hardwareConcurrency || 4;
-  const durations = [30, 45, 60, 90];
-  let duration = Number(params.get('seconds')) || 45;
+  const durations = [30, 60, 120, 180];
+  let duration = Number(params.get('seconds')) || 180;
   if (!durations.includes(duration)) durations.push(duration), durations.sort((a, b) => a - b);
 
   const $ = (id) => document.getElementById(id);
