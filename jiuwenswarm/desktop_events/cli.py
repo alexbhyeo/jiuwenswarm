@@ -65,6 +65,11 @@ SAMPLE_PROMPTS: dict[str, str] = {
     ),
 }
 
+# The stock watch writes these on first use (stocks.ensure_prompts); install offers them as samples too.
+from jiuwenswarm.desktop_events.stocks import PROMPTS as _STOCK_PROMPTS  # noqa: E402
+
+SAMPLE_PROMPTS.update(_STOCK_PROMPTS)
+
 
 def _set_data_dir(data_dir: str | None) -> None:
     # Before any path is resolved: the paths module caches the data root on first use.
@@ -161,6 +166,128 @@ def _cmd_brightness(args: argparse.Namespace) -> int:
     except OSError as error:
         print(str(error), file=sys.stderr)
         return 1
+    return 0
+
+
+def _cmd_stocks(args: argparse.Namespace) -> int:
+    """Show or change the stock watch: the list, the alert threshold and the interval."""
+    from jiuwenswarm.desktop_events import stocks
+
+    if args.action in ("set", "threshold", "interval") and not args.values:
+        need = {"set": "codes or names", "threshold": "a percent, e.g. 3", "interval": "minutes, e.g. 5"}
+        print(f"stocks {args.action}: give {need[args.action]}", file=sys.stderr)
+        return 2
+    try:
+        if args.action == "set":
+            found, unmatched = stocks.resolve_entries(stocks.split_entries(" ".join(args.values)))
+            if found:
+                stocks.save_watchlist(found, "typed")
+            for entry in unmatched:
+                print(f"Not found: {entry}", file=sys.stderr)
+            if not found:
+                return 1
+        elif args.action == "threshold":
+            stocks.set_threshold(float(args.values[0]))
+        elif args.action == "interval":
+            stocks.set_interval(int(args.values[0]))
+        elif args.action == "scan":
+            return _scan_stocks(args)
+    except ValueError as error:
+        print(f"stocks {args.action}: {error}", file=sys.stderr)
+        return 2
+    except OSError as error:
+        print(f"stocks {args.action}: could not reach the quote service: {error}", file=sys.stderr)
+        return 1
+    settings = stocks.watch_settings()
+    print(f"App: {settings['app']}")
+    print(f"Alert at: {settings['threshold_percent']:g}% (each multiple, once a day), every "
+          f"{settings['interval_minutes']} minute(s)")
+    source = f" ({settings['source']}, {settings['updated']})" if settings["source"] else ""
+    print(f"Watchlist{source}:")
+    for stock in settings["stocks"]:
+        print(f"  {stock.symbol:<10} {stock.name}")
+    if not settings["stocks"]:
+        print("  (none yet: found from the app's window when it opens, or set with `stocks set`)")
+    return 0
+
+
+def _scan_stocks(args: argparse.Namespace) -> int:
+    """Read the watchlist from the app's window (or an image) now; print it, save nothing."""
+    from jiuwenswarm.desktop_events import stock_ocr, stocks
+
+    if args.image:
+        text = stock_ocr.read_image(Path(args.image))
+    else:
+        app = stocks.watch_settings()["app"]
+        pid = stocks.app_pid(app)
+        if pid is None:
+            print(f"{app} is not running.", file=sys.stderr)
+            return 1
+        text = stock_ocr.read_window(pid)
+    found = stocks.stocks_from_text(text.lines) if text.lines else []
+    for stock in found:
+        print(f"{stock.symbol:<10} {stock.name}")
+    if not found:
+        print(f"No stocks found ({text.error or 'no codes with matching names in the text'}; "
+              f"screen recording {'allowed' if text.permission else 'not allowed'}).", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _cmd_stock_report(args: argparse.Namespace) -> int:
+    """Show the bee stock popup (what the agent runs); nothing is saved."""
+    if sys.platform != "darwin":
+        print("The stock report popup is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import events, macos
+
+    language = args.language or events.notification_language()
+    shown = macos.show_stock_report(args.title, args.line, language, kind=args.kind)
+    print("Shown." if shown else "The popup could not be shown.")
+    return 0 if shown else 1
+
+
+def _cmd_stock_recheck(_args: argparse.Namespace) -> int:
+    """What 重新检查 runs: restart the listener, so a screen-recording grant applies to it and
+    the stock watch looks at the trading app again."""
+    if sys.platform != "darwin":
+        print("The stock watch runs on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import macos
+
+    if not macos.restart_listener():
+        print("Could not restart the listener; is it installed (jiuwenswarm-events install)?", file=sys.stderr)
+        return 1
+    print("Restarted the listener.")
+    return 0
+
+
+def _cmd_stock_details(args: argparse.Namespace) -> int:
+    """What 详情 runs: the latest quotes and headlines for the watchlist, summarised by the
+    agent (``stock-details``); a popup says so at once, as the answer takes a few seconds."""
+    from jiuwenswarm.common.i18n import t
+    from jiuwenswarm.desktop_events import events, stocks
+
+    language = args.language or events.notification_language()
+    on_mac = sys.platform == "darwin"
+    if on_mac:
+        from jiuwenswarm.desktop_events import macos
+    try:
+        argument = stocks.latest_argument(language)
+    except OSError as error:
+        print(f"Could not reach the quote service: {error}", file=sys.stderr)
+        return 1
+    if argument is None:
+        message = t("desktop_events.stocks.no_watchlist", language=language)
+        print(message, file=sys.stderr)
+        if on_mac:
+            macos.show_mascot_notification(t("desktop_events.stocks.details_wait_title", language=language), message)
+        return 1
+    stocks.ensure_prompts()
+    if on_mac:
+        macos.show_stock_details_wait(language)
+    log = events.fire(stocks.DETAILS_EVENT, argument)
+    print(f"Asked for the latest summary; answer in {log}" if log else "No stock-details prompt to run.")
     return 0
 
 
@@ -358,6 +485,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     language.add_argument("language", nargs="?", metavar="EN|CN")
     language.set_defaults(handler=_cmd_language)
+
+    stocks_parser = commands.add_parser(
+        "stocks", help="The stock watch (macOS, 同花顺): show it, set the list, the alert threshold or the interval.",
+    )
+    stocks_parser.add_argument("action", nargs="?", default="show",
+                               choices=["show", "set", "threshold", "interval", "scan"])
+    stocks_parser.add_argument("values", nargs="*", help="set: codes or names; threshold: percent; interval: minutes.")
+    stocks_parser.add_argument("--image", help="scan: read this image instead of the app's window.")
+    stocks_parser.set_defaults(handler=_cmd_stocks)
+
+    report = commands.add_parser("stock-report", help=argparse.SUPPRESS)
+    report.add_argument("--title", required=True)
+    report.add_argument("--line", action="append", default=[])
+    report.add_argument("--details", default="", help=argparse.SUPPRESS)  # ignored: older prompts still pass it
+    report.add_argument("--language")
+    report.add_argument("--kind", choices=["summary", "details"], default="summary")
+    report.set_defaults(handler=_cmd_stock_report)
+
+    details = commands.add_parser(
+        "stock-details", help="Summarise the latest quotes and news of the watchlist now, as 详情 does (macOS popup).",
+    )
+    details.add_argument("language", nargs="?", help="en or zh; default the notification language.")
+    details.set_defaults(handler=_cmd_stock_details)
+
+    recheck = commands.add_parser(
+        "stock-recheck", help="Restart the listener after allowing screen recording, for the stock watch (macOS).",
+    )
+    recheck.add_argument("language", nargs="?", help=argparse.SUPPRESS)
+    recheck.set_defaults(handler=_cmd_stock_recheck)
 
     brightness = commands.add_parser(
         "brightness", help="Show the screen brightness, dim it (remembering the level), or restore it (macOS).",

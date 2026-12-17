@@ -97,6 +97,10 @@
 
   .body .lead { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
   .body .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .body .row.wrap { white-space: normal; overflow: visible; margin-top: 0; }
+  /* A list of equal entries (one stock each): same font, set apart by a gap and a divider. */
+  .body .item { font-size: 14px; font-weight: 400; }
+  .body .item + .item { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
 
   .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 

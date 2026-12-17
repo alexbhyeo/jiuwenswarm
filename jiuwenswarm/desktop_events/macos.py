@@ -45,7 +45,7 @@ import psutil
 
 from jiuwenswarm.common.i18n import t
 from jiuwenswarm.common.paths import get_user_workspace_dir
-from jiuwenswarm.desktop_events import events
+from jiuwenswarm.desktop_events import events, stocks
 from jiuwenswarm.desktop_events.registry import EventSource, sources_for
 from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, DEFAULT_CPU_THRESHOLD, EventTracker
 
@@ -297,6 +297,10 @@ class Listener:
         self._network_flags: int | None = None
         self._custom_sources: list[EventSource] = []
         self._last_cpu_processes: list[tuple[int, str, float]] = []
+        self._watched_pid: int | None = None
+        self._app_executables: dict[str, str] = {}
+        self._stock_watcher: stocks.StockWatcher | None = None
+        self._stock_opened = False
         self._load()
 
     def _load(self) -> None:
@@ -394,6 +398,15 @@ class Listener:
 
     def _emit(self, fired: list[tuple[str, str]]) -> None:
         for event, argument in fired:
+            if event == stocks.OPENED_EVENT:
+                # Fired once the user has logged in (_stock_logged_in), not when it starts.
+                events.log_line("listener: the watched app started; waiting for the login")
+                self._start_stock_watch()
+                continue
+            if event == stocks.CLOSED_EVENT and not self._stock_opened:
+                events.log_line("listener: the watched app quit before the login")
+                self._stop_stock_watch()
+                continue
             events.log_line(f"listener: {event}" + (f" {argument}" if argument else ""))
             if event == "power-changed":
                 # show_power_changed() shells out and can take a moment; this runs on the
@@ -403,6 +416,10 @@ class Listener:
                 threading.Thread(
                     target=show_cpu_high, args=(argument, self._last_cpu_processes), daemon=True,
                 ).start()
+            elif event == stocks.CLOSED_EVENT:
+                self._stop_stock_watch()
+                self._stock_opened = False
+                threading.Thread(target=show_stock_closed, args=(argument,), daemon=True).start()
             try:
                 self.spawn(event, argument)
             except Exception as error:  # a failed spawn must not end the listener
@@ -619,6 +636,46 @@ class Listener:
             percent, processes = events.sample_cpu()
             self._last_cpu_processes = processes
             self._emit(self.tracker.cpu(percent))
+            self._check_watched_app()
+
+    def _check_watched_app(self) -> None:
+        """The stock watch's trading app (stocks.DEFAULT_APP unless set): opened or closed."""
+        try:
+            app = stocks.watch_settings()["app"]
+            if app not in self._app_executables:
+                self._app_executables[app] = stocks.app_executable(app)
+            self._watched_pid = stocks.app_pid(app, self._app_executables[app])
+        except Exception as error:  # noqa: BLE001 - the CPU poll must keep going
+            events.log_line(f"listener: could not check the watched app: {error}")
+            return
+        language = events.notification_language()
+        self._track(lambda: self.tracker.watched_app(self._watched_pid is not None, language))
+
+    def _start_stock_watch(self) -> None:
+        self._stop_stock_watch()
+        if self._watched_pid is None:
+            return
+        self._stock_watcher = stocks.StockWatcher(
+            self._watched_pid, events.notification_language(),
+            ask=ask_watchlist, show_alerts=show_stock_alerts, tell=show_unmatched_stocks,
+            changed=show_watchlist_changed, logged_in=self._stock_logged_in,
+            no_permission=show_screen_permission,
+        ).start()
+
+    def _stock_logged_in(self) -> None:
+        """The watcher saw the user log in: now the app counts as opened."""
+        self._stock_opened = True
+        language = events.notification_language()
+        events.log_line(f"listener: {stocks.OPENED_EVENT} {language}")
+        try:
+            self.spawn(stocks.OPENED_EVENT, language)
+        except Exception as error:  # a failed spawn must not end the watch
+            events.log_line(f"listener: could not fire {stocks.OPENED_EVENT}: {error}")
+
+    def _stop_stock_watch(self) -> None:
+        if self._stock_watcher is not None:
+            self._stock_watcher.stop()
+            self._stock_watcher = None
 
     def create(self) -> None:
         self.run_loop = self.cf.CFRunLoopGetCurrent()
@@ -702,6 +759,12 @@ MASCOT_POPUP_SIZE = (470, 280)
 MASCOT_POPUP_SECONDS = 20
 FORM_ROW_HEIGHT = 28
 FORM_NOTE_HEIGHT = 24
+BODY_ROW_HEIGHT = 22
+BODY_ROWS_FITTING = 4
+ITEM_GAP_HEIGHT = 17  # the gap and divider between two items (mascot_popup.html .item + .item)
+# Characters of a 14 px row in the card (CJK counts double): how long rows wrap.
+BODY_ROW_WIDTH = 44
+MASCOT_MAX_HEIGHT = 720
 MASCOT_STARTUP_SECONDS = 3.0
 ACTIVITY_MONITOR_PATH = "/System/Applications/Utilities/Activity Monitor.app"
 BATTERY_SETTINGS_URL = "x-apple.systempreferences:com.apple.Battery-Settings.extension"
@@ -726,7 +789,7 @@ def _is_agent_target(target: str) -> bool:
 def mascot_page(
     title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS,
     *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
-    note: str = "", submit: tuple[str, str] | None = None,
+    note: str = "", submit: tuple[str, str] | None = None, wrap: bool = False, items: bool = False,
 ) -> str:
     """The mascot popup page: ``assets/mascot_popup.html`` with the escaped ``title``, one
     line of ``body`` per row (the first one emphasized), the buttons (``action_label`` first,
@@ -735,11 +798,17 @@ def mascot_page(
 
     A form adds ``choices``, one checkbox row per ``(value, name, detail)``, an optional
     small ``note`` under them, and a ``submit`` ``(label, target)`` button, last and enabled
-    only while a box is ticked, that sends the ticked values with its target.
+    only while a box is ticked, that sends the ticked values with its target. ``wrap`` lets
+    long rows wrap instead of ending in "…". ``items`` makes every line an equal entry (no
+    emphasized first line), each set apart by a gap and a thin divider: one stock per line.
     """
     lines = body.splitlines() or [""]
-    rows = [f'<div class="lead">{html.escape(lines[0])}</div>']
-    rows += [f'<div class="row">{html.escape(line)}</div>' for line in lines[1:]]
+    row_class = "row wrap" if wrap else "row"
+    if items:
+        rows = [f'<div class="{row_class} item">{html.escape(line)}</div>' for line in lines]
+    else:
+        rows = [f'<div class="lead">{html.escape(lines[0])}</div>']
+        rows += [f'<div class="{row_class}">{html.escape(line)}</div>' for line in lines[1:]]
     if choices:
         rows.append('<div class="choices">' + "".join(
             f'<label class="choice"><input type="checkbox" value="{html.escape(value)}">'
@@ -781,10 +850,24 @@ def dismiss_mascot_popups(include_forms: bool = True) -> None:
     subprocess.run(["pkill", "-f", pattern], capture_output=True, check=False)
 
 
+def _text_width(text: str) -> int:
+    return sum(2 if ord(char) > 0x2E7F else 1 for char in text)
+
+
+def _body_rows(body: str, wrap: bool) -> int:
+    """How many rows the body takes: one per line, or as many as each wrapped line needs."""
+    lines = body.splitlines() or [""]
+    if not wrap:
+        return len(lines)
+    # One spare row: the first line is larger and bold, so it wraps a little sooner.
+    return 1 + sum(max(1, -(-_text_width(line) // BODY_ROW_WIDTH)) for line in lines)
+
+
 def show_mascot_notification(
     title: str, body: str, action_label: str = "", action_target: str = "",
     *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
     note: str = "", submit: tuple[str, str] | None = None, seconds: int = MASCOT_POPUP_SECONDS,
+    wrap: bool = False, items: bool = False,
 ) -> bool:
     """The bee mascot flies in from the bottom-right corner and pops up a card with ``title``
     and ``body``; True once it is on screen, best-effort.
@@ -805,7 +888,10 @@ def show_mascot_notification(
     dismiss_mascot_popups(include_forms=is_form)
     try:
         buttons = _buttons(action_label, action_target, actions)
-        page = mascot_page(title, body, seconds=seconds, actions=buttons, choices=choices, note=note, submit=submit)
+        page = mascot_page(
+            title, body, seconds=seconds, actions=buttons, choices=choices, note=note, submit=submit, wrap=wrap,
+            items=items,
+        )
         targets = [target for _label, target in buttons] + ([submit[1]] if submit else [])
         with tempfile.NamedTemporaryFile(
             "w", encoding="utf-8", prefix=MASCOT_FORM_PREFIX if is_form else MASCOT_NOTE_PREFIX,
@@ -814,6 +900,11 @@ def show_mascot_notification(
             handle.write(page)
         width, height = MASCOT_POPUP_SIZE
         height += FORM_ROW_HEIGHT * len(choices) + (FORM_NOTE_HEIGHT if note else 0)
+        # A long body (a stock summary) grows the card instead of being cut off.
+        extra = BODY_ROW_HEIGHT * max(0, _body_rows(body, wrap) - BODY_ROWS_FITTING)
+        if items:
+            extra += ITEM_GAP_HEIGHT * max(0, len(body.splitlines()) - 1)
+        height = min(MASCOT_MAX_HEIGHT, height + extra)
         process = subprocess.Popen(
             [
                 "osascript", "-l", "JavaScript", str(MASCOT_SCRIPT_PATH), handle.name,
@@ -899,6 +990,166 @@ def show_power_changed(argument: str) -> None:
 
 
 # --- optimise: stop busy apps the user picks -------------------------------------------
+
+# --- stock watch (stocks.py) ----------------------------------------------------------------
+
+STOCK_ASK_SECONDS = 300
+STOCK_REPORT_SECONDS = 60
+
+
+def ask_watchlist(language: str) -> str | None:
+    """Ask the user to type their watchlist: a native dialog with a text field and the bee
+    icon (the bee panel never takes keyboard focus). The text, or None when cancelled or
+    left unanswered for ``STOCK_ASK_SECONDS``."""
+    icon = NOTIFICATION_ICON_PATH
+    icon_clause = f"with icon (POSIX file {applescript_string(str(icon))}) " if icon.is_file() else ""
+    save = t("desktop_events.stocks.ask_save", language=language)
+    cancel = t("desktop_events.stocks.ask_cancel", language=language)
+    script = (
+        f"set answer to display dialog {applescript_string(t('desktop_events.stocks.ask_prompt', language=language))} "
+        f"with title {applescript_string(t('desktop_events.stocks.ask_title', language=language))} "
+        f'default answer "" {icon_clause}buttons {{{applescript_string(cancel)}, {applescript_string(save)}}} '
+        f"default button {applescript_string(save)} cancel button {applescript_string(cancel)} "
+        f"giving up after {STOCK_ASK_SECONDS}\n"
+        'if gave up of answer then return ""\n'
+        "return text returned of answer"
+    )
+    try:
+        result = subprocess.run(
+            ["osascript", "-e", script], capture_output=True, text=True,
+            timeout=STOCK_ASK_SECONDS + 30, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        events.log_line(f"stocks: could not ask for the watchlist: {error}")
+        return None
+    text = result.stdout.strip()
+    return text if result.returncode == 0 and text else None
+
+
+def stock_alert_lines(alerts: Sequence[stocks.Alert], language: str) -> list[str]:
+    lines = []
+    for alert in alerts:
+        key = "desktop_events.stocks.alert_up" if alert.direction == "up" else "desktop_events.stocks.alert_down"
+        quote = alert.quote
+        lines.append(t(key, language=language, name=quote.name,
+                       percent=f"{abs(quote.change_percent):.2f}", price=f"{quote.price:g}"))
+    return lines
+
+
+def show_stock_alerts(
+    alerts: Sequence[stocks.Alert], language: str, threshold: float, news: dict[str, list[dict]] | None = None,
+) -> bool:
+    """The bee alert for stocks that moved past a new multiple of the threshold, with 分析
+    asking the agent why (``stock-alert``)."""
+    if not alerts:
+        return False
+    lead = t("desktop_events.stocks.alert_lead", language=language, threshold=f"{threshold:g}")
+    argument = stocks.quotes_argument(language, [alert.quote for alert in alerts], news or {})
+    return show_mascot_notification(
+        t("desktop_events.stocks.alert_title", language=language),
+        "\n".join([lead, *stock_alert_lines(alerts, language)]),
+        actions=[(t("desktop_events.stocks.analyse", language=language), agent_action(stocks.ALERT_EVENT, argument))],
+        seconds=STOCK_REPORT_SECONDS,
+    )
+
+
+def show_unmatched_stocks(language: str, entries: str) -> bool:
+    return show_mascot_notification(
+        t("desktop_events.stocks.unmatched_title", language=language),
+        t("desktop_events.stocks.unmatched_body", language=language, entries=entries),
+    )
+
+
+DETAILS_COMMAND = "stock-details"
+
+
+def show_stock_report(title: str, lines: Sequence[str], language: str, kind: str = "summary") -> bool:
+    """The bee stock popup, one line per stock; nothing is saved to a file.
+
+    ``summary`` (when the app opens): 详情 runs ``stock-details``, which fetches the latest
+    quotes and headlines and asks the agent for a short summary per stock. ``details`` (that
+    answer): no button. Either way each stock is its own entry, in full (rows wrap), set
+    apart from the next.
+    """
+    if kind == "details":
+        return show_mascot_notification(
+            title, "\n".join(lines), seconds=STOCK_REPORT_SECONDS, wrap=True, items=True,
+        )
+    return show_mascot_notification(
+        title, "\n".join(lines),
+        actions=[(t("desktop_events.stocks.details", language=language), f"run:{DETAILS_COMMAND}:{language}")],
+        seconds=STOCK_REPORT_SECONDS, wrap=True, items=True,
+    )
+
+
+def stock_quote_lines(quotes: Sequence[stocks.Quote]) -> list[str]:
+    return [f"{quote.name} {quote.price:g} {quote.change_percent:+.2f}%" for quote in quotes]
+
+
+def show_watchlist_changed(language: str, added: Sequence[stocks.Stock], removed: Sequence[stocks.Stock]) -> bool:
+    """The bee when the watchlist read from the window changed during the watch."""
+    lines = [t("desktop_events.stocks.added", language=language, name=stock.name) for stock in added]
+    lines += [t("desktop_events.stocks.removed", language=language, name=stock.name) for stock in removed]
+    if not lines:
+        return False
+    return show_mascot_notification(
+        t("desktop_events.stocks.changed_title", language=language), "\n".join(lines), wrap=True, items=True,
+    )
+
+
+SCREEN_RECORDING_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+RECHECK_COMMAND = "stock-recheck"
+PERMISSION_POPUP_SECONDS = 60
+
+
+def show_screen_permission(language: str) -> bool:
+    """Ask for screen recording, without which the stock watch does nothing: 打开设置 opens
+    the Screen Recording settings, 重新检查 restarts the listener, which macOS needs before a
+    new grant applies to it."""
+    return show_mascot_notification(
+        t("desktop_events.stocks.permission_title", language=language),
+        t("desktop_events.stocks.permission_body", language=language),
+        actions=[
+            (t("desktop_events.stocks.open_settings", language=language), SCREEN_RECORDING_SETTINGS_URL),
+            (t("desktop_events.stocks.recheck", language=language), f"run:{RECHECK_COMMAND}:{language}"),
+        ],
+        seconds=PERMISSION_POPUP_SECONDS, wrap=True, items=True,
+    )
+
+
+def restart_listener() -> bool:
+    """Restart the listener's LaunchAgent (``launchctl kickstart -k``); True when launchd took it."""
+    label = task_names()["listener"]
+    return _launchctl("kickstart", "-k", f"{_domain()}/{label}").returncode == 0
+
+
+def show_stock_closed(language: str) -> bool:
+    """The bee when the trading app closes: the watch stopped, with each watched stock's
+    latest price and change today (quotes only, no model). Without a list, or when the quote
+    service fails, just the note that it stopped."""
+    watched = stocks.watch_settings()["stocks"]
+    lines: list[str] = []
+    if watched:
+        try:
+            quotes = stocks.fetch_quotes(stock.symbol for stock in watched)
+            lines = stock_quote_lines([quotes[stock.symbol] for stock in watched if stock.symbol in quotes])
+        except OSError as error:
+            events.log_line(f"stocks: closing quotes failed: {error}")
+    if not lines:
+        lines = [t("desktop_events.stocks.closed_body", language=language)]
+    return show_mascot_notification(
+        t("desktop_events.stocks.closed_title", language=language), "\n".join(lines),
+        wrap=True, items=True,
+    )
+
+
+def show_stock_details_wait(language: str) -> bool:
+    """Shown at once when 详情 is clicked, while the agent writes the latest summary."""
+    return show_mascot_notification(
+        t("desktop_events.stocks.details_wait_title", language=language),
+        t("desktop_events.stocks.details_wait_body", language=language),
+    )
+
 
 OPTIMISE_EVENT = "cpu-optimise"
 OPTIMISE_FORM_SECONDS = 60

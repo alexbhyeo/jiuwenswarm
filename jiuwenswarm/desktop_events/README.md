@@ -41,6 +41,7 @@ run loop）；某些内置事件（目前是 `power-changed` 断电、`cpu-high`
 | `network-changed` | `internet`/`constrained`/`local`/`none` |
 | `theme-set` | `light`/`dark` |
 | `device-added` / `device-removed` | 设备路径或盘符 |
+| `stock-app-opened` / `stock-app-closed` | 语言代码（macOS：同花顺打开/关闭；打开时开始盯自选股，见下文「自选股盯盘」） |
 
 ## 启动与停止监听器
 
@@ -110,6 +111,29 @@ jiuwenswarm-events stop-apps 2328 1954
 # --extra-action LABEL TARGET 再加一个按钮；TARGET 为 event:<事件>[:<参数>] 时点击即触发该事件。
 jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python3 (PID 4821) 21%"
 ```
+
+## 自选股盯盘（macOS，同花顺）
+
+监听器发现 `/Applications/同花顺.app` 启动后，先等待登录（窗口仍是登录界面时每 5 秒再看一次），登录后才触发 `stock-app-opened` 并开始盯盘；退出后停止并弹出各股最新价（登录前退出则什么都不做）。盯盘期间每 5 分钟重新读取窗口，自选股增删会自动更新并弹窗提示（系统监控开关关闭时不会运行）：
+
+1. **找到自选股**：只截取同花顺窗口，用 macOS 自带文字识别在本机读出代码与名称（截图读完即删，
+   不上传）；代码须经腾讯行情核对、且名称也出现在窗口里才算。没找到时用上次保存的列表；
+   都没有时弹出对话框请你输入代码或名称。需在「系统设置 > 隐私与安全性 > 录屏与系统录音」允许监听器的 Python；未允许时不为同花顺做任何事，只弹窗请你授权（「打开设置」「重新检查」）。
+2. **开盘概览**：取行情与每只股票的最新资讯（腾讯），交给 agent 经 Gateway 汇总，蜜蜂弹窗每股一行，
+   「详情」在点击时重新获取最新行情与资讯，由 agent 为每只股票写一两句总结，弹窗完整显示（自动换行），
+   不保存报告文件。也可运行 `jiuwenswarm-events stock-details`。
+3. **异动提醒**：每 5 分钟取一次行情（不调用模型），当日涨跌幅每达到 3% 的整数倍（3%、6%…，涨跌分开、
+   每档每天一次）弹出提醒，「分析」让 agent 根据资讯解释原因。
+
+```bash
+jiuwenswarm-events stocks                     # 查看列表、阈值与间隔
+jiuwenswarm-events stocks set 600519 腾讯控股 BABA   # 手动设定列表（代码或名称）
+jiuwenswarm-events stocks threshold 3         # 提醒阈值（%）
+jiuwenswarm-events stocks interval 5          # 检查间隔（分钟）
+jiuwenswarm-events stocks scan                # 立即从同花顺窗口读一次（只显示，不保存）
+```
+
+股票代码会发送给腾讯行情/资讯接口及模型；截图不离开本机。不提供买卖建议。
 
 ## 钩子与提示词的位置
 

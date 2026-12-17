@@ -33,6 +33,7 @@ class EventTracker:
         self._light: bool | None = None
         self._network: str | None = None
         self._devices: dict[tuple[str, str], float] = {}
+        self._app_running: bool | None = None
 
     def power_source(self, on_battery: bool) -> Fired:
         """Plugged in or not; the first reading only sets the baseline, as Windows repeats it."""
@@ -71,6 +72,14 @@ class EventTracker:
             return []
         self._cpu_warned = True
         return [("cpu-high", str(round(percent)))]
+
+    def watched_app(self, running: bool, argument: str = "") -> Fired:
+        """The watched trading app (stocks.py) running or not. Unlike the theme, the first
+        reading counts: an app already open when the listener starts is watched too."""
+        previous, self._app_running = self._app_running, running
+        if previous == running or (previous is None and not running):
+            return []
+        return [("stock-app-opened" if running else "stock-app-closed", argument)]
 
     def theme(self, light: bool) -> Fired:
         """Light or dark mode as read now; the first reading only sets the baseline."""

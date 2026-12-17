@@ -223,6 +223,10 @@ flowchart TD
 | `lock` / `unlock` | 空 | 会话锁屏/解锁通知 |
 | `network-changed` | `internet`/`constrained`/`local`/`none` | tracker 检测到连通性级别变化 |
 | `device-added` / `device-removed` | 设备路径或盘符 | 设备插拔通知，2 秒内重复的同一设备会被去重 |
+| `stock-app-opened` / `stock-app-closed` | 语言代码 | macOS：CPU 轮询线程每 5 s 顺带检查同花顺进程（`tracker.watched_app`，监听器启动时已在运行也算打开）；打开时启动 `stocks.StockWatcher`（见 5.4） |
+| `stock-summary` | 语言代码 + 行情与资讯 JSON | 盯盘线程找到自选股后触发；agent 只依据给定资讯汇总并运行 `stock-report` |
+| `stock-alert` | 语言代码 + 异动股票的行情与资讯 JSON | 异动提醒弹窗的「分析」按钮触发 |
+| `stock-details` | 语言代码 + 点击时重新获取的行情与资讯 JSON | 开盘概览弹窗的「详情」按钮（`stock-details` 命令）触发 |
 
 ## 4. 关键超时与路径常量
 
@@ -495,6 +499,39 @@ test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample
 ```bash
 open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-demo.html"
 ```
+
+### 5.4 自选股盯盘（`stocks.py`、`stock_ocr.py`，macOS）
+
+设计见同目录 `design-stock-watch.md`（D-20261217-1639-ths-stock-watch）。
+
+- **触发**：`Listener._poll_cpu` 每轮之后调用 `_check_watched_app`：按 `stock_watch.app`（默认
+  `/Applications/同花顺.app`）的 `CFBundleExecutable` 进程名找 pid，再核对可执行文件路径；
+  `tracker.watched_app` 产出打开/关闭；打开时 `_emit` 不立即触发事件，而是启动
+  `StockWatcher` 线程。
+- **等待登录**：`StockWatcher.wait_for_login` 每 5 s 读取窗口，`is_login_screen`（密码登录、短信登录、注册账号、忘记密码等至少两个）为真时继续等待，直到登录后才回调 `_stock_logged_in` 触发 `stock-app-opened`；登录前退出不触发 `stock-app-closed`、也不弹窗。未授权录屏时不做任何事（不触发事件、不用已保存列表）：弹窗请用户授权，「打开设置」打开「录屏与系统录音」，「重新检查」运行 `stock-recheck` 重启监听器（新授权需进程重启后生效）。关闭时弹出各股最新价（只取行情）；盯盘期间每次检查都重新读取窗口，新列表与已保存列表至少一半相同才替换（`accept_rescan`），并弹「自选股已更新」。
+- **找自选股**：`stock_ocr.read_window(pid)` 运行 `assets/stock_ocr.swift`（首次用 `swiftc` 编译到
+  `<root>/run/bin/`）：取该进程最大的屏幕窗口，`screencapture -l` 截取到私有临时文件，Vision 文字识别后
+  立即删除。`stocks.stocks_from_text` 从文字中取候选代码（A 股 6 位、港股 5 位/HKxxxx、美股字母、
+  同花顺指数代码如 1A0001），一次请求腾讯行情，只保留行情名称也出现在窗口文字中的代码，按窗口顺序保存
+  为 `settings.json` 的 `stock_watch.stocks`（`source: screenshot`）。没有结果时用已保存列表，
+  再没有则弹原生对话框（带蜜蜂图标的 `display dialog`，因为蜜蜂面板不能获得键盘焦点）请用户输入，
+  `resolve_entries` 按代码或腾讯名称搜索解析后保存（`source: typed`）。
+- **开盘概览**：取行情与每股最新 5 条资讯（`proxy.finance.qq.com` 个股资讯），`stock-summary` 的参数
+  即这份 JSON；提示词要求 agent 只依据这些资讯、不上网不开浏览器，最后运行一条
+  `stock-report --title … --line …`：弹出每股一行的蜜蜂弹窗（不写文件；旧提示词传的 `--details` 被忽略）。
+- **详情**：开盘概览弹窗的「详情」按钮目标为 `run:stock-details:<语言>`（`mascot_popup.js` 的
+  `RUNNABLE_COMMANDS`），点击即运行 `stock-details`：先弹「正在获取…」，再为已保存列表重新取行情与资讯，
+  触发 `stock-details` 事件；agent 每股写一两句总结并运行 `stock-report --kind details`，该弹窗各行自动换行、
+  按换行后的行数增高，无按钮、不写文件。实测点击到弹窗约 16 s（去掉 Markdown 报告前为 33 s）。
+  `stock-report` 已加入 Gateway 路径的权限白名单。
+- **异动提醒**：每 `interval_minutes`（默认 5）取一次行情，不调用模型；`check_alerts` 在当日涨跌幅达到
+  `threshold_percent`（默认 3）的新整数倍时提醒，涨跌分开、每档每天一次，状态在
+  `<root>/run/desktop-events-stock-alerts.json`（记录阈值，阈值改变即重新计算）。开盘概览之前的涨跌只记入状态、
+  不提醒。弹窗「分析」按钮带上这些股票的行情与资讯触发 `stock-alert`。
+- **实测（2026-12-17，macOS 15.6.1，Gateway 在线）**：未授权录屏时退回已保存列表；授权后从真实同花顺窗口读出
+  阿里巴巴-W、特斯拉、创业板指、同花顺；开盘概览 14–16 s（只依据给定资讯；改用此方式前，agent 自行用浏览器
+  检索需 185 s）；阈值 0.5%、间隔 1 分钟时一分钟内对特斯拉 −0.72%、同花顺 −1.02% 提醒，其后两次检查不重复；
+  「分析」9 s。
 
 ## 6. 经 Gateway 应答（`gateway_route.py`）
 

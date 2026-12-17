@@ -41,6 +41,12 @@ EVENTS: dict[str, str] = {
     "network-changed": "internet, constrained, local or none; on macOS internet or none",
     "device-added": "Windows: a USB device path or a drive such as E:; macOS: USB <name> or /Volumes/<name>",
     "device-removed": "the same as device-added",
+    # The stock watch (stocks.py), macOS: the listener sees the trading app (同花顺) start and stop.
+    "stock-app-opened": "the popup language code: the watched trading app started",
+    "stock-app-closed": "the popup language code: the watched trading app quit",
+    "stock-summary": "the language code, then JSON quotes of the watchlist (name, symbol, price, change_pct, time)",
+    "stock-alert": "the language code, then JSON quotes of the stocks that moved past the alert threshold",
+    "stock-details": "the language code, then JSON quotes and headlines fetched when 详情 was clicked",
 }
 
 _EVENT_NAME = re.compile(r"^[a-z0-9-]+$")

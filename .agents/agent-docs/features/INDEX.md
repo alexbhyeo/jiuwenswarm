@@ -466,6 +466,7 @@ generated: true
 |---|---|---|---|---|
 | [F_20261216_1825_desktop-events-warm-agent](F_20261216_1825_desktop-events-warm-agent.md) | F | 桌面事件常驻 Agent（预热 Runtime 应答事件提示词） | alexbhyeo | 无独立 D：用户在会话中确认方案 A（常驻桌面 Agent + 兜底新进程）后直接实施，无独立 D；设计与验证记录在本文与 desktop_events/ARCHITECTURE.md 第 6 节。 |
 | [F_20261217_1432_desktop-events-via-gateway](F_20261217_1432_desktop-events-via-gateway.md) | F | 桌面事件经 Gateway 应答并退役常驻桌面 Agent | alexbhyeo | D-20261217-1328-desktop-events-via-gateway（非本仓或待定位） |
+| [F_20261217_1702_ths-stock-watch](F_20261217_1702_ths-stock-watch.md) | F | 同花顺自选股盯盘（截图识别自选股、开盘概览、异动提醒） | alexbhyeo | D-20261217-1639-ths-stock-watch（非本仓或待定位） |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 

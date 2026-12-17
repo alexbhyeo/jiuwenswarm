@@ -39,7 +39,7 @@ function pumpEvents(app, seconds) {
   }
 }
 
-const RUNNABLE_COMMANDS = ['optimise'];
+const RUNNABLE_COMMANDS = ['optimise', 'stock-details', 'stock-recheck'];
 
 function splitTarget(target, scheme) {
   const [name, ...rest] = target.slice(scheme.length).split(':');
