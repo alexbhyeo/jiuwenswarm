@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Turning the desktop-events listener on and off, for the web settings switch 系统操控.
+"""Turning the desktop-events listener on and off, for the web settings switch 系统监控 (System monitoring).
 
 On is the listener running now and starting again at sign-in; off is the listener stopped
 and kept from starting at sign-in, so the switch stays true across a restart:
@@ -135,7 +135,7 @@ def set_listener_enabled(enabled: bool) -> bool:
     elif sys.platform == "win32":
         _windows_set(bool(enabled))
     else:
-        raise ListenerControlError("system control needs macOS or Windows")
+        raise ListenerControlError("system monitoring needs macOS or Windows")
     state = "on" if enabled else "off"
     events.log_line(f"listener: turned {state} from the settings switch")
     return listener_running()

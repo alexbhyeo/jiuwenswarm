@@ -136,7 +136,7 @@ def test_system_control_failure_reaches_the_panel(monkeypatch):
     from jiuwenswarm.desktop_events import control
 
     def refuse(enabled):
-        raise control.ListenerControlError("system control needs macOS or Windows")
+        raise control.ListenerControlError("system monitoring needs macOS or Windows")
 
     monkeypatch.setattr(control, "set_listener_enabled", refuse)
     monkeypatch.setattr(handlers, "get_config_raw", lambda: {})

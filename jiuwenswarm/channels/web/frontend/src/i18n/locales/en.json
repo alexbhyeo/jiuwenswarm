@@ -1655,7 +1655,7 @@
       "toolOptimize": "Tool retrieval optimization",
       "designMode": "Design Mode",
       "computerControl": "Computer control",
-      "systemControl": "System control"
+      "systemControl": "System monitoring"
     },
     "taskAsr": {
       "dialogTitle": "Configure speech transcription model",
@@ -1992,9 +1992,9 @@
         }
       },
       "system_control_enabled": {
-        "title": "Enable system control",
+        "title": "Enable system monitoring",
         "description": "Runs the desktop events listener: it notices system events such as unplugging or high CPU use, shows a reminder, and lets the agent act on it, for example to save power or stop apps using too much CPU. It also starts at sign-in. Turning this off stops the listener and keeps it from starting at sign-in.",
-        "unavailableDescription": "System control is available on macOS and Windows only."
+        "unavailableDescription": "System monitoring is available on macOS and Windows only."
       },
       "trajectory_ui_diagnosis_enabled": {
         "title": "Enable trajectory diagnosis",
