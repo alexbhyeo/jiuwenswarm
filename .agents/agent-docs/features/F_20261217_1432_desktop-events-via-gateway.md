@@ -23,13 +23,14 @@ files:
   - tests/unit_tests/desktop_events/test_agent_service.py
 designs:
   - D-20261217-1328-desktop-events-via-gateway
+design_note: 设计按用户要求（2026-12-17）移到模块目录 jiuwenswarm/desktop_events/design.md，不在 designs/ 资产目录，因此索引无法定位该 D。
 ---
 
 # 桌面事件经 Gateway 应答并退役常驻桌面 Agent
 
 ## 关联依据
 
-- 设计：[D-20261217-1328-desktop-events-via-gateway](../designs/active/D-20261217-1328-desktop-events-via-gateway/design.md)
+- 设计：[D-20261217-1328-desktop-events-via-gateway](../../../jiuwenswarm/desktop_events/design.md)
   （2026-12-17 用户批准 D-01～D-07；Q-01 退役桌面 Agent、Q-02 事件会话不必在 Web 侧栏可见、
   Q-03 不由 desktop_events 拉起 Gateway）。
 - 模块文档：[desktop_events/ARCHITECTURE.md 第 6 节](../../../jiuwenswarm/desktop_events/ARCHITECTURE.md)。

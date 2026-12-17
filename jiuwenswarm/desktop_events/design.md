@@ -44,7 +44,7 @@ Suggested reading order:
 - Chapter 5: protocol and flow
 - Chapter 8: acceptance checks
 
-For current behaviour, see sections 2 and 6 of [desktop_events/ARCHITECTURE.md](../../../../../jiuwenswarm/desktop_events/ARCHITECTURE.md), and [F_20261216_1825_desktop-events-warm-agent](../../../features/F_20261216_1825_desktop-events-warm-agent.md).
+For current behaviour, see sections 2 and 6 of [desktop_events/ARCHITECTURE.md](ARCHITECTURE.md), and [F_20261216_1825_desktop-events-warm-agent](../../.agents/agent-docs/features/F_20261216_1825_desktop-events-warm-agent.md).
 
 ## 2. Background, goals and scope
 
@@ -480,9 +480,9 @@ Existing callers checked:
 ## 11. References and handover
 
 - **Related docs:**
-  - [desktop_events/ARCHITECTURE.md](../../../../../jiuwenswarm/desktop_events/ARCHITECTURE.md)
-  - [F_20261216_1825_desktop-events-warm-agent](../../../features/F_20261216_1825_desktop-events-warm-agent.md)
-  - [sdks/PROTOCOL.md](../../../../../sdks/PROTOCOL.md) (the shape of permission-card answers)
+  - [desktop_events/ARCHITECTURE.md](ARCHITECTURE.md)
+  - [F_20261216_1825_desktop-events-warm-agent](../../.agents/agent-docs/features/F_20261216_1825_desktop-events-warm-agent.md)
+  - [sdks/PROTOCOL.md](../../sdks/PROTOCOL.md) (the shape of permission-card answers)
 - **Code references:**
   - `jiuwenswarm/channels/cli/gateway_client.py`
   - `jiuwenswarm/channels/cli/chat.py` (`_build_request`, `_permission_answer_for_card`, and the `permission_interrupt` resume flow)
@@ -490,4 +490,4 @@ Existing callers checked:
   - `agent_gateway/channel_manager/web/web_connect.py`
   - `agent_gateway/enterprise/plane.py`
 - **Handover to development:** Q-01 to Q-03 are decided. Once D-01 to D-07 are reviewed and confirmed, start with I-01.
-- **Implementation record:** [F_20261217_1432_desktop-events-via-gateway](../../../features/F_20261217_1432_desktop-events-via-gateway.md).
+- **Implementation record:** [F_20261217_1432_desktop-events-via-gateway](../../.agents/agent-docs/features/F_20261217_1432_desktop-events-via-gateway.md).

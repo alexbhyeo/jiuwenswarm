@@ -56,7 +56,6 @@ generated: true
 | [jiuwenswarm/agents/harness/team](#module-jiuwenswarm-agents-harness-team) |
 | [jiuwenswarm/agents/harness/team/rails](#module-jiuwenswarm-agents-harness-team-rails) |
 | [jiuwenswarm/agents/swarm](#module-jiuwenswarm-agents-swarm) |
-| [jiuwenswarm/channels/cli](#module-jiuwenswarm-channels-cli) |
 | [jiuwenswarm/channels/desktop](#module-jiuwenswarm-channels-desktop) |
 | [jiuwenswarm/channels/desktop/electron](#module-jiuwenswarm-channels-desktop-electron) |
 | [jiuwenswarm/channels/desktop/office_addins](#module-jiuwenswarm-channels-desktop-office_addins) |
@@ -614,14 +613,6 @@ generated: true
 | [S_01_process-identity](specs/jiuwenswarm/common/S_01_process-identity.md) | S | 受限系统进程身份与 PID 重用校验 | 刘瑜 | — |
 | [S_02_app-role-npc-team](specs/jiuwenswarm/server/runtime/agent_adapter/S_02_app-role-npc-team.md) | S | app_role 的团队 NPC 与轻量咨询契约 | kdgmpw | — |
 | [S_02_colleague-swarmchat](specs/jiuwenswarm/server/runtime/S_02_colleague-swarmchat.md) | S | SwarmChat AI 同事接入契约 | weichenhao | — |
-
-<a id="module-jiuwenswarm-channels-cli"></a>
-
-## jiuwenswarm/channels/cli
-
-| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
-|---|---|---|---|---|
-| [D-20261217-1328-desktop-events-via-gateway](designs/active/D-20261217-1328-desktop-events-via-gateway/design.md) | D | Route desktop events to JiuwenSwarm through the Gateway | alexbhyeo | — |
 
 <a id="module-jiuwenswarm-channels-desktop"></a>
 
@@ -1201,9 +1192,8 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
-| [D-20261217-1328-desktop-events-via-gateway](designs/active/D-20261217-1328-desktop-events-via-gateway/design.md) | D | Route desktop events to JiuwenSwarm through the Gateway | alexbhyeo | — |
 | [F_20261216_1825_desktop-events-warm-agent](features/F_20261216_1825_desktop-events-warm-agent.md) | F | 桌面事件常驻 Agent（预热 Runtime 应答事件提示词） | alexbhyeo | 无独立 D：用户在会话中确认方案 A（常驻桌面 Agent + 兜底新进程）后直接实施，无独立 D；设计与验证记录在本文与 desktop_events/ARCHITECTURE.md 第 6 节。 |
-| [F_20261217_1432_desktop-events-via-gateway](features/F_20261217_1432_desktop-events-via-gateway.md) | F | 桌面事件经 Gateway 应答并退役常驻桌面 Agent | alexbhyeo | [D-20261217-1328-desktop-events-via-gateway](designs/active/D-20261217-1328-desktop-events-via-gateway/design.md) |
+| [F_20261217_1432_desktop-events-via-gateway](features/F_20261217_1432_desktop-events-via-gateway.md) | F | 桌面事件经 Gateway 应答并退役常驻桌面 Agent | alexbhyeo | D-20261217-1328-desktop-events-via-gateway（非本仓或待定位） |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 

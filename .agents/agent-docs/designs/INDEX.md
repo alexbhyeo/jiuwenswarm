@@ -29,12 +29,10 @@ generated: true
 | [jiuwenswarm/agents/harness/ptc](#module-jiuwenswarm-agents-harness-ptc) |
 | [jiuwenswarm/agents/harness/team](#module-jiuwenswarm-agents-harness-team) |
 | [jiuwenswarm/agents/swarm](#module-jiuwenswarm-agents-swarm) |
-| [jiuwenswarm/channels/cli](#module-jiuwenswarm-channels-cli) |
 | [jiuwenswarm/channels/web/frontend](#module-jiuwenswarm-channels-web-frontend) |
 | [jiuwenswarm/channels/web/frontend/src/features/settings](#module-jiuwenswarm-channels-web-frontend-src-features-settings) |
 | [jiuwenswarm/common](#module-jiuwenswarm-common) |
 | [jiuwenswarm/common/config_panel](#module-jiuwenswarm-common-config_panel) |
-| [jiuwenswarm/desktop_events](#module-jiuwenswarm-desktop_events) |
 | [jiuwenswarm/extensions/app_market](#module-jiuwenswarm-extensions-app_market) |
 | [jiuwenswarm/extensions/runtime_management_extension](#module-jiuwenswarm-extensions-runtime_management_extension) |
 | [jiuwenswarm/extensions/video_duplex](#module-jiuwenswarm-extensions-video_duplex) |
@@ -201,16 +199,6 @@ generated: true
 |---|---|---|---|---|---|
 | [D-20261120-1701-swarmchat-auto-reply](proposals/D-20261120-1701-swarmchat-auto-reply/design.md) | SwarmChat 群成员自动判断是否回复设计方案 | draft | weichenhao | messaging | 2026-11-24 |
 
-<a id="module-jiuwenswarm-channels-cli"></a>
-
-## jiuwenswarm/channels/cli
-
-### 开发中 (active)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261217-1328-desktop-events-via-gateway](active/D-20261217-1328-desktop-events-via-gateway/design.md) | Route desktop events to JiuwenSwarm through the Gateway | in-development | alexbhyeo | messaging | 2026-12-17 |
-
 <a id="module-jiuwenswarm-channels-web-frontend"></a>
 
 ## jiuwenswarm/channels/web/frontend
@@ -273,16 +261,6 @@ generated: true
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261111-1722-team-goal-config](active/D-20261111-1722-team-goal-config/design.md) | Swarm 团队 Goal 配置接入方案 | in-development | alan_cheng | harness | 2026-11-11 |
-
-<a id="module-jiuwenswarm-desktop_events"></a>
-
-## jiuwenswarm/desktop_events
-
-### 开发中 (active)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261217-1328-desktop-events-via-gateway](active/D-20261217-1328-desktop-events-via-gateway/design.md) | Route desktop events to JiuwenSwarm through the Gateway | in-development | alexbhyeo | messaging | 2026-12-17 |
 
 <a id="module-jiuwenswarm-extensions-app_market"></a>
 
