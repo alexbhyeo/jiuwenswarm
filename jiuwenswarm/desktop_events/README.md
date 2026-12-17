@@ -114,7 +114,7 @@ jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python
 
 ## 自选股盯盘（macOS，同花顺）
 
-监听器发现 `/Applications/同花顺.app` 启动后，先等待登录（窗口仍是登录界面时每 5 秒再看一次），登录后才触发 `stock-app-opened` 并开始盯盘；退出后停止并弹出各股最新价（登录前退出则什么都不做）。盯盘期间每 5 分钟重新读取窗口，自选股增删会自动更新并弹窗提示（系统监控开关关闭时不会运行）：
+监听器发现 `/Applications/同花顺.app` 启动后，先等待登录（窗口仍是登录界面时每 5 秒再看一次），登录后才触发 `stock-app-opened` 并开始盯盘；退出后停止并弹出各股最新价（登录前退出则什么都不做）。盯盘期间每 30 秒重新读取窗口（`stocks rescan <秒>` 可改，最短 10 秒），自选股增删会自动更新并弹窗提示（系统监控开关关闭时不会运行）：
 
 1. **找到自选股**：只截取同花顺窗口，用 macOS 自带文字识别在本机读出代码与名称（截图读完即删，
    不上传）；代码须经腾讯行情核对、且名称也出现在窗口里才算。没找到时用上次保存的列表；
@@ -129,7 +129,8 @@ jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python
 jiuwenswarm-events stocks                     # 查看列表、阈值与间隔
 jiuwenswarm-events stocks set 600519 腾讯控股 BABA   # 手动设定列表（代码或名称）
 jiuwenswarm-events stocks threshold 3         # 提醒阈值（%）
-jiuwenswarm-events stocks interval 5          # 检查间隔（分钟）
+jiuwenswarm-events stocks interval 5          # 行情检查间隔（分钟）
+jiuwenswarm-events stocks rescan 30           # 重新读取窗口的间隔（秒，最短 10）
 jiuwenswarm-events stocks scan                # 立即从同花顺窗口读一次（只显示，不保存）
 ```
 

@@ -246,7 +246,7 @@ def test_run_fires_the_summary_and_then_watches(data_root: Path, monkeypatch) ->
     assert rows[0]["change_pct"] == -0.13 and rows[0]["price"] == 1512.0
     assert rows[0]["news"] == [{"title": "i茅台：1月1日上线用户权益体系", "time": "2026-12-17 15:18:54", "source": "今日酒价"}]
     assert rows[1]["news"] == []
-    assert 300 in waits  # the 5-minute interval
+    assert 30 in waits  # the window is read every 30 seconds
     assert events.prompt_path("stock-summary").exists()
 
 
@@ -553,3 +553,35 @@ def test_recheck_restarts_the_listener(monkeypatch, capsys) -> None:
     monkeypatch.setattr(macos, "_launchctl", lambda *args: calls.append(args) or macos.subprocess.CompletedProcess(args, 0, "", ""))
     assert cli.main(["stock-recheck", "zh"]) == 0
     assert calls[0][:2] == ("kickstart", "-k") and calls[0][2].endswith(macos.task_names()["listener"])
+
+
+
+def test_the_window_is_read_every_30_seconds_and_prices_every_5_minutes(data_root: Path, monkeypatch) -> None:
+    assert stocks.watch_settings()["rescan_seconds"] == 30
+    clock = [0.0]
+    monkeypatch.setattr(stocks.time, "monotonic", lambda: clock[0])
+    watcher, _ = _watcher(Window(stock_ocr.WindowText(lines=["600519 贵州茅台"], permission=True)))
+    reads, prices = [], []
+    monkeypatch.setattr(watcher, "find_watchlist", lambda: [stocks.Stock("sh600519", "贵州茅台")])
+    monkeypatch.setattr(watcher, "rescan", lambda: reads.append(clock[0]))
+    monkeypatch.setattr(watcher, "check_prices", lambda: prices.append(clock[0]))
+    waits = []
+
+    def wait(seconds):
+        waits.append(seconds)
+        clock[0] += seconds
+        return clock[0] > 600  # ten minutes
+
+    monkeypatch.setattr(watcher.stopped, "wait", wait)
+    monkeypatch.setattr(watcher.stopped, "is_set", lambda: False)
+    watcher.run()
+    assert set(waits) == {30}
+    assert len(reads) == 20  # every 30 s for ten minutes
+    assert prices == [300.0, 600.0]  # every 5 minutes
+
+
+def test_rescan_setting_and_command(data_root: Path, capsys) -> None:
+    assert cli.main(["stocks", "rescan", "45"]) == 0
+    assert "Window read again every 45 seconds" in capsys.readouterr().out
+    assert cli.main(["stocks", "rescan", "5"]) == 2  # under the 10-second floor
+    assert cli.main(["stocks", "rescan"]) == 2

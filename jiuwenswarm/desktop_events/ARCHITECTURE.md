@@ -508,7 +508,7 @@ open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-d
   `/Applications/同花顺.app`）的 `CFBundleExecutable` 进程名找 pid，再核对可执行文件路径；
   `tracker.watched_app` 产出打开/关闭；打开时 `_emit` 不立即触发事件，而是启动
   `StockWatcher` 线程。
-- **等待登录**：`StockWatcher.wait_for_login` 每 5 s 读取窗口，`is_login_screen`（密码登录、短信登录、注册账号、忘记密码等至少两个）为真时继续等待，直到登录后才回调 `_stock_logged_in` 触发 `stock-app-opened`；登录前退出不触发 `stock-app-closed`、也不弹窗。未授权录屏时不做任何事（不触发事件、不用已保存列表）：弹窗请用户授权，「打开设置」打开「录屏与系统录音」，「重新检查」运行 `stock-recheck` 重启监听器（新授权需进程重启后生效）。关闭时弹出各股最新价（只取行情）；盯盘期间每次检查都重新读取窗口，新列表与已保存列表至少一半相同才替换（`accept_rescan`），并弹「自选股已更新」。
+- **等待登录**：`StockWatcher.wait_for_login` 每 5 s 读取窗口，`is_login_screen`（密码登录、短信登录、注册账号、忘记密码等至少两个）为真时继续等待，直到登录后才回调 `_stock_logged_in` 触发 `stock-app-opened`；登录前退出不触发 `stock-app-closed`、也不弹窗。未授权录屏时不做任何事（不触发事件、不用已保存列表）：弹窗请用户授权，「打开设置」打开「录屏与系统录音」，「重新检查」运行 `stock-recheck` 重启监听器（新授权需进程重启后生效）。关闭时弹出各股最新价（只取行情）；盯盘期间每 `rescan_seconds`（默认 30 s，最短 10 s）重新读取窗口，行情仍每 `interval_minutes` 检查一次，新列表与已保存列表至少一半相同才替换（`accept_rescan`），并弹「自选股已更新」。
 - **找自选股**：`stock_ocr.read_window(pid)` 运行 `assets/stock_ocr.swift`（首次用 `swiftc` 编译到
   `<root>/run/bin/`）：取该进程最大的屏幕窗口，`screencapture -l` 截取到私有临时文件，Vision 文字识别后
   立即删除。`stocks.stocks_from_text` 从文字中取候选代码（A 股 6 位、港股 5 位/HKxxxx、美股字母、

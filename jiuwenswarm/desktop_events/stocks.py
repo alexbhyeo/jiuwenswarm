@@ -13,8 +13,9 @@ listener fire ``stock-app-opened``, and then:
 2. fetches quotes and headlines and fires ``stock-summary`` with them: the agent shows a bee
    popup, one line per stock (``stock-report``), whose 详情 asks for the latest summary again
    (``stock-details``);
-3. every ``interval_minutes`` (default 5) reads the window again (a stock added or removed in
-   the app updates the list, see ``accept_rescan``) and fetches quotes, with no model call, and pops
+3. every ``rescan_seconds`` (default 30) reads the window again (a stock added or removed in
+   the app updates the list, see ``accept_rescan``); every ``interval_minutes`` (default 5)
+   fetches quotes, with no model call, and pops
    an alert when a stock's change today reaches each multiple of ``threshold_percent``
    (default 3%), up or down, once per level per day; 分析 asks the agent why
    (``stock-alert``);
@@ -44,6 +45,8 @@ from jiuwenswarm.desktop_events import events
 DEFAULT_APP = "/Applications/同花顺.app"
 DEFAULT_THRESHOLD_PERCENT = 3.0
 DEFAULT_INTERVAL_MINUTES = 5
+DEFAULT_RESCAN_SECONDS = 30
+MIN_RESCAN_SECONDS = 10
 QUOTE_URL = "https://qt.gtimg.cn/q="
 SEARCH_URL = "https://smartbox.gtimg.cn/s3/?v=2&t=all&q="
 NEWS_URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/news/info/search?page=1&type=2&n={count}&symbol={symbol}"
@@ -304,6 +307,10 @@ def watch_settings() -> dict:
         interval = int(raw.get("interval_minutes", DEFAULT_INTERVAL_MINUTES))
     except (TypeError, ValueError):
         interval = DEFAULT_INTERVAL_MINUTES
+    try:
+        rescan = int(raw.get("rescan_seconds", DEFAULT_RESCAN_SECONDS))
+    except (TypeError, ValueError):
+        rescan = DEFAULT_RESCAN_SECONDS
     stocks = [
         Stock(str(item["symbol"]), str(item.get("name", "")))
         for item in raw.get("stocks", []) if isinstance(item, dict) and item.get("symbol")
@@ -312,6 +319,7 @@ def watch_settings() -> dict:
         "app": str(raw.get("app") or DEFAULT_APP),
         "threshold_percent": threshold if threshold > 0 else DEFAULT_THRESHOLD_PERCENT,
         "interval_minutes": max(1, interval),
+        "rescan_seconds": max(MIN_RESCAN_SECONDS, rescan),
         "stocks": stocks,
         "source": raw.get("source"),
         "updated": raw.get("updated"),
@@ -338,6 +346,14 @@ def set_threshold(percent: float) -> float:
         raise ValueError("the threshold must be above 0")
     _save(threshold_percent=percent)
     return percent
+
+
+def set_rescan(seconds: int) -> int:
+    """How often the window is read again during the watch (``rescan_seconds``)."""
+    if seconds < MIN_RESCAN_SECONDS:
+        raise ValueError(f"the window can be read every {MIN_RESCAN_SECONDS} seconds at most")
+    _save(rescan_seconds=seconds)
+    return seconds
 
 
 def set_interval(minutes: int) -> int:
@@ -663,11 +679,18 @@ class StockWatcher:
             self.changed(self.language, added, removed)
         return True
 
-    def check_once(self) -> list[Alert]:
+    def _rescan_logged(self) -> None:
         try:
             self.rescan()
-        except Exception as error:  # noqa: BLE001 - a failed read must not stop the price check
+        except Exception as error:  # noqa: BLE001 - a failed read must not stop the watch
             events.log_line(f"stocks: could not read the window again: {error}")
+
+    def check_once(self) -> list[Alert]:
+        """Read the window again, then check prices (``check_prices``)."""
+        self._rescan_logged()
+        return self.check_prices()
+
+    def check_prices(self) -> list[Alert]:
         settings = watch_settings()
         quotes = self.fetch(stock.symbol for stock in self.stocks)
         state = _load_state()
@@ -702,9 +725,16 @@ class StockWatcher:
         state = _load_state()
         check_alerts(ordered, watch_settings()["threshold_percent"], state)
         _store_state(state)
-        while not self.stopped.wait(watch_settings()["interval_minutes"] * 60):
+        # Two clocks: the window is read every rescan_seconds (default 30), prices are
+        # checked every interval_minutes (default 5).
+        next_prices = time.monotonic() + watch_settings()["interval_minutes"] * 60
+        while not self.stopped.wait(watch_settings()["rescan_seconds"]):
+            self._rescan_logged()
+            if time.monotonic() < next_prices:
+                continue
+            next_prices = time.monotonic() + watch_settings()["interval_minutes"] * 60
             try:
-                self.check_once()
+                self.check_prices()
             except OSError as error:
                 events.log_line(f"stocks: quotes failed, retrying next time: {error}")
         events.log_line("stocks: watch stopped")

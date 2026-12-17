@@ -173,8 +173,9 @@ def _cmd_stocks(args: argparse.Namespace) -> int:
     """Show or change the stock watch: the list, the alert threshold and the interval."""
     from jiuwenswarm.desktop_events import stocks
 
-    if args.action in ("set", "threshold", "interval") and not args.values:
-        need = {"set": "codes or names", "threshold": "a percent, e.g. 3", "interval": "minutes, e.g. 5"}
+    if args.action in ("set", "threshold", "interval", "rescan") and not args.values:
+        need = {"set": "codes or names", "threshold": "a percent, e.g. 3", "interval": "minutes, e.g. 5",
+                "rescan": "seconds, e.g. 30"}
         print(f"stocks {args.action}: give {need[args.action]}", file=sys.stderr)
         return 2
     try:
@@ -190,6 +191,8 @@ def _cmd_stocks(args: argparse.Namespace) -> int:
             stocks.set_threshold(float(args.values[0]))
         elif args.action == "interval":
             stocks.set_interval(int(args.values[0]))
+        elif args.action == "rescan":
+            stocks.set_rescan(int(args.values[0]))
         elif args.action == "scan":
             return _scan_stocks(args)
     except ValueError as error:
@@ -202,6 +205,7 @@ def _cmd_stocks(args: argparse.Namespace) -> int:
     print(f"App: {settings['app']}")
     print(f"Alert at: {settings['threshold_percent']:g}% (each multiple, once a day), every "
           f"{settings['interval_minutes']} minute(s)")
+    print(f"Window read again every {settings['rescan_seconds']} seconds")
     source = f" ({settings['source']}, {settings['updated']})" if settings["source"] else ""
     print(f"Watchlist{source}:")
     for stock in settings["stocks"]:
@@ -490,8 +494,10 @@ def build_parser() -> argparse.ArgumentParser:
         "stocks", help="The stock watch (macOS, 同花顺): show it, set the list, the alert threshold or the interval.",
     )
     stocks_parser.add_argument("action", nargs="?", default="show",
-                               choices=["show", "set", "threshold", "interval", "scan"])
-    stocks_parser.add_argument("values", nargs="*", help="set: codes or names; threshold: percent; interval: minutes.")
+                               choices=["show", "set", "threshold", "interval", "rescan", "scan"])
+    stocks_parser.add_argument(
+        "values", nargs="*", help="set: codes or names; threshold: percent; interval: minutes; rescan: seconds.",
+    )
     stocks_parser.add_argument("--image", help="scan: read this image instead of the app's window.")
     stocks_parser.set_defaults(handler=_cmd_stocks)
 
