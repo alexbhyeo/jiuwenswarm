@@ -114,3 +114,43 @@ def test_panel_defaults_to_off(monkeypatch, flag, update, raw_factory, expected)
 def test_switch_reload_is_ui_only(flag):
     changes = ConfigChangeSet(env_updates={}, yaml_updated=[flag])
     assert changes.reload_scopes == {"web_ui"}
+
+
+def test_system_control_switch_turns_the_listener_on_and_off(monkeypatch):
+    from jiuwenswarm.common.config_panel import config_set_handlers as handlers
+    from jiuwenswarm.desktop_events import control
+
+    calls = []
+    monkeypatch.setattr(control, "set_listener_enabled", lambda enabled: calls.append(enabled) or enabled)
+    monkeypatch.setattr(handlers, "get_config_raw", lambda: {})
+    for value, expected in (("true", True), (False, False)):
+        result = handlers.apply_config_payload({"system_control_enabled": value})
+        assert "system_control_enabled" in result.yaml_updated
+    assert calls == [True, False]
+    assert ConfigChangeSet(env_updates={}, yaml_updated=["system_control_enabled"]).reload_scopes == {"web_ui"}
+
+
+def test_system_control_failure_reaches_the_panel(monkeypatch):
+    from jiuwenswarm.common.config_panel import config_set_handlers as handlers
+    from jiuwenswarm.common.config_panel.models_handlers import ConfigPanelBadRequest
+    from jiuwenswarm.desktop_events import control
+
+    def refuse(enabled):
+        raise control.ListenerControlError("system control needs macOS or Windows")
+
+    monkeypatch.setattr(control, "set_listener_enabled", refuse)
+    monkeypatch.setattr(handlers, "get_config_raw", lambda: {})
+    with pytest.raises(ConfigPanelBadRequest, match="macOS or Windows"):
+        handlers.apply_config_payload({"system_control_enabled": "true"})
+
+
+@pytest.mark.parametrize(("running", "expected"), [(True, "true"), (False, "false")])
+def test_panel_reports_whether_the_listener_runs(monkeypatch, running, expected):
+    from jiuwenswarm.desktop_events import control
+
+    monkeypatch.setattr(config_service, "_read_raw_config", lambda: {})
+    monkeypatch.setattr(control, "listener_running", lambda: running)
+    monkeypatch.setattr(control.sys, "platform", "darwin")
+    panel = config_service.get_panel()
+    assert panel["system_control_enabled"] == expected
+    assert panel["system_control_available"] == "true"

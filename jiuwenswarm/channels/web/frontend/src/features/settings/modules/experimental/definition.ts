@@ -150,6 +150,21 @@ export const experimentalModule: SettingsModuleDefinition = {
       ],
     },
     {
+      id: 'system-control',
+      titleKey: 'settingsPanel.experimental.systemControl',
+      items: [
+        {
+          id: 'system-control-enabled',
+          component: 'switch',
+          key: 'system_control_enabled',
+          availableWhen: 'system_control_available',
+          // The listener starts or stops before the save returns; show the real result.
+          optimistic: false,
+          errorDisplay: 'toast',
+        },
+      ],
+    },
+    {
       id: 'design-mode',
       titleKey: 'settingsPanel.experimental.designMode',
       items: [

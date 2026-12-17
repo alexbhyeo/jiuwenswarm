@@ -408,12 +408,25 @@ CONFIG_SET_ENV_MAP = {
     "role_type": "ROLE_TYPE",
     "prompt_hint": "PROMPT_HINT",
 }
+def _set_system_control(enabled: bool) -> None:
+    """Turn the desktop-events listener on or off; a failure goes back to the panel."""
+    from jiuwenswarm.desktop_events.control import ListenerControlError, set_listener_enabled
+
+    try:
+        set_listener_enabled(enabled)
+    except ListenerControlError as error:
+        raise ConfigPanelBadRequest(str(error)) from error
+
+
 # 配置项键名列表，用于日志等说明
 CONFIG_KEYS = tuple(CONFIG_SET_ENV_MAP.keys())
 
 # 来自 config.yaml 的配置项（前端 param 名 -> config.yaml 路径）
 CONFIG_YAML_KEYS = frozenset({
     "context_engine_enabled",
+    # Not stored in config.yaml: turns the desktop-events listener on or off (see
+    # desktop_events.control); config.get reports whether it runs.
+    "system_control_enabled",
     "kv_cache_affinity_enabled",
     "permissions_enabled",
     "memory_forbidden_enabled",
@@ -471,6 +484,7 @@ WEB_UI_YAML_KEYS = frozenset({
     "task_full_duplex_enabled",
     "team_organization_ui_enabled",
     "comfyui_workflow_enabled",
+    "system_control_enabled",
     "setup_guide_enabled",
     "design_generation_video_gen",
     "design_generation_visual_gen",
@@ -1860,6 +1874,8 @@ def apply_config_payload(
                 update_team_organization_ui_in_config(parsed)
             elif param_key == "comfyui_workflow_enabled":
                 update_comfyui_workflow_enabled_in_config(parsed)
+            elif param_key == "system_control_enabled":
+                _set_system_control(parsed)
             elif param_key == "task_asr_enabled":
                 update_task_asr_in_config(parsed)
             elif param_key == "topic_recommendation_enabled":
@@ -2107,6 +2123,10 @@ async def config_get_handler(
         payload["comfyui_workflow_enabled"] = (
             "true" if experimental_cfg.get("comfyui_workflow_enabled", False) else "false"
         )
+        from jiuwenswarm.desktop_events.control import available_text, listener_running_text
+
+        payload["system_control_enabled"] = listener_running_text()
+        payload["system_control_available"] = available_text()
         payload["progressive_tool_optimize"] = (
             "true" if raw.get("progressive_tool_optimize", False) else "false"
         )
@@ -2186,6 +2206,8 @@ async def config_get_handler(
         payload.setdefault("team_message_delivery_enabled", "false")
         payload.setdefault("team_organization_ui_enabled", "false")
         payload.setdefault("comfyui_workflow_enabled", "false")
+        payload.setdefault("system_control_enabled", "false")
+        payload.setdefault("system_control_available", "false")
         payload.setdefault("progressive_tool_optimize", "false")
         payload.setdefault("task_asr_enabled", "false")
         for key, (_, value_type, default) in {

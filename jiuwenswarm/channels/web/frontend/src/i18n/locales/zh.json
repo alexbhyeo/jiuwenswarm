@@ -1654,7 +1654,8 @@
       "multiModelCollaboration": "多模型协同",
       "toolOptimize": "工具检索优化",
       "designMode": "设计模式",
-      "computerControl": "电脑操控"
+      "computerControl": "电脑操控",
+      "systemControl": "系统操控"
     },
     "taskAsr": {
       "dialogTitle": "配置语音转写模型",
@@ -1989,6 +1990,11 @@
           "backend_missing": "未找到可用的电脑操作驱动。",
           "unsupported_platform": "当前操作系统或版本不支持电脑操控。"
         }
+      },
+      "system_control_enabled": {
+        "title": "启用系统操控",
+        "description": "开启后运行桌面事件监听器：感知断电、CPU 占用过高等系统事件，弹出提醒并可让智能体执行省电、结束占用过高的应用等操作；登录后自动运行。关闭后停止监听器，登录时也不再启动。",
+        "unavailableDescription": "系统操控仅支持 macOS 和 Windows。"
       },
       "trajectory_ui_diagnosis_enabled": {
         "title": "启用轨迹诊断",
