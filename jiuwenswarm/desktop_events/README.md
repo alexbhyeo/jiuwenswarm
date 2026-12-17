@@ -6,12 +6,15 @@
 1. **用户自己的钩子脚本**（`hooks/<event>.d/` 下任意可执行文件，按文件名顺序运行，
    参数和环境变量里都带着事件的 `{{argument}}`）；
 2. **一次 JiuwenSwarm headless 对话**（把 `agent-events/<event>.md` 这份提示词模板里的
-   `{{argument}}` 换成真实值后交给常驻的**桌面 Agent** 跑一轮；它不在时另起
-   `jiuwenswarm-process`。答案写进日志）。
+   `{{argument}}` 换成真实值后，像 Web 前端一样经本机 **Gateway** 交给 AgentServer 跑一轮；
+   Gateway 不在时另起 `jiuwenswarm-process`。答案写进日志）。
 
-macOS 上 `install` 会同时注册桌面 Agent（LaunchAgent `com.jiuwenswarm.desktop-events.agent`）：
-它在登录时启动一个预热好的 JiuwenSwarm Runtime 常驻等待，事件到来时省去每次启动 Runtime 与
-构建 agent 的时间（实测「省电模式」「停止」约 7–9 s，原先 12–28 s），常驻内存约 270 MB。
+Gateway 随桌面应用或 `make start` 运行，desktop_events 自动找到它（`GATEWAY_PORT`，默认 19001，
+以及桌面应用的备用端口），用 AgentServer 已预热的 Runtime 应答，不再常驻自己的 Runtime
+（实测「省电模式」约 8–9 s；Gateway 不在时新进程约 11–12 s）。开启了 Gateway 权限时，
+只自动放行本工具自己的命令（`brightness`、`stop-apps`、`optimise`、`notify`），其余一律拒绝。
+早先版本的常驻桌面 Agent（`com.jiuwenswarm.desktop-events.agent`）已退役，再次 `install`
+时自动卸载并删除。
 
 两条路径互不依赖，事件触发时都会尝试，各自失败不影响另一条，也不影响监听器本身。
 
@@ -89,10 +92,9 @@ jiuwenswarm-events fire power-changed battery
 jiuwenswarm-events language
 jiuwenswarm-events language CN
 
-# 桌面 Agent（macOS）：查看状态；改了模型或配置后重启；停止后事件回到每次新建进程。
-jiuwenswarm-events agent
-jiuwenswarm-events agent restart
-jiuwenswarm-events agent stop
+# 事件提示词走哪条路：auto（默认，Gateway 在就走 Gateway，否则新建进程）、gateway（只走 Gateway）、local（总是新建进程）。
+jiuwenswarm-events route
+jiuwenswarm-events route gateway
 
 # 查看、调暗或恢复屏幕亮度（macOS）。--dim 会记住原亮度，插上电源时监听器自动恢复。
 jiuwenswarm-events brightness

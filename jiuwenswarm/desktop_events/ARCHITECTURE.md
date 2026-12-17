@@ -1,12 +1,13 @@
 # desktop_events 架构与事件流程
 
 本文档只描述本目录（`jiuwenswarm/desktop_events/`）当前代码的真实行为：一个操作系统事件
-如何被接收、去重、触发，直至交给 JiuwenSwarm 执行一次无头（headless）对话——优先交给
-常驻的桌面 Agent（`agent_service.py`，保持一个已预热的 Runtime，见第 6 节），它不在时才
-另起一个 `jiuwenswarm-process`。对应 Omarchy 的 `omarchy-hook` / `omarchy-agent-event`。
+如何被接收、去重、触发，直至交给 JiuwenSwarm 执行一次无头（headless）对话——像 Web 前端
+一样经本机 Gateway 交给 AgentServer（`gateway_route.py`，见第 6 节），Gateway 不在时才另起
+一个 `jiuwenswarm-process`。对应 Omarchy 的 `omarchy-hook` / `omarchy-agent-event`。
+方案见设计 `D-20261217-1328-desktop-events-via-gateway`（原常驻桌面 Agent 已退役）。
 
 涉及文件：`cli.py`（入口）、`events.py`（触发核心）、`tracker.py`（去重决策）、
-`agent_service.py`（常驻桌面 Agent）、`registry.py`（第三方事件源注册协议）、
+`gateway_route.py`（经 Gateway 应答）、`registry.py`（第三方事件源注册协议）、
 `windows.py` / `macos.py`（各平台监听与系统注册）、`__main__.py`（`python -m` 入口）。
 
 开发者接入事件的完整步骤见同目录的 `desktop_events_protocol.pdf`。该 PDF 由 `scripts/build_desktop_events_protocol_pdf.py` 生成，修改文字后重新生成，不直接编辑 PDF。
@@ -53,8 +54,9 @@ flowchart TB
         RunAgent["run_agent()：run-agent 助手进程（轻量，约 0.05 s 启动）<br/>不跑模型，只负责交付、等待、写答案日志"]
     end
 
-    DeskAgent["常驻桌面 Agent (agent_service.py)<br/>LaunchAgent: ...desktop-events.agent<br/>一个预热的 Runtime，Unix socket 收 prompt<br/>逐个执行，每个 prompt 一个新 Session"]
-    Agent["jiuwenswarm-process<br/>(兜底：桌面 Agent 不在时，每次新建 Runtime)"]
+    GW["本机 Gateway（桌面应用 / make start）<br/>ws://127.0.0.1:&lt;GATEWAY_PORT&gt;/tui<br/>每个 prompt 一个新 Session：desktop-events-&lt;event&gt;-…"]
+    AS["AgentServer<br/>共用、已预热的 Runtime"]
+    Agent["jiuwenswarm-process<br/>(兜底：Gateway 不在时，每次新建 Runtime)"]
     Log["<root>/logs/desktop_events/events.log<br/>与 &lt;event&gt;-&lt;时间戳&gt;-&lt;pid&gt;.log"]
     CLIFire["jiuwenswarm-events fire &lt;event&gt; [argument]<br/>(cli.py，例如字体/更新命令自行调用)"]
 
@@ -73,8 +75,9 @@ flowchart TB
     Fire --> Prompt
     Prompt -- "存在非空 prompt 且找到 agent" --> StartAgent
     StartAgent -- "子进程: ... run-agent &lt;event&gt; &lt;argument&gt; --log ..." --> RunAgent
-    RunAgent -- "1. 常规：ask_agent() 经 &lt;root&gt;/run/desktop-events-agent.sock<br/>交付 prompt 并等待答案（模型在这里跑）" --> DeskAgent
-    RunAgent -. "2. 仅当桌面 Agent 无人监听：<br/>新建 jiuwenswarm-process（启动整个 Runtime）" .-> Agent
+    RunAgent -- "1. 常规：ask_gateway() 发 chat.send，读事件帧，<br/>按白名单代答权限卡片" --> GW
+    GW --> AS
+    RunAgent -. "2. 仅当 Gateway 不在（route auto）：<br/>新建 jiuwenswarm-process（启动整个 Runtime）" .-> Agent
     Hooks --> Log
     RunAgent --> Log
 ```
@@ -92,24 +95,24 @@ flowchart TB
 - 监听器调用 `self.spawn`（默认 `events.fire_in_background`），即"再 fork 一个子进程去跑
   `fire`"，不是在消息循环线程里直接跑钩子——这样一个很慢的钩子脚本不会卡住窗口消息泵，
   也不会卡住电源广播等系统期望快速返回的回调。
-- **模型只在桌面 Agent（或兜底的 `jiuwenswarm-process`）里运行。** `start_agent` 与
-  `run-agent` 助手都不加载 Runtime、不调用模型：前者决定要不要跑并立即返回，后者只把
-  prompt 交给桌面 Agent、等答案、写日志，并在桌面 Agent 不在时负责兜底（见第 6 节）。
+- **模型只在 AgentServer（经 Gateway）或兜底的 `jiuwenswarm-process` 里运行。** `start_agent`
+  与 `run-agent` 助手都不加载 Runtime、不调用模型：前者决定要不要跑并立即返回，后者只把
+  prompt 交给 Gateway、等答案、写日志，并在 Gateway 不在时负责兜底（见第 6 节）。
 
 ### 1.1 进程一览
 
 | 进程 | 生命周期 | 由谁启动 | 做什么 | 调用模型 |
 | --- | --- | --- | --- | --- |
 | 监听器 `listen` | 常驻 | LaunchAgent `...listener`（登录时） | 把系统信号变成事件；弹出内置提示（蜜蜂弹窗）；插电恢复亮度 | 否 |
-| 桌面 Agent `agent-serve` | 常驻（约 270 MB） | LaunchAgent `...agent`（登录时） | 持有一个预热的 Runtime，逐个回答 prompt，每个 prompt 一个新 Session | **是** |
 | `fire` 进程 | 每个事件，几秒 | 监听器 / 弹窗按钮 / CLI | 记录事件、按序运行钩子、调用 `start_agent` | 否 |
-| `run-agent` 助手 | 每个 prompt，等到答案为止 | `start_agent` | 交付 prompt 给桌面 Agent、等待、写答案日志；无人监听时兜底 | 否 |
+| `run-agent` 助手 | 每个 prompt，等到答案为止 | `start_agent` | 经 Gateway `/tui` 交付 prompt、代答权限卡片、写答案日志；Gateway 不在时兜底 | 否 |
+| Gateway + AgentServer | 随桌面应用 / `make start` | 用户 | 与 Web 前端、CLI 共用；每个 prompt 一个新 Session | **是**（AgentServer） |
 | `jiuwenswarm-process` | 每个 prompt（仅兜底） | `run-agent` 助手 | 新建整个 Runtime 跑一次 prompt 后退出 | **是** |
 | 蜜蜂弹窗 `mascot_popup.js` | 每个弹窗，最长 20/60 s | 监听器 / `notify` 命令 / 「优化」按钮 | 显示卡片或表单；按钮打开应用、触发事件或运行命令 | 否 |
 
-### 1.2 一次按钮事件的时序（桌面 Agent 在线）
+### 1.2 一次按钮事件的时序（Gateway 在线）
 
-以「优化」表单里按「停止」为例（2026-12-16 实测：点击到完成 8 s，其中模型约 6.6 s）：
+以「优化」表单里按「停止」为例（2026-12-17 实测：触发到完成 12 s，含两次模型调用）：
 
 ```mermaid
 sequenceDiagram
@@ -118,26 +121,28 @@ sequenceDiagram
     participant P as 蜜蜂弹窗<br/>mascot_popup.js
     participant F as fire 进程
     participant H as run-agent 助手
-    participant A as 桌面 Agent<br/>（预热 Runtime）
-    participant M as 模型
+    participant G as Gateway /tui
+    participant A as AgentServer
 
     U->>P: 勾选应用，点击「停止」
     P->>F: python -m ... fire cpu-optimise "zh 9023 9024"
     F->>F: 记录 events.log，运行 hooks/cpu-optimise.d/（若有）
     F->>H: start_agent()：spawn run-agent（F 随即退出）
-    H->>A: socket：{"prompt": ..., "timeout": 240}
-    Note over A: 排队（一次一个），新建 Session
-    A->>M: prompt
-    M-->>A: 调用工具：jiuwenswarm-events stop-apps 9023 9024
-    A->>A: stop-apps 复核安全并停止应用
-    M-->>A: 调用工具：jiuwenswarm-events notify ...（蜜蜂汇报弹窗）
-    A-->>H: {"code": 0, "output": 答案}
-    Note over A: 清理 Session，Runtime 保持预热
-    H->>H: 写答案日志 "(desktop agent)"，events.log 记 finished
+    H->>G: WebSocket 连接，等 connection.ack
+    H->>G: chat.send（新 Session desktop-events-cpu-optimise-…）
+    G->>A: 转发
+    A-->>G: 权限卡片（仅当用户开启了 Gateway 权限）
+    G-->>H: chat.ask_user_question
+    H->>G: allow_once（白名单命令）/ reject（其余）
+    A->>A: bash：jiuwenswarm-events stop-apps 9023 9024（复核安全后停止）
+    A->>A: bash：jiuwenswarm-events notify ...（蜜蜂汇报弹窗）
+    A-->>G: chat.final，processing_status(完成)
+    G-->>H: 事件帧
+    H->>H: 写答案日志 "(gateway)"，events.log 记 finished，断开连接
 ```
 
-桌面 Agent 不在线时，第 5 步改为助手新建 `jiuwenswarm-process`（Runtime 冷启动，热缓存约
-12 s、冷缓存可达 21–28 s），其余步骤相同。
+Gateway 不在线时，第 5 步起改为助手新建 `jiuwenswarm-process`（Runtime 冷启动，实测 11–12 s，
+冷缓存可达 21–28 s），其余步骤相同。
 
 ## 2. 单次事件从触发到抵达 JiuwenSwarm 的流程
 
@@ -168,22 +173,23 @@ flowchart TD
     RenderPrompt["render_prompt(event, argument):<br/>读取 agent-events/&lt;event&gt;.md,<br/>替换 {{argument}}"]
     RenderPrompt --> HasPrompt{"文件存在<br/>且替换后非空?"}
     HasPrompt -- "否" --> NoAgent(["start_agent 返回 None<br/>本次只跑了钩子，流程结束"])
-    HasPrompt -- "是" --> FindAgent{"桌面 Agent 的 socket 存在<br/>或 find_agent() 找到<br/>jiuwenswarm-process?"}
-    FindAgent -- "否" --> LogMissing(["log_line('prompt 已设置但桌面 Agent 与<br/>jiuwenswarm-process 都不在')，流程结束"])
+    HasPrompt -- "是" --> FindAgent{"route 不是 local<br/>或 find_agent() 找到<br/>jiuwenswarm-process?"}
+    FindAgent -- "否" --> LogMissing(["log_line('prompt 已设置但<br/>jiuwenswarm-process 不在（route local）')，流程结束"])
     FindAgent -- "是" --> SpawnAgent["start_agent():<br/>准备日志文件路径，<br/>spawn_detached 启动子进程<br/>module_command('run-agent', event, argument, '--log', log)"]
 
     SpawnAgent --> RunAgentProc["子进程: cli._cmd_run_agent<br/>→ events.run_agent(event, argument, log)"]
-    RunAgentProc --> WriteHeader["写入 log 头部:<br/>event / argument / started 时间 / prompt 原文"]
-    WriteHeader --> AskAgent{"ask_agent(prompt, 240):<br/>桌面 Agent 应答?"}
-    AskAgent -- "是(或已收下 prompt 但连接中断,<br/>记 exit -1，不再重跑)" --> AgentReply["写入桌面 Agent 返回的输出,<br/>'exit: &lt;code&gt; ... (desktop agent)'"]
+    RunAgentProc --> WriteHeader["写入 log 头部:<br/>event / argument / route / started 时间 / prompt 原文"]
+    WriteHeader --> AskAgent{"route 不是 local 时 ask_gateway(prompt, event, 240):<br/>Gateway 收下请求?"}
+    AskAgent -- "是(或已发出 chat.send 但连接中断,<br/>记 exit -1，不再重跑)" --> AgentReply["写入工具调用、权限决定与答案,<br/>'exit: &lt;code&gt; ... (gateway)'"]
     AgentReply --> FinalLog
-    AskAgent -- "无人监听" --> CallAgent["兜底 subprocess.run(<br/>[jiuwenswarm-process, --timeout 240,<br/>--cwd ~, prompt],<br/>stdout/stderr 重定向到 log,<br/>kill 上限 300s)"]
+    AskAgent -- "Gateway 不在且 route gateway" --> NoRun(["写入 'nothing run'，不兜底"])
+    AskAgent -- "Gateway 不在（route auto）或 route local" --> CallAgent["兜底 subprocess.run(<br/>[jiuwenswarm-process, --timeout 240,<br/>--cwd ~, prompt],<br/>stdout/stderr 重定向到 log,<br/>kill 上限 300s)"]
     CallAgent --> AgentDone{"在 300s 内<br/>正常退出?"}
     AgentDone -- "否(超时)" --> KillWrite["写入 'killed after 300s'，<br/>exit code 记为 -1"]
     AgentDone -- "是" --> ExitWrite["写入实际 exit code<br/>与耗时"]
     KillWrite --> FinalLog
     ExitWrite --> FinalLog
-    FinalLog["log_line('&lt;event&gt;: JiuwenSwarm finished<br/>with exit &lt;code&gt; (desktop agent | new process),<br/>answer in &lt;log&gt;')"] --> End(["结束：一次事件的完整生命周期落盘"])
+    FinalLog["log_line('&lt;event&gt;: JiuwenSwarm finished<br/>with exit &lt;code&gt; (gateway | new process),<br/>answer in &lt;log&gt;')"] --> End(["结束：一次事件的完整生命周期落盘"])
 ```
 
 **要点**
@@ -221,12 +227,12 @@ flowchart TD
 ## 4. 关键超时与路径常量
 
 - `HOOK_TIMEOUT_SECONDS = 120`：单个钩子脚本的超时。
-- `AGENT_TIMEOUT_SECONDS = 240`：每个 prompt 的预算，桌面 Agent 与兜底的
-  `jiuwenswarm-process --timeout` 相同。
-- `agent_service.agent_socket_path() = get_user_workspace_dir() / "run" /
-  "desktop-events-agent.sock"`：桌面 Agent 的 Unix socket（权限 0600，系统数据）。
-  `ask_agent` 连接超时 `CONNECT_TIMEOUT_SECONDS = 2`，等待应答上限为
-  `timeout * 2 + REPLY_GRACE_SECONDS(30)`（可能排在另一个 prompt 之后）。
+- `AGENT_TIMEOUT_SECONDS = 240`：每个 prompt 的预算；经 Gateway 时超时后发送
+  `chat.interrupt` 并记 exit -1，兜底的 `jiuwenswarm-process --timeout` 相同。
+- `gateway_route.HANDSHAKE_SECONDS = 3`：每个候选端口等待 `connection.ack` 的上限。
+- `gateway_route.cache_path() = get_user_workspace_dir() / "run" /
+  "desktop-events-gateway.json"`：上次应答的 Gateway 端口（系统数据，仅作下次优先尝试的提示）。
+- `settings.json` 的 `route`：`auto`（默认）/ `gateway` / `local`，与 `language` 同文件。
 - `AGENT_KILL_SECONDS = 300`：`run_agent` 用 `subprocess.run(timeout=...)` 强制终止的上限
   （对应 Omarchy 的 `--timeout 240` 置于 `RuntimeMaxSec=300` 之内）。
 - `events_root() = get_profile_data_dir() / "desktop_events"`：钩子与提示词属于用户业务数据。
@@ -482,7 +488,7 @@ test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample
 
 同目录的 `chrome-cpu-demo.html` 是供演示用的独立页面（不打包进 wheel）：在 Chrome 中每个 CPU
 核心起一个 Web Worker 持续计算，让 `cpu-high` 以 Google Chrome 为繁忙应用触发，进而演示
-「优化」表单停止 Chrome。页面显示倒计时圆环与各核心实时负载，支持 `?seconds=<n>`（默认 180）、
+「优化」表单停止 Chrome。页面显示各核心实时负载与时长选择（到时自动停止），支持 `?seconds=<n>`（默认 180）、
 `?lang=zh|en`（默认按浏览器语言）、`?autostart=0`；关闭标签页即停止。
 `chrome-cpu-demo-zh.html` 为中文版，内容相同，但无论浏览器语言如何始终显示中文。
 
@@ -490,70 +496,77 @@ test_cpu_high_raises_a_real_notification_end_to_end` 同样伪造 `events.sample
 open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-demo.html"
 ```
 
-## 6. 常驻桌面 Agent（`agent_service.py`）
+## 6. 经 Gateway 应答（`gateway_route.py`）
 
 ### 6.1 为什么
 
-不使用桌面 Agent 时，每个带提示词的事件都另起一个 `jiuwenswarm-process`：启动 Python、建立
-Runtime、构建 agent（技能、工具、rails）、答完即整个丢弃。2026-12-16 在 macOS 上实测，
-一次「停止」从触发到完成 21–28 s，其中启动与构建约占 12–17 s（磁盘缓存热时总耗时降到约 12 s）。
-桌面 Agent 把这部分常驻：Runtime 只启动一次，之后每个 prompt 只剩模型思考与工具调用。
+此前事件提示词在本机自建 Runtime 应答：常驻桌面 Agent（约 271 MB，2026-12-16 引入）或每次
+新建 `jiuwenswarm-process`。两者都绕开 Gateway，和桌面应用的 AgentServer 形成两份 Runtime，
+会话也不经 Gateway 的路由与审计。现在 `run-agent` 助手像 Web 前端、CLI 一样作为 Gateway
+的客户端发送 `chat.send`，由 AgentServer 的已预热 Runtime 应答；常驻桌面 Agent 已退役。
+设计与取舍见 `D-20261217-1328-desktop-events-via-gateway`。
 
 ### 6.2 结构
 
-- **进程**：`python -m jiuwenswarm.desktop_events agent-serve`，由 LaunchAgent
-  `com.jiuwenswarm.desktop-events.agent`（`macos.agent_plist()`）在登录时启动；
-  `KeepAlive = {Crashed: true, SuccessfulExit: false}` 加 `ThrottleInterval = 60`：崩溃或
-  启动失败（返回 1）后由 launchd 重启，但 `agent stop` / 卸载后不会。`install` 会写入并
-  立即加载它（不同于监听器，它没有 `--boot` 副作用）。
-- **Runtime**：`_runtime_prompt_runner()` 先做与 `jiuwenswarm-process` 相同的凭据预热
-  （`prewarm_from_config`），再启动一个 `InProcessRuntimeClient`。每个 prompt 都走
-  `process_cli.app.run(args, ..., client=client)`——与一次性命令完全相同的请求路径与超时处理，
-  但借用这个已启动的 Runtime：`run()` 仍为每个 prompt 新建并清理自己的 Session、刷新
-  Session 写入，只是不关闭 Runtime（`AgentRuntime` 本就支持长生命周期，AgentServer 即如此）。
-  默认模型与 `jiuwenswarm-process` 不带 `-m` 时相同；改了模型或配置需
-  `jiuwenswarm-events agent restart`。
-- **协议**：Unix socket `<root>/run/desktop-events-agent.sock`（0600），一行 JSON 请求、
-  一行 JSON 应答后关闭连接：`{"prompt": ..., "timeout": 240}` →
-  `{"code": 0, "output": ...}`；`{"ping": true}` → `{"ready": true, "pid", "busy", "jobs",
-  "started"}`。请求上限 1 MiB；错误请求返回 `code 2`，不影响服务。
-- **排队**：一个 `asyncio.Lock`，prompt 按到达顺序逐个执行；`serve()` 内所有阻塞调用
-  （启动时对已有实例的 `ping_agent`）都放到线程里，不阻塞事件循环。
-- **单实例**：启动时若已有实例应答 ping，新进程直接返回 0；否则删除崩溃遗留的 socket 文件。
+- **通道**：Gateway 的 `/tui` WebSocket 路由（`channels/cli/gateway_client.GatewayClient`，
+  握手只等 `connection.ack`）。不用浏览器的 `/ws`：它绑定浏览器客户端能力与登录约定；
+  个人版也没有挂载 HTTP+SSE 的 `/api/v1/chat/send`。只连 `127.0.0.1`。
+- **找到 Gateway**：依次尝试缓存端口、`GATEWAY_PORT`（环境变量，再到数据根
+  `config/.env`，默认 19001）、桌面应用的备用端口组（`+1000`、`+2000`、`+3000`）；收到
+  `connection.ack` 才算找到，并写入缓存。直接发起 WebSocket 连接，不做裸 TCP 探测
+  （那会在 Gateway 日志里留下握手失败错误）。
+- **请求**：每个 prompt 一个新 Session `desktop-events-<event>-<YYYYMMDD-HHMMSS>-<8 位随机>`，
+  `mode = code.normal`，`cwd`/`project_dir` 为家目录，`supports_user_interaction = true`。
+- **事件帧**：`chat.tool_call` / `chat.tool_result` 记一行摘要；`event_type` 为 `chat.final`
+  的帧是答案（许多 `chat.llm_call_*` 帧也以 `event: chat.final` 传输，不算答案）；
+  `chat.processing_status` 的 `is_processing = false` 且 `is_complete = true` 为结束；
+  `chat.error` 或被拒的 `res` 记 exit 1。
+- **权限卡片**：仅当用户开启了 Gateway 权限（`config.yaml` 的 `permissions.enabled`）才会出现。
+  个人版卡片没有 `card_id`，工具调用 id 在事件的 `request_id`，工具名在问题文本前缀
+  （`bash: <命令>`），命令在 `tool_payload.command`，且卡片先于对应的 `chat.tool_call` 到达。
+  `permission_decision` 只对 shell 工具运行本安装的 Python
+  `-m jiuwenswarm.desktop_events [--data-dir D] {brightness|stop-apps|optimise|notify} ...`
+  且不含命令串联、管道、重定向、命令替换（`;` `&` `|` `>` `<` `$(`、反引号）或换行的命令回答 `allow_once`，其余一律 `reject`；从不选
+  「会话内记住」/「永久记住」。给用户的提问（`ask_user`）同样回答拒绝，Agent 继续。
 
 ### 6.3 调用方与兜底（`events.run_agent`）
 
-1. `agent_service.ask_agent(prompt, AGENT_TIMEOUT_SECONDS)`：socket 不存在或连接被拒
-   （无人监听）→ 返回 `None`；
-2. 返回 `None` 时照旧运行 `jiuwenswarm-process`（日志标注 `(new process)`）；
-3. 已把 prompt 交给桌面 Agent 之后若连接中断，返回 `(-1, "no answer from the desktop
-   agent...")`，**不**再兜底重跑——prompt 可能已执行（例如已停止应用），重跑会重复副作用。
+1. `route` 不是 `local` 时 `gateway_route.ask_gateway(prompt, event, 240)`：找不到 Gateway
+   （或在发出 `chat.send` 之前失败）→ 返回 `None`；
+2. 返回 `None` 时：`route auto` 照旧运行 `jiuwenswarm-process`（日志标注 `(new process)`），
+   `route gateway` 什么也不跑并记录原因；
+3. 已发出 `chat.send` 之后若连接中断，抛 `GatewayLost`，记 exit -1，**不**再兜底重跑——
+   prompt 可能已执行（例如已停止应用），重跑会重复副作用。
 
-`events.log` 中 `JiuwenSwarm finished with exit N (desktop agent)` / `(new process)` 表明
-本次走的哪条路径；桌面 Agent 自身记 `agent: ready / answered a prompt with exit N in Xs /
-stopped after N prompt(s)`。
+`events.log` 中 `JiuwenSwarm finished with exit N (gateway)` / `(new process)` 表明本次走的
+哪条路径；答案日志首行之后有 `gateway: <url> session <id>`。
 
 ### 6.4 命令
 
-- `jiuwenswarm-events agent [status]`：是否在运行、pid、空闲/忙碌、已答 prompt 数。
-- `jiuwenswarm-events agent restart | start | stop`：经 launchctl 重启 / 加载 / 卸载
-  （`stop` 后事件回到每次新建进程，直到下次登录或 `start`）。
-- `jiuwenswarm-events status` 也会显示桌面 Agent 是否在运行。
+- `jiuwenswarm-events route [auto|gateway|local]`：查看或设置路径，从下一个事件起生效。
+- `jiuwenswarm-events status`：显示 `Gateway: ws://127.0.0.1:19001/tui (route auto)` 或
+  `Gateway: not running`。
+- 退役：`install`（含 `post-update`）注册任务时会 `bootout` 旧的
+  `com.jiuwenswarm.desktop-events.agent`、删除其 plist 与 `desktop-events-agent.sock`；
+  `uninstall` 同样清理。`agent` / `agent-serve` 命令已移除。
 
-### 6.5 端到端验证（2026-12-16，macOS 15.6.1，默认模型）
+### 6.5 端到端验证（2026-12-17，macOS 15.6.1，默认模型，`make start-debug` 起的 Gateway）
 
 | 场景 | 预期 | 结果 |
 | --- | --- | --- |
-| 基线：无桌面 Agent，「省电模式」 | 新进程完成 | 12 s，`(new process)`，亮度 47%→22% |
-| 安装后启动 | `install` 写入并加载 LaunchAgent | 1.8 s 就绪 |
-| 「省电模式」经桌面 Agent ×2 | 调暗并弹出中文汇报 | 9 s / 7 s，`(desktop agent)`，各自独立 Session |
-| 「停止」（经 `mascot_popup.js` 提交 2 个 PID + PID 1） | 停止所选，拒绝 launchd，不碰未选 | 点击到完成 8 s；2 个停止，`launchd (PID 1)` 拒绝，第 3 个仍在运行 |
-| 两个事件同时到达 | 排队逐个完成 | 7 s + 7 s，均正确 |
-| `agent stop` 后触发 | 兜底新进程 | 11 s，`(new process)` |
-| `kill -9` 桌面 Agent | launchd 自动重启 | 56 s 后新 pid 就绪（受 `ThrottleInterval` 限制；期间事件走兜底） |
-| 真实 CPU 负载经监听器 | 弹出「CPU 占用过高」，「优化」即时打开表单 | 均正常 |
-| 常驻内存 | — | 约 271 MB |
+| 已有安装上重新 `install`（V-10） | 旧桌面 Agent 卸载、plist 与 socket 删除，监听器与 post-update 照常 | 通过：数秒后 launchd 中不再有该任务，进程退出 |
+| 「省电模式」经 Gateway（V-01） | 调暗 25 点并弹出中文汇报，日志 `(gateway)`，会话目录存在 | 通过：48%→23%，9 s |
+| CPU 过高完整流程（V-02）：8 个 `CPU-Stress-Demo` 跑满 → 监听器 → 弹窗 →「优化」表单 →「停止」（8 个 PID + PID 1） | 停止所选，拒绝 launchd，汇报弹窗 | 通过：监听器 `cpu-high 100`，表单列出 8 个；12 s 内 8 个停止、`launchd (PID 1)` 拒绝 |
+| 两个事件同时（V-08） | 各自独立 Session，均正确 | 通过：9 s / 6 s |
+| 耗时（V-09） | Gateway 不慢于原桌面 Agent（7–9 s） | Gateway 8–9 s（×5）；新进程 11–12 s（×3） |
+| Gateway 不在（V-05） | 兜底新进程，结果相同 | 通过：3 次均调暗，`(new process)` |
+| `route gateway` 且 Gateway 不在（V-07） | 不兜底、不改动系统 | 通过：`nothing run`，亮度不变 |
+| 开启 Gateway 权限后「省电模式」与「停止」 | 白名单命令 `allow_once` | 通过：每次 2 张卡片均放行，结果正确（10 s / 9 s） |
+| 开启权限后要求执行 `touch <文件>` | `reject`，命令不执行 | 通过：卡片被拒，文件未创建 |
 
-自动化测试：`tests/unit_tests/desktop_events/test_agent_service.py`（真实 socket、排队、
-失败与兜底，使用替身 Runtime）与 `tests/unit_tests/process_cli/test_process_cli.py::
-test_a_borrowed_runtime_runs_commands_back_to_back_and_stays_open`。
+首次开启权限的真实联调发现卡片格式与预期不同（无 `card_id`、标题不含工具名），白名单命令
+被拒绝（失败关闭）；已按真实格式修正并补充回归测试。
+
+自动化测试：`tests/unit_tests/desktop_events/test_gateway_route.py`（假 Gateway：权限决定、
+端口发现、真实卡片格式、连接中断不重跑、错误、超时中断），`test_events.py`（路径与兜底），
+`test_cli.py`（`route`、`status`），`test_macos.py`（退役旧 LaunchAgent）。

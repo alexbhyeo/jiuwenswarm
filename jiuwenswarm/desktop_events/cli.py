@@ -216,43 +216,27 @@ def _cmd_listen(args: argparse.Namespace) -> int:
     return platform.listen(args.boot, args.battery_threshold, args.cpu_threshold)
 
 
-def _cmd_agent_serve(_args: argparse.Namespace) -> int:
-    """What the desktop agent's LaunchAgent runs: a warm Runtime answering event prompts."""
-    import asyncio
+def _cmd_route(args: argparse.Namespace) -> int:
+    """Show or set where event prompts are answered: auto, gateway or local."""
+    from jiuwenswarm.desktop_events import events
 
-    from jiuwenswarm.desktop_events import agent_service
-
-    if not agent_service.supported():
-        print("The desktop agent needs Unix sockets (macOS or Linux).", file=sys.stderr)
-        return 1
-    return asyncio.run(agent_service.serve())
-
-
-def _cmd_agent(args: argparse.Namespace) -> int:
-    """Show, restart, start or stop the desktop agent (macOS)."""
-    from jiuwenswarm.desktop_events import agent_service
-
-    if args.action == "status":
-        state = agent_service.ping_agent()
-        if state is None:
-            print("Desktop agent: not running (event prompts start a new jiuwenswarm-process)")
-            return 1
-        busy = "busy" if state.get("busy") else "idle"
-        print(f"Desktop agent: running, pid {state.get('pid')}, {busy}, "
-              f"{state.get('jobs', 0)} prompt(s) answered since {state.get('started')}")
+    if args.route is None:
+        print(f"Route: {events.agent_route()} ({_ROUTE_HELP[events.agent_route()]})")
         return 0
-    if sys.platform != "darwin":
-        print("Starting and stopping the desktop agent is supported on macOS only.", file=sys.stderr)
-        return 1
-    from jiuwenswarm.desktop_events import macos
-
-    action = {"restart": macos.restart_agent, "start": macos.start_agent, "stop": macos.stop_agent}[args.action]
-    if not action():
-        print(f"Could not {args.action} the desktop agent; is it installed (jiuwenswarm-events install)?",
-              file=sys.stderr)
-        return 1
-    print(f"Desktop agent: {args.action} requested")
+    try:
+        route = events.set_agent_route(args.route)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    print(f"Route set to {route} ({_ROUTE_HELP[route]}); it applies from the next event.")
     return 0
+
+
+_ROUTE_HELP = {
+    "auto": "the Gateway when it is running, else a new jiuwenswarm-process",
+    "gateway": "the Gateway only; nothing runs while it is not running",
+    "local": "always a new jiuwenswarm-process",
+}
 
 
 def _cmd_check_updates(_args: argparse.Namespace) -> int:
@@ -319,10 +303,10 @@ def _cmd_status(_args: argparse.Namespace) -> int:
             print(f"Listening for: {', '.join(state['sources'])}")
         for name in platform.task_names().values():
             print(f"{name}: {'registered' if platform.task_exists(name) else 'missing'}")
-    from jiuwenswarm.desktop_events import agent_service
+    from jiuwenswarm.desktop_events import gateway_route
 
-    state = agent_service.ping_agent()
-    print(f"Desktop agent: {'running, pid ' + str(state['pid']) if state else 'not running'}")
+    gateway = gateway_route.discover_gateway()
+    print(f"Gateway: {gateway or 'not running'} (route {events.agent_route()})")
     agent = events.find_agent()
     print(f"JiuwenSwarm: {agent[0] if agent else 'jiuwenswarm-process not found'}")
     print(f"Log: {events.log_dir() / 'events.log'}")
@@ -428,12 +412,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("check-updates", help=argparse.SUPPRESS).set_defaults(handler=_cmd_check_updates)
-    commands.add_parser("agent-serve", help=argparse.SUPPRESS).set_defaults(handler=_cmd_agent_serve)
-    agent = commands.add_parser(
-        "agent", help="The desktop agent, a warm JiuwenSwarm that answers event prompts: status, restart, start, stop.",
+    route = commands.add_parser(
+        "route", help="Where event prompts are answered: auto (Gateway, else a new process), gateway or local.",
     )
-    agent.add_argument("action", nargs="?", default="status", choices=["status", "restart", "start", "stop"])
-    agent.set_defaults(handler=_cmd_agent)
+    route.add_argument("route", nargs="?", type=str.lower, choices=["auto", "gateway", "local"])
+    route.set_defaults(handler=_cmd_route)
 
     run_agent = commands.add_parser("run-agent", help=argparse.SUPPRESS)
     run_agent.add_argument("event")

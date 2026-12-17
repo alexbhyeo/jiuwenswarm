@@ -595,10 +595,39 @@ def test_dismissing_only_notifications_matches_note_pages(monkeypatch) -> None:
     assert runs == [["pkill", "-f", f"{macos.MASCOT_SCRIPT_PATH} .*{macos.MASCOT_NOTE_PREFIX}"]]
 
 
-def test_the_agent_launch_agent_serves_at_login_and_restarts_after_a_failure() -> None:
-    plist = macos.plistlib.loads(macos.agent_plist())
-    assert plist["Label"] == macos.task_names()["agent"]
-    assert plist["ProgramArguments"][-1] == "agent-serve"
-    assert plist["RunAtLoad"] is True
-    assert plist["KeepAlive"] == {"Crashed": True, "SuccessfulExit": False}
-    assert "agent" in macos.task_names()  # so uninstall removes it with the others
+def test_the_desktop_agent_is_retired_on_install_and_uninstall(tmp_path, monkeypatch) -> None:
+    assert "agent" not in macos.task_names()
+    agents_dir = tmp_path / "LaunchAgents"
+    agents_dir.mkdir()
+    monkeypatch.setattr(macos, "plist_path", lambda label: agents_dir / f"{label}.plist")
+    monkeypatch.setattr(macos, "get_user_workspace_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(macos.events, "log_dir", lambda: tmp_path / "logs")
+    monkeypatch.setattr(macos, "check_updates", lambda: 0)
+    calls = []
+    loaded = {macos.retired_agent_label()}
+
+    def launchctl(*args):
+        calls.append(args)
+        # bootout of the retired agent succeeds once, while launchd still has it loaded
+        hit = args[0] == "bootout" and macos.retired_agent_label() in args[-1] and bool(loaded)
+        if hit:
+            loaded.clear()
+        return macos.subprocess.CompletedProcess(args, 0 if hit or args[0] != "bootout" else 3, "", "")
+
+    monkeypatch.setattr(macos, "_launchctl", launchctl)
+    old_plist = agents_dir / f"{macos.retired_agent_label()}.plist"
+    old_plist.write_bytes(b"old")
+    old_socket = tmp_path / "data" / "run" / macos.RETIRED_AGENT_SOCKET
+    old_socket.parent.mkdir(parents=True)
+    old_socket.write_text("")
+
+    names = macos.register_tasks()
+    assert set(names) == {"listener", "post-update"}
+    assert ("bootout", f"gui/{macos.os.getuid()}/{macos.retired_agent_label()}") in calls
+    assert not old_plist.exists() and not old_socket.exists()
+    assert not any(args[0] == "bootstrap" and macos.retired_agent_label() in args[-1] for args in calls)
+
+    assert macos.retire_desktop_agent() is False  # nothing left to remove
+    old_plist.write_bytes(b"old")  # an install from before the retirement
+    deleted = macos.delete_tasks()
+    assert macos.retired_agent_label() in deleted and not old_plist.exists()

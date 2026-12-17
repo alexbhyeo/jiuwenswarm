@@ -124,25 +124,36 @@ def test_samples_include_the_button_events_with_this_python(monkeypatch: pytest.
     assert "{python}" not in sample and "{{argument}}" in sample
 
 
-def test_agent_status_reports_a_running_or_missing_agent(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+def test_route_shows_and_sets_where_prompts_are_answered(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from jiuwenswarm.desktop_events import agent_service
+    monkeypatch.setattr(events, "get_profile_data_dir", lambda: tmp_path / "profile")
+    assert cli.main(["route"]) == 0
+    assert "Route: auto (the Gateway when it is running" in capsys.readouterr().out
+    assert cli.main(["route", "LOCAL"]) == 0
+    assert "Route set to local" in capsys.readouterr().out
+    assert events.agent_route() == "local"
+    with pytest.raises(SystemExit):
+        cli.main(["route", "desktop-agent"])
 
-    monkeypatch.setattr(agent_service, "ping_agent", lambda: {"ready": True, "pid": 42, "busy": False, "jobs": 3,
-                                                              "started": "2026-12-16T18:00:00+08:00"})
-    assert cli.main(["agent"]) == 0
-    assert "running, pid 42, idle, 3 prompt(s) answered" in capsys.readouterr().out
-    monkeypatch.setattr(agent_service, "ping_agent", lambda: None)
-    assert cli.main(["agent", "status"]) == 1
-    assert "not running" in capsys.readouterr().out
+
+def test_the_retired_agent_commands_are_gone() -> None:
+    for retired in (["agent"], ["agent", "restart"], ["agent-serve"]):
+        with pytest.raises(SystemExit):
+            cli.main(retired)
 
 
-def test_agent_restart_and_stop_go_through_launchd(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls = []
-    monkeypatch.setattr(cli.sys, "platform", "darwin")
-    monkeypatch.setattr(macos, "restart_agent", lambda: calls.append("restart") or True)
-    monkeypatch.setattr(macos, "stop_agent", lambda: calls.append("stop") or False)
-    assert cli.main(["agent", "restart"]) == 0
-    assert cli.main(["agent", "stop"]) == 1
-    assert calls == ["restart", "stop"]
+def test_status_reports_the_gateway(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    from jiuwenswarm.desktop_events import gateway_route
+
+    monkeypatch.setattr(events, "get_profile_data_dir", lambda: tmp_path / "profile")
+    monkeypatch.setattr(events, "get_logs_dir", lambda: tmp_path / "logs")
+    monkeypatch.setattr(cli, "backend", lambda: None)
+    monkeypatch.setattr(gateway_route, "discover_gateway", lambda: "ws://127.0.0.1:19001/tui")
+    assert cli.main(["status"]) == 0
+    assert "Gateway: ws://127.0.0.1:19001/tui (route auto)" in capsys.readouterr().out
+    monkeypatch.setattr(gateway_route, "discover_gateway", lambda: None)
+    assert cli.main(["status"]) == 0
+    assert "Gateway: not running (route auto)" in capsys.readouterr().out

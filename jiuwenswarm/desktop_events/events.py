@@ -252,10 +252,9 @@ def start_agent(event: str, argument: str) -> Path | None:
     """Start the event's JiuwenSwarm turn in the background; returns its log, or None."""
     if render_prompt(event, argument) is None:
         return None
-    from jiuwenswarm.desktop_events import agent_service
-
-    if find_agent() is None and not agent_service.agent_socket_path().exists():
-        log_line(f"{event}: a prompt is set but neither the desktop agent nor jiuwenswarm-process was found")
+    route = agent_route()
+    if route == ROUTE_LOCAL and find_agent() is None:
+        log_line(f"{event}: a prompt is set but jiuwenswarm-process was not found (route local)")
         return None
     directory = log_dir()
     directory.mkdir(parents=True, exist_ok=True)
@@ -269,31 +268,43 @@ def start_agent(event: str, argument: str) -> Path | None:
 def run_agent(event: str, argument: str, log: Path) -> int:
     """One headless JiuwenSwarm turn for the event, its answer written to ``log``.
 
-    The desktop agent (``agent_service``), when running, answers on its warm Runtime;
-    otherwise a new ``jiuwenswarm-process`` runs the prompt, as before.
+    With route ``auto`` (the default) the Gateway answers when it runs on this machine
+    (``gateway_route``), otherwise a new ``jiuwenswarm-process`` runs the prompt. Route
+    ``gateway`` never starts a process; route ``local`` never asks the Gateway. Once the
+    prompt reached the Gateway it is not run again, whatever happens to the connection.
     """
-    from jiuwenswarm.desktop_events import agent_service
+    from jiuwenswarm.desktop_events import gateway_route
 
     prompt = render_prompt(event, argument)
+    route = agent_route()
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "w", encoding="utf-8") as handle:
-        handle.write(f"event: {event}\nargument: {argument}\nstarted: {datetime.now().astimezone().isoformat()}\n")
+        handle.write(f"event: {event}\nargument: {argument}\nroute: {route}\n"
+                     f"started: {datetime.now().astimezone().isoformat()}\n")
         if prompt is None:
             handle.write("nothing to run: no prompt\n")
             return 0
         handle.write(f"prompt:\n{prompt.strip()}\n\nanswer:\n")
         handle.flush()
         started = time.monotonic()
-        answer = agent_service.ask_agent(prompt, AGENT_TIMEOUT_SECONDS)
-        if answer is not None:
-            code, output = answer
-            handle.write(output)
-            handle.write(f"\nexit: {code} after {time.monotonic() - started:.0f}s (desktop agent)\n")
-            log_line(f"{event}: JiuwenSwarm finished with exit {code} (desktop agent), answer in {log.name}")
-            return code
+        if route != ROUTE_LOCAL:
+            try:
+                answer = gateway_route.ask_gateway(prompt, event, AGENT_TIMEOUT_SECONDS)
+            except gateway_route.GatewayLost as error:
+                answer = (-1, f"{error}\nthe Gateway connection ended before the answer; not run again\n")
+            if answer is not None:
+                code, output = answer
+                handle.write(output)
+                handle.write(f"\nexit: {code} after {time.monotonic() - started:.0f}s (gateway)\n")
+                log_line(f"{event}: JiuwenSwarm finished with exit {code} (gateway), answer in {log.name}")
+                return code
+            if route == ROUTE_GATEWAY:
+                handle.write("nothing run: the Gateway is not running (route gateway)\n")
+                log_line(f"{event}: the Gateway is not running; route gateway, so nothing was run")
+                return 0
         agent = find_agent()
         if agent is None:
-            handle.write("nothing to run: no desktop agent and no jiuwenswarm-process\n")
+            handle.write("nothing to run: no Gateway and no jiuwenswarm-process\n")
             return 0
         try:
             completed = subprocess.run(
@@ -396,6 +407,36 @@ def set_notification_language(raw: str) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
     return language
+
+
+# Where event prompts are answered: "auto" tries the Gateway, then a new process.
+ROUTE_AUTO = "auto"
+ROUTE_GATEWAY = "gateway"
+ROUTE_LOCAL = "local"
+ROUTES = (ROUTE_AUTO, ROUTE_GATEWAY, ROUTE_LOCAL)
+
+
+def agent_route() -> str:
+    """``auto``, ``gateway`` or ``local``, read fresh each time; ``auto`` when unset or unknown."""
+    route = str(_read_settings().get("route") or "").strip().lower()
+    return route if route in ROUTES else ROUTE_AUTO
+
+
+def set_agent_route(raw: str) -> str:
+    """Store where event prompts are answered; returns the stored route.
+
+    Raises:
+        ValueError: ``raw`` is not one of ``ROUTES``.
+    """
+    route = raw.strip().lower()
+    if route not in ROUTES:
+        raise ValueError(f"unsupported route {raw!r}; use {', '.join(ROUTES)}")
+    settings = _read_settings()
+    settings["route"] = route
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return route
 
 
 def unplug_notification(language: str | None = None) -> tuple[str, str]:

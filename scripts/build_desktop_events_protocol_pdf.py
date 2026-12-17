@@ -122,14 +122,15 @@ story += [
       "registering a new long-running process."),
     P(f"Module: {c('jiuwenswarm/desktop_events/')}"),
     P(f"Protocol file: {c('jiuwenswarm/desktop_events/registry.py')}"),
-    P("This edition also covers where an event's prompt runs - the always-on <b>desktop agent</b> "
-      f"({c('agent_service.py')}), with a new {c('jiuwenswarm-process')} only as a fallback - and how the "
-      "built-in macOS events show the bee mascot popup, its buttons and its forms.", small),
-    P("<b>What changed in this edition.</b> Prompts are answered by a warm, always-running JiuwenSwarm "
-      "Runtime instead of a new process per event (section 6). On macOS, " + c("notify()") + " shows a "
-      "dialog rather than a Notification Center banner, which macOS dropped without permission, and the "
-      "built-in events use the bee mascot popup with buttons that open apps, fire events or open forms "
-      "(section 5).", callout),
+    P("This edition also covers where an event's prompt runs - through the local JiuwenSwarm "
+      f"<b>Gateway</b>, like the web frontend ({c('gateway_route.py')}), with a new "
+      f"{c('jiuwenswarm-process')} only when the Gateway is not running - and how the built-in macOS events "
+      "show the bee mascot popup, its buttons and its forms.", small),
+    P("<b>What changed in this edition.</b> Prompts go through the Gateway to the AgentServer's warm "
+      "Runtime, the same path the web frontend and the CLI use (section 6). The always-on desktop agent of "
+      "the previous edition is retired: " + c("install") + " removes it. On macOS, " + c("notify()") +
+      " shows a dialog rather than a Notification Center banner, and the built-in events use the bee mascot "
+      "popup with buttons that open apps, fire events or open forms (section 5).", callout),
 ]
 
 # --- 1 ----------------------------------------------------------------------------------------
@@ -149,16 +150,17 @@ story += [
       "common case: watch a file, poll a sensor or third-party SDK, run on a timer, and decide for "
       "yourself when that counts as an event."),
     P("1.1 Where it fits", h2),
-    P("Two long-running processes do the work, both started at login by the platform's scheduler "
-      "(LaunchAgents on macOS, Task Scheduler on Windows):"),
+    P("One long-running process of its own does the work, started at login by the platform's scheduler "
+      "(LaunchAgents on macOS, Task Scheduler on Windows); prompts are answered by JiuwenSwarm itself:"),
     table([
         ["Process", "What it does", "AI?"],
         ["Listener", "Turns raw OS signals (power, sleep, lock, theme, network, USB, volumes, CPU load) into "
          "events through its built-in sources - and your registered ones, each on its own thread so it "
          "never blocks the native message pump. Runs hooks, shows the built-in popups.", "No"],
-        ["Desktop agent (macOS)", "Keeps one JiuwenSwarm Runtime started and answers each event prompt on "
-         "it, one at a time, each in a fresh session. Without it, a new " + c("jiuwenswarm-process") +
-         " runs every prompt (section 6).", "Yes, per prompt"],
+        ["Gateway + AgentServer", "JiuwenSwarm's own services, running with the desktop app or " +
+         c("make start") + ". Each event prompt arrives as a " + c("chat.send") + " in a fresh session. "
+         "When they are not running, a new " + c("jiuwenswarm-process") + " runs the prompt (section 6).",
+         "Yes, per prompt"],
     ], [1.25 * inch, 4.15 * inch, 1.1 * inch]),
     Spacer(1, 8),
     P("1.2 Firing an event vs. showing something", h2),
@@ -207,7 +209,7 @@ class EventSource(Protocol):
     P("2.1 The emit callback", h2),
     P(f"{c('emit(event, argument)')} does exactly what every built-in source does on a real detection: it "
       f"writes a line to {c('events.log')} and spawns {c('fire_in_background')}, which runs your event's "
-      "hooks and, if one exists, its JiuwenSwarm prompt - answered by the desktop agent when it is running, "
+      "hooks and, if one exists, its JiuwenSwarm prompt - answered through the Gateway when it is running, "
       f"otherwise by a new {c('jiuwenswarm-process')} (section 6). {c('event')} must match "
       f"{c('[a-z0-9-]+')}; {c('argument')} becomes {c('{{argument}}')} in your prompt and "
       f"{c('JIUWENSWARM_EVENT_ARGUMENT')} for your hooks."),
@@ -233,7 +235,8 @@ story += [
         f"<b>Run the listener and verify.</b> Restart it ({c('jiuwenswarm-events stop')} then "
         f"{c('jiuwenswarm-events listen')}, or reinstall with {c('jiuwenswarm-events install')}). Trigger your "
         f"source's condition and confirm your event appears in {c('<root>/logs/desktop_events/events.log')}, "
-        "that your hooks ran, and that the prompt's answer log says " + c("(desktop agent)") + ".",
+        "that your hooks ran, and that the prompt's answer log says " + c("(gateway)") + " (or " +
+        c("(new process)") + " while the Gateway is not running).",
     ]),
 ]
 
@@ -291,7 +294,7 @@ register_source(MarkerFileSource())
         "name; pick something namespaced to your project.",
         "<b>Assuming stop() always runs on macOS.</b> The normal stop path there is SIGTERM, which this "
         "process never sees in Python.",
-        "<b>Writing a prompt that acts without guard rails.</b> The desktop agent acts on your prompt with "
+        "<b>Writing a prompt that acts without guard rails.</b> The agent acts on your prompt with "
         "the user's permissions. Point it at a checked command (as the built-in " + c("cpu-optimise") +
         " prompt does with " + c("stop-apps") + ") rather than letting it improvise system changes.",
     ]),
@@ -333,7 +336,7 @@ def start(self, emit) -> None:
         ["Button target", "What a click does"],
         ["App path or URL", f"Opens it, e.g. Activity Monitor, or {c('x-apple.systempreferences:...')}."],
         [c("event:<name>[:<argument>]"), f"Fires that desktop event ({c('macos.agent_action()')}): its hooks, and "
-                                         "its prompt on the desktop agent. Highlighted on the card."],
+                                         "its prompt through the Gateway. Highlighted on the card."],
         [c("run:optimise:<language>"), "Runs that CLI command at once (only commands the script allows), "
                                        "e.g. opening the Optimise form without waiting for the agent."],
         ["Form submit", f"A form adds checkbox choices; its submit button sends the ticked values, appended "
@@ -363,53 +366,49 @@ def start(self, emit) -> None:
 
 # --- 6 ----------------------------------------------------------------------------------------
 story += [
-    P("6. Where prompts run: the desktop agent", h1),
-    P(f"Every event with a prompt reaches JiuwenSwarm through {c('events.run_agent()')}. On macOS, "
-      f"{c('jiuwenswarm-events install')} also registers the <b>desktop agent</b>, LaunchAgent "
-      f"{c('com.jiuwenswarm.desktop-events.agent')}: at login it starts one JiuwenSwarm Runtime and keeps it "
-      "warm, so a prompt skips starting Python, the Runtime and building the agent each time."),
+    P("6. Where prompts run: through the Gateway", h1),
+    P(f"Every event with a prompt reaches JiuwenSwarm through {c('events.run_agent()')}, which acts as one "
+      "more Gateway client, next to the web frontend and the CLI. The AgentServer behind the Gateway "
+      "already holds a warm Runtime, so a prompt skips starting Python, the Runtime and building the agent."),
     P("6.1 How a prompt is answered", h2),
     steps([
-        f"{c('run_agent')} calls {c('agent_service.ask_agent(prompt, 240)')}, which connects to "
-        f"{c('<root>/run/desktop-events-agent.sock')} (a Unix socket readable by the user only).",
-        f"The agent runs the prompt through {c('process_cli.app.run(..., client=...)')} - the same request "
-        "path as a one-shot " + c("jiuwenswarm-process") + " command, on its own new session, but borrowing "
-        "the warm Runtime instead of building and closing one. Prompts queue and run one at a time.",
-        f"If nobody is listening (agent stopped, not installed, or restarting), {c('ask_agent')} returns None "
-        f"and {c('run_agent')} starts a new {c('jiuwenswarm-process')} exactly as before.",
-        "If the agent took the prompt but the answer was lost, the result is exit code -1 and the prompt is "
-        "<b>not</b> run again elsewhere - it may already have acted (stopped an app, dimmed the screen).",
+        f"{c('gateway_route.ask_gateway(prompt, event, 240)')} finds the Gateway on 127.0.0.1: the cached "
+        f"port, then {c('GATEWAY_PORT')} (environment, then the data root's {c('config/.env')}, default 19001), "
+        "then the desktop app's fallback port groups (+1000, +2000, +3000). A port counts only once the "
+        f"Gateway greets with {c('connection.ack')}.",
+        f"It sends {c('chat.send')} on the {c('/tui')} route in a new session "
+        f"{c('desktop-events-<event>-<time>-<random>')}, mode {c('code.normal')}, and writes the tool calls, "
+        "their results and the answer to the log.",
+        "If the user turned Gateway permissions on, each command arrives as a permission card first. Only "
+        f"this install's {c('python -m jiuwenswarm.desktop_events')} {c('brightness')}, {c('stop-apps')}, "
+        f"{c('optimise')} or {c('notify')}, with nothing chained after it, is answered {c('allow_once')}; "
+        f"every other card gets {c('reject')}, and nothing is ever allowed permanently.",
+        f"If no Gateway answers, {c('run_agent')} starts a new {c('jiuwenswarm-process')} exactly as before "
+        f"(route {c('auto')}).",
+        f"If the request reached the Gateway but the connection was lost, the result is exit code -1 and the "
+        "prompt is <b>not</b> run again elsewhere - it may already have acted (stopped an app, dimmed the "
+        "screen).",
     ]),
-    P(f"The answer log records which path ran: {c('exit: 0 after 7s (desktop agent)')} or "
-      f"{c('(new process)')}; {c('events.log')} says the same, and the agent logs "
-      f"{c('agent: ready / answered a prompt with exit N in Xs')}."),
-    P("6.2 Protocol", h2),
-    P("One JSON line in, one JSON line out, then the connection closes:"),
-    code_block("""
-{"prompt": "...", "timeout": 240}   ->  {"code": 0, "output": "..."}
-{"ping": true}                      ->  {"ready": true, "pid": 9696, "busy": false,
-                                          "jobs": 5, "started": "2026-12-16T18:16:41+08:00"}
-"""),
-    P("6.3 Operating it", h2),
+    P(f"The answer log records which path ran: {c('exit: 0 after 9s (gateway)')} or {c('(new process)')}; "
+      f"{c('events.log')} says the same."),
+    P("6.2 Operating it", h2),
     table([
         ["Command", "Effect"],
-        [c("jiuwenswarm-events agent"), "Status: running or not, pid, idle/busy, prompts answered."],
-        [c("jiuwenswarm-events agent restart"), "Restart it - needed after changing the model or configuration, "
-                                                "which the warm Runtime loaded at start."],
-        [c("jiuwenswarm-events agent stop | start"), "Unload / load the LaunchAgent. While stopped, prompts fall "
-                                                     "back to a new process each."],
+        [c("jiuwenswarm-events route"), f"Show the route: {c('auto')} (default: the Gateway, else a new "
+                                        f"process), {c('gateway')} (Gateway only; nothing runs without it) "
+                                        f"or {c('local')} (always a new process)."],
+        [c("jiuwenswarm-events route gateway"), "Set it; it applies from the next event."],
+        [c("jiuwenswarm-events status"), "Also shows the Gateway it found, or that it is not running."],
     ], [2.4 * inch, 4.1 * inch]),
     Spacer(1, 6),
-    P("launchd restarts the agent after a crash or a failed start (at most once a minute), but not after "
-      f"{c('agent stop')}. It holds about 270 MB while waiting."),
-    P("6.4 Measured on macOS (2026-12-16)", h2),
+    P("6.3 Measured on macOS (2026-12-17)", h2),
     table([
-        ["Scenario", "Before (new process)", "Desktop agent"],
-        ["Power saving (dim + report)", "12 s", "9 s first, 7 s after"],
-        ["Optimise > Stop (stop 2 apps + report)", "21-28 s", "8 s from click to done"],
-        ["Two events at once", "-", "7 s + 7 s, queued, both correct"],
-        ["Agent stopped", "-", "11 s, falls back to a new process"],
-    ], [2.6 * inch, 1.7 * inch, 2.2 * inch]),
+        ["Scenario", "Result"],
+        ["Power saving (dim + report)", "8-9 s through the Gateway (x5); 11-12 s as a new process (x3)"],
+        ["Optimise > Stop (stop 8 apps + PID 1 + report)", "12 s; 8 stopped, launchd refused"],
+        ["Two events at once", "9 s + 6 s, separate sessions, both correct"],
+        ["Gateway permissions on", "allow-listed commands allowed once; a touch command rejected, not run"],
+    ], [3.0 * inch, 3.5 * inch]),
     Spacer(1, 6),
     P("What remains is the model's own work: thinking and calling the tools the prompt asks for.", small),
 ]
@@ -437,7 +436,7 @@ cli.main(["listen"])
       f"for an extra module to import, and {c('PYTHONSTARTUP')} is not honoured for {c('-m')} runs. So replace "
       "that one launch step with your own thin wrapper script that does the import from 7.1 and then calls "
       f"{c('cli.main([\"listen\", ...])')} with the same arguments. Your source's events reach the desktop "
-      "agent like any other: nothing to wire on that side."),
+      "Gateway like any other: nothing to wire on that side."),
     P("This is a deliberate v1 boundary: the protocol is scoped to poll/callback sources started by code you "
       "control, not to dynamic plugin discovery (entry points, drop-in directories).", small),
 ]
@@ -449,12 +448,13 @@ story += [
         ["File", "Role"],
         [c("registry.py"), f"EventSource protocol, {c('register_source')}, {c('unregister_source')}, "
                            f"{c('sources_for')}."],
-        [c("events.py"), f"{c('fire()')}, {c('run_hooks()')}, {c('render_prompt()')}, {c('run_agent()')} (desktop "
-                         f"agent first, new process as fallback), {c('notify()')}, the notification language "
-                         "setting and the localized unplug text."],
-        [c("agent_service.py"), f"The desktop agent: {c('serve()')} (warm Runtime, Unix socket, one prompt at a "
-                                f"time), {c('ask_agent()')} and {c('ping_agent()')} for callers."],
-        [c("macos.py"), f"The macOS listener and its LaunchAgents (listener, post-update, agent); "
+        [c("events.py"), f"{c('fire()')}, {c('run_hooks()')}, {c('render_prompt()')}, {c('run_agent()')} (the "
+                         f"Gateway first, new process as fallback), {c('notify()')}, the notification language "
+                         "and route settings, and the localized unplug text."],
+        [c("gateway_route.py"), f"Through the Gateway: {c('ask_gateway()')}, {c('discover_gateway()')} and "
+                                f"{c('permission_decision()')} for permission cards."],
+        [c("macos.py"), f"The macOS listener and its LaunchAgents (listener, post-update; it removes the retired "
+                        f"agent); "
                         f"{c('show_notification()')} (dialog), {c('show_mascot_notification()')} (bee popup, "
                         "buttons, forms), the Optimise form and " + c("stop_apps()") + ", screen brightness."],
         [c("windows.py"), "The Windows listener, its Task Scheduler tasks and the notification balloon."],
@@ -462,12 +462,12 @@ story += [
         [c("assets/mascot_popup.js"), "The transparent always-on-top panel and button targets "
                                       f"({c('event:')}, {c('run:')}, apps, URLs)."],
         [c("cli.py"), f"{c('jiuwenswarm-events')}: install, listen, fire, notify, language, brightness, optimise, "
-                      f"stop-apps, agent, status, and the sample prompts (including {c('power-saving')} and "
+                      f"stop-apps, route, status, and the sample prompts (including {c('power-saving')} and "
                       f"{c('cpu-optimise')})."],
         [c("chrome-cpu-demo.html"), "Demo page that loads every core from Chrome to show the cpu-high flow "
                                     f"({c('chrome-cpu-demo-zh.html')}: always Chinese)."],
-        [c("ARCHITECTURE.md"), "Full system architecture, per-event flowchart, the desktop agent's design and "
-                               "its end-to-end verification."],
+        [c("ARCHITECTURE.md"), "Full system architecture, per-event flowchart, the Gateway route's design "
+                               "and its end-to-end verification."],
     ], [1.75 * inch, 4.75 * inch]),
 ]
 

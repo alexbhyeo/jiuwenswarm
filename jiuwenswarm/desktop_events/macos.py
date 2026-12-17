@@ -50,6 +50,8 @@ from jiuwenswarm.desktop_events.registry import EventSource, sources_for
 from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, DEFAULT_CPU_THRESHOLD, EventTracker
 
 LABEL_PREFIX = "com.jiuwenswarm.desktop-events"
+# The socket the retired desktop agent listened on (``<root>/run/``).
+RETIRED_AGENT_SOCKET = "desktop-events-agent.sock"
 INSTALL_HISTORY = Path("/Library/Receipts/InstallHistory.plist")
 VOLUMES = Path("/Volumes")
 
@@ -125,8 +127,13 @@ def task_names() -> dict[str, str]:
     return {
         "listener": f"{LABEL_PREFIX}.listener{suffix}",
         "post-update": f"{LABEL_PREFIX}.post-update{suffix}",
-        "agent": f"{LABEL_PREFIX}.agent{suffix}",
     }
+
+
+def retired_agent_label() -> str:
+    """The LaunchAgent of the always-on desktop agent, which event prompts no longer use:
+    they go through the Gateway, or a new jiuwenswarm-process when it is not running."""
+    return f"{LABEL_PREFIX}.agent{events.instance_suffix()}"
 
 
 def plist_path(label: str) -> Path:
@@ -169,21 +176,6 @@ def listener_plist(battery_threshold: int, cpu_threshold: int = DEFAULT_CPU_THRE
     )
 
 
-def agent_plist() -> bytes:
-    """The desktop agent (``agent_service``): starts at login and keeps a warm JiuwenSwarm
-    Runtime for event prompts. launchd restarts it after a crash or a failed start (a
-    non-zero exit), but not after ``agent stop`` or uninstall."""
-    return _agent(
-        task_names()["agent"],
-        ["agent-serve"],
-        {
-            "RunAtLoad": True,
-            "KeepAlive": {"Crashed": True, "SuccessfulExit": False},
-            "ThrottleInterval": 60,
-        },
-    )
-
-
 def update_plist() -> bytes:
     return _agent(
         task_names()["post-update"],
@@ -205,7 +197,7 @@ def register_tasks(
 ) -> dict[str, str]:
     names = task_names()
     listener_body = listener_plist(battery_threshold, cpu_threshold)
-    for key, body in (("listener", listener_body), ("post-update", update_plist()), ("agent", agent_plist())):
+    for key, body in (("listener", listener_body), ("post-update", update_plist())):
         path = plist_path(names[key])
         path.parent.mkdir(parents=True, exist_ok=True)
         events.log_dir().mkdir(parents=True, exist_ok=True)
@@ -218,32 +210,24 @@ def register_tasks(
     if result.returncode != 0:
         raise RuntimeError(f"launchctl could not load {update}: {(result.stderr or result.stdout).strip()}")
     check_updates()  # records where the install history stands, firing nothing
-    # The desktop agent is loaded now too: it has no --boot side effect, and event prompts
-    # are fast from the start.
-    start_agent()
+    retire_desktop_agent()
     return names
 
 
-def start_agent() -> bool:
-    """(Re)load and start the desktop agent's LaunchAgent; True once launchd accepted it."""
-    path = plist_path(task_names()["agent"])
-    if not path.is_file():
-        return False
-    _launchctl("bootout", _domain(), str(path))
-    return _launchctl("bootstrap", _domain(), str(path)).returncode == 0
-
-
-def restart_agent() -> bool:
-    """Restart the desktop agent, e.g. after changing the model or its configuration."""
-    result = _launchctl("kickstart", "-k", f"{_domain()}/{task_names()['agent']}")
-    return result.returncode == 0 or start_agent()
-
-
-def stop_agent() -> bool:
-    """Stop the desktop agent until the next login or ``start_agent``; event prompts then
-    run in a new jiuwenswarm-process each, as without it."""
-    path = plist_path(task_names()["agent"])
-    return _launchctl("bootout", _domain(), str(path)).returncode == 0
+def retire_desktop_agent() -> bool:
+    """Unload and delete the retired desktop agent's LaunchAgent, and its socket, where an
+    earlier install left them; True when there was something to remove."""
+    label = retired_agent_label()
+    path = plist_path(label)
+    socket_path = get_user_workspace_dir() / "run" / RETIRED_AGENT_SOCKET
+    loaded = _launchctl("bootout", f"{_domain()}/{label}").returncode == 0
+    found = path.exists() or socket_path.exists()
+    for leftover in (path, socket_path):
+        try:
+            leftover.unlink()
+        except FileNotFoundError:
+            pass
+    return loaded or found
 
 
 def task_exists(name: str) -> bool:
@@ -258,6 +242,8 @@ def delete_tasks() -> list[str]:
         if path.exists():
             path.unlink()
             deleted.append(name)
+    if retire_desktop_agent():
+        deleted.append(retired_agent_label())
     return deleted
 
 

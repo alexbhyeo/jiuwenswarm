@@ -109,16 +109,106 @@ def test_the_agent_run_writes_its_answer_and_is_killed_when_it_overruns(
     )
     monkeypatch.setattr(events, "find_agent", lambda: [sys.executable, str(agent)])
     monkeypatch.setattr(events, "AGENT_KILL_SECONDS", 2)
+    from jiuwenswarm.desktop_events import gateway_route
+
+    monkeypatch.setattr(gateway_route, "ask_gateway", lambda prompt, event, timeout: None)  # no Gateway
 
     log = tmp_path / "fast.log"
     assert events.run_agent("resume", "an hour", log) == 0
     text = log.read_text(encoding="utf-8")
     assert "answer to: Woke after an hour." in text
     assert "exit: 0" in text
+    assert "(new process)" in text
 
     log = tmp_path / "slow.log"
     assert events.run_agent("resume", "slow", log) == -1
     assert "killed after 2s" in log.read_text(encoding="utf-8")
+
+
+def _resume_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """A ``resume`` prompt, and a stand-in jiuwenswarm-process that records each run."""
+    prompt = events.prompt_path("resume")
+    prompt.parent.mkdir(parents=True, exist_ok=True)
+    prompt.write_text("Woke after {{argument}}.", encoding="utf-8")
+    runs: list[str] = []
+    marker = tmp_path / "process-ran"
+    agent = tmp_path / "agent.py"
+    agent.write_text(f"import pathlib\npathlib.Path({str(marker)!r}).write_text('ran')\nprint('from the process')\n",
+                     encoding="utf-8")
+    monkeypatch.setattr(events, "find_agent", lambda: runs.append("process") or [sys.executable, str(agent)])
+    return runs
+
+
+def test_the_gateway_answers_first_and_no_process_starts(
+    data_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jiuwenswarm.desktop_events import gateway_route
+
+    runs = _resume_prompt(tmp_path, monkeypatch)
+    asked = []
+    monkeypatch.setattr(
+        gateway_route, "ask_gateway",
+        lambda prompt, event, timeout: asked.append((prompt, event, timeout)) or (0, "gateway answer\n"),
+    )
+    log = tmp_path / "gateway.log"
+    assert events.run_agent("resume", "an hour", log) == 0
+    text = log.read_text(encoding="utf-8")
+    assert asked == [("Woke after an hour.", "resume", events.AGENT_TIMEOUT_SECONDS)]
+    assert "route: auto" in text and "gateway answer" in text and "(gateway)" in text
+    assert runs == []
+
+
+def test_a_lost_gateway_connection_is_not_run_again(
+    data_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jiuwenswarm.desktop_events import gateway_route
+
+    runs = _resume_prompt(tmp_path, monkeypatch)
+
+    def lost(prompt: str, event: str, timeout: int) -> None:
+        raise gateway_route.GatewayLost("connection closed")
+
+    monkeypatch.setattr(gateway_route, "ask_gateway", lost)
+    log = tmp_path / "lost.log"
+    assert events.run_agent("resume", "an hour", log) == -1
+    text = log.read_text(encoding="utf-8")
+    assert "not run again" in text and "exit: -1" in text and "(gateway)" in text
+    assert runs == [] and not (tmp_path / "process-ran").exists()
+
+
+def test_route_gateway_runs_nothing_without_a_gateway_and_route_local_skips_it(
+    data_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jiuwenswarm.desktop_events import gateway_route
+
+    runs = _resume_prompt(tmp_path, monkeypatch)
+    asked = []
+    monkeypatch.setattr(gateway_route, "ask_gateway", lambda prompt, event, timeout: asked.append(event))
+
+    assert events.set_agent_route("Gateway") == "gateway"
+    log = tmp_path / "gateway-only.log"
+    assert events.run_agent("resume", "an hour", log) == 0
+    assert "the Gateway is not running (route gateway)" in log.read_text(encoding="utf-8")
+    assert asked == ["resume"] and runs == []
+
+    assert events.set_agent_route("local") == "local"
+    log = tmp_path / "local.log"
+    assert events.run_agent("resume", "an hour", log) == 0
+    text = log.read_text(encoding="utf-8")
+    assert "from the process" in text and "(new process)" in text
+    assert asked == ["resume"] and runs == ["process"]
+
+
+def test_the_route_setting_defaults_to_auto_and_rejects_unknown_values(data_root: Path) -> None:
+    assert events.agent_route() == "auto"
+    events.settings_path().parent.mkdir(parents=True, exist_ok=True)
+    events.settings_path().write_text('{"route": "sideways", "language": "zh"}', encoding="utf-8")
+    assert events.agent_route() == "auto"
+    with pytest.raises(ValueError):
+        events.set_agent_route("desktop-agent")
+    assert events.set_agent_route(" LOCAL ") == "local"
+    assert events.agent_route() == "local"
+    assert events.notification_language() == "zh"  # other settings are kept
 
 
 def test_notify_dispatches_to_the_platform_backend(monkeypatch: pytest.MonkeyPatch) -> None:
