@@ -545,6 +545,7 @@ Existing callers checked:
 | 2026-12-17 | alexbhyeo (user) | Whole design (D-01 to D-07) | Approved ("The design is good. implement it.") | Status approved, then in-development; moved to `active/`. Implementation, deviations and verification are recorded in the F record, not here. |
 | 2026-12-18 | alexbhyeo (user) | Add the 同花顺 stock watch to Normal flow | Added | New 5.5.3 sequence diagram (login wait and permission → `stock-app-opened` → watchlist → `stock-summary` through the Gateway → 详情 / rescan / alerts / 分析 → `stock-app-closed`); D-04 notes `stock-report` on the allow-list. Details in Appendix A. |
 | 2026-12-18 | alexbhyeo (user) | Merge the stock-watch design into this document | Moved | The content of `design-stock-watch.md` is now Appendix A, and that file is removed. Fixed a Mermaid parse error in 5.5.3 (a `;` inside a message ends the statement). |
+| 2026-12-18 | alexbhyeo (user) | List candidate system, file and app events | Added (proposals only) | New Appendix B: events that fit the current design with their actions, and ideas that were avoided and why. Nothing in it is built or approved. |
 
 ## 11. References and handover
 
@@ -744,3 +745,58 @@ The popups (summary title, alert line, key-in form, 详情 / 分析 buttons) use
 | 2026-12-17 | alexbhyeo (user) | Without screen recording, ask for it; otherwise do nothing for the app | Changed: no screen recording means no events and no saved-list fallback for 同花顺; a bee popup asks for the permission with 打开设置 (Screen Recording settings) and 重新检查 (restarts the listener, which macOS needs before a grant applies). |
 | 2026-12-17 | alexbhyeo (user) | Re-read the window every 30 seconds (for a recording) | Changed: the window is read every `rescan_seconds` (default 30, at least 10; `stocks rescan`), separately from the 5-minute price check. |
 | 2026-12-17 | — | Changes found while building (implementation) | (1) The key-in step is a native dialog with a text field and the bee icon, not a text box in the bee popup: the popup panel never takes keyboard focus. (2) The agent gets each stock's latest headlines (Tencent per-stock news) with the quotes and must not search the web: no search tool is configured here, and letting the agent browse took 185 s and once led it to explore the system; with headlines it takes 14–16 s. (3) Alert levels are stored with their threshold and start over when it changes. |
+
+## Appendix B. Candidate events (proposals, not built)
+
+These are ideas for more events, collected on 2026-12-18. None of them is built or approved. Each would get its own design section (as the stock watch did in Appendix A) before it is built.
+
+"Fits the current design" means the listener can detect the event with what it already uses (the 5 s poll, macOS notifications, file watching, window OCR) and act through a local bee popup or the agent (Gateway first, or a new process, as in D-05). Effort: **S** is a few hours, **M** is about a day.
+
+### B.1 New events that fit the current design
+
+#### B.1.1 System
+
+| Event | How to detect | Action | Permission | Effort |
+| --- | --- | --- | --- | --- |
+| **Disk almost full** (e.g. < 10%) | `psutil.disk_usage` in the poll | Popup listing the biggest folders (Downloads, caches, Trash) with **Clean**, then a form like Optimise where the user ticks what to delete | None | M |
+| **Memory pressure high** | `psutil.virtual_memory` / `memory_pressure` | Same as `cpu-high`, sorted by memory, reusing the Optimise form | None | S |
+| **Battery full while plugged in** | `power-changed` and battery at 100% | "Battery full, unplug to protect it" | None | S |
+| **Battery low and unplugged** | Already detected (`battery-low`) | Offer **Power saving**, reusing the unplug action | None | S |
+| **Mac overheating** | `pmset -g therm` (CPU speed limit) | Popup with the hottest apps plus **Optimise** | None | S |
+| **Idle for a long time** | Seconds since the last input (`CGEventSourceSecondsSinceLastEventType`) | After N minutes: dim the screen or show "lock now?" | None | S |
+| **Long session without a break** | Time since unlock or resume | Break reminder every 60–90 minutes | None | S |
+| **External display connected** | Display reconfiguration callback | "Presentation mode?": turn on Do Not Disturb (via a Shortcuts shortcut) and hide noisy apps | None (Shortcuts) | M |
+| **USB drive mounted** | Already detected (`device-added`) | Offer **Back up** (copy a chosen folder) or show what's on it; remind the user to eject before sleep | None | M |
+| **Backup overdue** | `tmutil latestbackup` once a day | "No Time Machine backup for 7 days", with **Open Time Machine** | None | S |
+| **macOS update available** | `softwareupdate -l` once a day (slow, so run it in the background) | Reminder with what the update fixes, summarised by the agent | None | S |
+| **First unlock of the day** | `unlock` plus a date check | Morning brief: pre-market quotes and headlines for the watchlist, disk and battery health | None | M |
+
+#### B.1.2 Files
+
+| Event | How to detect | Action | Permission | Effort |
+| --- | --- | --- | --- | --- |
+| **Download finished** | Watch `~/Downloads` | Offer to sort it into a folder or rename it. For `.dmg`/`.pkg`, show where it came from (quarantine attribute) and warn if the source looks unknown. | Downloads folder access (asked once) | M |
+| **Screenshot taken** | New file in the screenshot folder | Popup with **Copy text** (OCR with the existing Swift helper) and **Rename** | Desktop folder access | S |
+| **App crashed** | New `.ips` file in `~/Library/Logs/DiagnosticReports` | Agent summarises the crash in plain words and suggests a fix (update, clear cache) | None | M |
+
+#### B.1.3 Apps (same app detection as 同花顺)
+
+| Event | How to detect | Action | Permission | Effort |
+| --- | --- | --- | --- | --- |
+| **Meeting app opened** (Zoom, Teams, 腾讯会议, Feishu meetings) | App start and quit, as for 同花顺 | On start: Do Not Disturb on, offer to stop heavy apps. On quit: Do Not Disturb off. | None (Shortcuts) | S |
+| **Another trading app** (东方财富, 富途, Futu Mac) | The existing `stock_watch.app` setting | The same stock watch; only the OCR markers may need tuning | Screen recording | S–M |
+| **Browser with too many tabs** | Count tabs in Chrome or Safari through AppleScript | "38 tabs using 4 GB", with **Close duplicates** | Automation permission for that browser | M |
+| **Heavy app opened on battery** (Xcode, games, video editors) | App start plus `power-changed` | "On battery: plug in or turn on power saving?" | None | S |
+| **App not used for a long time** | Track when apps were last opened | Weekly "unused apps" popup to free space | None | M |
+
+Suggested first picks (quick, useful every day, no new permissions): memory pressure, the meeting-app Do Not Disturb, battery full / low, and the first-unlock morning brief.
+
+### B.2 Possible, but avoided
+
+| Idea | Why not |
+| --- | --- |
+| Reading chat apps (微信, Feishu) or email by OCR | Private messages sent to a model; high privacy risk |
+| Watching the clipboard | Picks up passwords and secrets |
+| Controlling other apps by clicking (Accessibility API) | Needs Accessibility permission and breaks easily; one wrong click has real effects |
+| Placing trades in 同花顺 | A financial action. The stock watch stays alerts and analysis only. |
+| Wi-Fi name (e.g. "public network, use VPN") | Newer macOS versions hide the network name without Location permission for a background Python process |
