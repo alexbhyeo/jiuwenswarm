@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "视觉选角",
+  "description": "确立人物人设与三视图拼贴提示词",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "视觉选角",
+    "en": "casting"
+  },
+  "display_description": {
+    "zh": "确立人物人设与三视图拼贴提示词",
+    "en": "确立人物人设与三视图拼贴提示词"
+  }
+}

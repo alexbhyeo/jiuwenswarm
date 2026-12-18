@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "关键帧生产",
+  "description": "调用图片生成真实产出关键帧",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "关键帧生产",
+    "en": "keyframe"
+  },
+  "display_description": {
+    "zh": "调用图片生成真实产出关键帧",
+    "en": "调用图片生成真实产出关键帧"
+  }
+}

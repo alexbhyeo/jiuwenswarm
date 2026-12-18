@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "分镜脚本",
+  "description": "展开为可执行分镜脚本",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "分镜脚本",
+    "en": "storyboard"
+  },
+  "display_description": {
+    "zh": "展开为可执行分镜脚本",
+    "en": "展开为可执行分镜脚本"
+  }
+}

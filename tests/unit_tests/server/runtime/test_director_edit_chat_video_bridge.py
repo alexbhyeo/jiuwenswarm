@@ -212,7 +212,7 @@ async def test_bridge_extracts_last_of_clip1_and_first_of_clip2(
     kwargs = video_stub.calls[0]["kwargs"]
     assert kwargs["first_frame_path"] == str(clip1_call["output_path"])
     assert kwargs["last_frame_path"] == str(clip2_call["output_path"])
-    assert kwargs["prompt"] == "camera drifts gently from the garden into the house"
+    assert kwargs["prompt"].startswith("camera drifts gently from the garden into the house")
     # 过渡片段默认也有声：两段镜头视频都有声音时，中间夹一段静音过渡会在成片里
     # 出现突兀的无声空隙。
     assert kwargs["generate_audio"] is True

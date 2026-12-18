@@ -171,7 +171,11 @@ async def test_generate_extracts_last_of_clip1_and_first_of_clip2(
     kwargs = video_stub.calls[0]["kwargs"]
     assert kwargs["first_frame_path"] == str(clip1_call["output_path"])
     assert kwargs["last_frame_path"] == str(clip2_call["output_path"])
-    assert kwargs["prompt"] == "bridge the two clips smoothly"
+    # The user's text leads; the two source clips' background follows so the
+    # transition keeps the same subject and scene (c9c4c42fb).
+    assert kwargs["prompt"].startswith("bridge the two clips smoothly")
+    assert "片段一" in kwargs["prompt"] and "clip one" in kwargs["prompt"]
+    assert "片段二" in kwargs["prompt"] and "clip two" in kwargs["prompt"]
     # 桥接片是新合成的过渡镜头，没有源片音轨可沿用，默认静音。
     assert kwargs["generate_audio"] is False
 

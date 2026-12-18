@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "关键帧评审",
+  "description": "独立评审整组关键帧并打分",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "关键帧评审",
+    "en": "keyframe_verifier"
+  },
+  "display_description": {
+    "zh": "独立评审整组关键帧并打分",
+    "en": "独立评审整组关键帧并打分"
+  }
+}

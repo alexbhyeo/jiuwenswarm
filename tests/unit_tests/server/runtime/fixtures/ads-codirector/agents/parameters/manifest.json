@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "参数解析",
+  "description": "解析广告 brief 为结构化参数",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "参数解析",
+    "en": "parameters"
+  },
+  "display_description": {
+    "zh": "解析广告 brief 为结构化参数",
+    "en": "解析广告 brief 为结构化参数"
+  }
+}

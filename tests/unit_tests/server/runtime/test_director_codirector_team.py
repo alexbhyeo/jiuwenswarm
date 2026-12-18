@@ -32,6 +32,17 @@ import pytest
 from jiuwenswarm.server.runtime.director import director_team as dt
 from jiuwenswarm.server.runtime.director import director_team_bandit as bt
 
+# A copy of the ads-codirector AgentGroup package. The unit-test conftest points
+# the data root at a temporary directory, so the package is read from here
+# instead of the user's workspace.
+_FIXTURE_TEAMS_DIR = Path(__file__).resolve().parent / "fixtures"
+_REAL_TEAM_SEARCH_DIRS = dt._team_search_dirs
+
+
+@pytest.fixture(autouse=True)
+def _team_package_from_fixture(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dt, "_team_search_dirs", lambda: [_FIXTURE_TEAMS_DIR])
+
 
 # ---------------------------------------------------------------------------
 # The real AgentGroup package
@@ -596,6 +607,7 @@ async def test_broken_team_falls_back_to_single_agent(
 
 
 def test_team_unavailable_when_package_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(dt, "_team_search_dirs", _REAL_TEAM_SEARCH_DIRS)
     monkeypatch.setattr(dt, "get_agent_root_dir", lambda: tmp_path)
     with pytest.raises(dt.TeamUnavailableError):
         dt.load_team()

@@ -104,8 +104,9 @@ test('上传替换按视频分类提交', () => {
 test('两个替换入口都放开了视频卡片，并且改的是当前历史条目 + 镜像字段', () => {
   assert.match(LAB_CANVAS, /const handleSwapMedia = useCallback\(/, '没有上传替换的处理函数');
   assert.match(LAB_CANVAS, /const handleSwapMediaFromAsset = useCallback\(/, '没有素材库替换的处理函数');
-  const gates = LAB_CANVAS.match(/const isMergedSwappableCard = mergedMode === 'image' \|\| mergedMode === 'video';/g) ?? [];
-  assert.equal(gates.length, 2, '两个替换入口都应该同时接受图片和视频产物');
+  // 上传入口用 mergedMode，素材库入口在 setNodes 里用 nodeMode，判据相同。
+  assert.match(LAB_CANVAS, /const isMergedSwappableCard = mergedMode === 'image' \|\| mergedMode === 'video';/, '上传替换没有同时接受图片和视频产物');
+  assert.match(LAB_CANVAS, /const merged = nodeMode === 'image' \|\| nodeMode === 'video';/, '素材库替换没有同时接受图片和视频产物');
   // 合并卡片换内容时必须同时改 history[activeHistoryIndex] 和扁平镜像
   assert.match(LAB_CANVAS, /i === pd\.activeHistoryIndex[\s\S]{0,240}assetId: newAsset\.asset_id, filePath: newAsset\.file_path as string/, '上传替换没有写回历史条目');
   assert.match(
@@ -139,7 +140,7 @@ test('图片换片仍改用素材自己的名字（@名称 引用的是素材）
 });
 
 test('替换沿用 swappedEntryName，不再直接写死素材名', () => {
-  assert.match(LAB_CANVAS, /swappedEntryName\(pd\.name, asset\.name, mergedMode as 'image' \| 'video'\)/, '合并卡片换片没有走命名规则');
+  assert.match(LAB_CANVAS, /swappedEntryName\(pd\.name, asset\.name, (?:mergedMode|nodeMode) as 'image' \| 'video'\)/, '合并卡片换片没有走命名规则');
   const block = LAB_CANVAS.slice(LAB_CANVAS.indexOf('const handleSwapMediaFromAsset'), LAB_CANVAS.indexOf('const handleDeleteNode'));
   assert.ok(
     !/i === pd\.activeHistoryIndex \? \{ \.\.\.entry, assetId: asset\.assetId, filePath: asset\.filePath, name: asset\.name \}/.test(block),

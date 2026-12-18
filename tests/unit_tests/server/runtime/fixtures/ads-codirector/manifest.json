@@ -1,0 +1,26 @@
+{
+  "package_type": "agent_group",
+  "name": "ads-codirector",
+  "display_name": {
+    "zh": "广告片共创（Co-Director）",
+    "en": "Ads Co-Director"
+  },
+  "description": "分层多智能体广告片共创团队：MAB 三维选臂做全局优化，独立验证器逐阶段打分并因子化回填奖励，真实生成关键帧与镜头视频。",
+  "instruction": "本团队复刻 Ads Co-Director：用多臂老虎机（MAB）在「创意策略 × 叙事模式 × 美学原型」三维上做全局优化，并用独立的验证器对每一阶段交付物打分、把分数因子化回填到对应的臂，驱动下一轮选臂。团队成员各司其职、上下文互相隔离，由编排器按固定流水线调度。",
+  "agents": [
+    "leader",
+    "parameters",
+    "creative_director",
+    "creative_brief",
+    "storyline",
+    "casting",
+    "storyboard",
+    "voiceover",
+    "keyframe",
+    "video_agent",
+    "storyline_verifier",
+    "keyframe_verifier",
+    "video_verifier"
+  ],
+  "skills": []
+}

@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "创意简报",
+  "description": "合成段落式创意简报",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "创意简报",
+    "en": "creative_brief"
+  },
+  "display_description": {
+    "zh": "合成段落式创意简报",
+    "en": "合成段落式创意简报"
+  }
+}

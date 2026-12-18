@@ -27,7 +27,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, TimeoutError as PWTimeout
 
 BASE_URL = "http://localhost:5173"
-SHOT_DIR = Path("/private/tmp/claude-501/-Users-yeoboonhong-Documents-GitHub-jiuwenswarm/33907c79-5917-4011-9eb0-2df21bcfdc62/scratchpad/shots")
+SHOT_DIR = Path("/tmp/jiuwenswarm-e2e-game-workshop")
 SHOT_DIR.mkdir(parents=True, exist_ok=True)
 
 errors = []
@@ -191,7 +191,9 @@ def _run_flow(page):
         node_testid="game-workshop-lab-to-model-node",
         submit_testid="game-workshop-lab-to-model-node-submit",
         hint_testid=None,
-        drop_xy=(150, 500),
+        # The decompose run above fills the lower canvas with its parts; drop
+        # this image in the empty top-right area so its handle is not covered.
+        drop_xy=(450, 60),
         rail_category="model",
         shot_prefix="07",
     )
@@ -270,11 +272,11 @@ def _run_process_card(page, *, kind, add_menu_variant, node_testid, submit_testi
     assert not is_disabled, f"[lab:{kind}] submit button should be enabled once an image is connected"
 
     submit_btn.click()
-    print(f"[lab:{kind}] submitted; polling the real Tripo3D pipeline to completion (up to 5 min)...")
+    print(f"[lab:{kind}] submitted; polling the real Tripo3D pipeline to completion (up to 10 min)...")
     try:
-        process_node.locator(".game-lab-node-status").wait_for(timeout=300000)
+        process_node.locator(".game-lab-node-status").wait_for(timeout=600000)
     except PWTimeout:
-        print(f"[lab:{kind}] TIMEOUT waiting for the process card to resolve within 5 min")
+        print(f"[lab:{kind}] TIMEOUT waiting for the process card to resolve within 10 min")
     page.wait_for_timeout(300)
     shot(page, f"{shot_prefix}d_result")
 

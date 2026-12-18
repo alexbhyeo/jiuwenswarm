@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "剧本撰写",
+  "description": "写 4-6 场剧本并支持改稿",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "剧本撰写",
+    "en": "storyline"
+  },
+  "display_description": {
+    "zh": "写 4-6 场剧本并支持改稿",
+    "en": "写 4-6 场剧本并支持改稿"
+  }
+}

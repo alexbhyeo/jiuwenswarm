@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "广告片共创编排器",
+  "description": "leader",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "广告片共创编排器",
+    "en": "leader"
+  },
+  "display_description": {
+    "zh": "leader",
+    "en": "leader"
+  }
+}

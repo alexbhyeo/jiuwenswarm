@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "镜头视频生产",
+  "description": "调用视频生成把关键帧转成镜头视频",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "镜头视频生产",
+    "en": "video_agent"
+  },
+  "display_description": {
+    "zh": "调用视频生成把关键帧转成镜头视频",
+    "en": "调用视频生成把关键帧转成镜头视频"
+  }
+}

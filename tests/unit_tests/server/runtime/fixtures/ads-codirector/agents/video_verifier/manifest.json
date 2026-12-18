@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "成片评审与效能打分",
+  "description": "独立评审成片并给出三维策略效能分",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "成片评审与效能打分",
+    "en": "video_verifier"
+  },
+  "display_description": {
+    "zh": "独立评审成片并给出三维策略效能分",
+    "en": "独立评审成片并给出三维策略效能分"
+  }
+}

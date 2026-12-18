@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "创意总监",
+  "description": "把选臂理论综合成四段可执行指令",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "创意总监",
+    "en": "creative_director"
+  },
+  "display_description": {
+    "zh": "把选臂理论综合成四段可执行指令",
+    "en": "把选臂理论综合成四段可执行指令"
+  }
+}

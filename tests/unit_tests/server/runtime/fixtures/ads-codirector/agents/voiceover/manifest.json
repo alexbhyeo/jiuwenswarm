@@ -1,0 +1,16 @@
+{
+  "package_type": "agent_template",
+  "name": "旁白与音乐",
+  "description": "写英文旁白与音乐描述",
+  "persona": {
+    "dir": "./persona"
+  },
+  "display_name": {
+    "zh": "旁白与音乐",
+    "en": "voiceover"
+  },
+  "display_description": {
+    "zh": "写英文旁白与音乐描述",
+    "en": "写英文旁白与音乐描述"
+  }
+}
