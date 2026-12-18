@@ -19,18 +19,18 @@ files:
   - jiuwenswarm/common/i18n/catalog/en.yaml
   - jiuwenswarm/desktop_events/ARCHITECTURE.md
   - jiuwenswarm/desktop_events/README.md
-  - jiuwenswarm/desktop_events/design-stock-watch.md
+  - jiuwenswarm/desktop_events/design.md
   - tests/unit_tests/desktop_events/test_stocks.py
 designs:
   - D-20261217-1639-ths-stock-watch
-design_note: 设计按用户要求放在模块目录 jiuwenswarm/desktop_events/design-stock-watch.md，不在 designs/ 资产目录，索引无法定位该 D。
+design_note: 设计按用户要求放在模块目录 jiuwenswarm/desktop_events/design.md 附录 A（原 design-stock-watch.md，2026-12-18 并入），不在 designs/ 资产目录，索引无法定位该 D。
 ---
 
 # 同花顺自选股盯盘实施与决策归档
 
 ## 关联依据
 
-- 设计：[design-stock-watch.md](../../../jiuwenswarm/desktop_events/design-stock-watch.md)，2026-12-17 用户批准
+- 设计：[design.md 附录 A](../../../jiuwenswarm/desktop_events/design.md#appendix-a-同花顺-stock-watch)，2026-12-17 用户批准
   （截图找自选股、找不到则请用户输入；涨跌超过 X% 提醒；打开时一次、之后每 N 分钟；蜜蜂弹窗加「详情」），
   X = 3%，N = 5 分钟。
 - 模块文档：[ARCHITECTURE.md 5.4](../../../jiuwenswarm/desktop_events/ARCHITECTURE.md)、README「自选股盯盘」。

@@ -502,7 +502,7 @@ open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-d
 
 ### 5.4 自选股盯盘（`stocks.py`、`stock_ocr.py`，macOS）
 
-设计见同目录 `design-stock-watch.md`（D-20261217-1639-ths-stock-watch）。
+设计见同目录 `design.md` 附录 A（D-20261217-1639-ths-stock-watch）。
 
 - **触发**：`Listener._poll_cpu` 每轮之后调用 `_check_watched_app`：按 `stock_watch.app`（默认
   `/Applications/同花顺.app`）的 `CFBundleExecutable` 进程名找 pid，再核对可执行文件路径；
