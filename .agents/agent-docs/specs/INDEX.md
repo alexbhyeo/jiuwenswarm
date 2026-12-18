@@ -119,6 +119,7 @@ generated: true
 |---|---|---|---|---|
 | [S_24_chat-params](jiuwenswarm/extensions_v2/S_24_chat-params.md) | S | chat.params 聊天自定义参数契约 | 刘瑜 | — |
 | [S_25_request-method](jiuwenswarm/extensions_v2/S_25_request-method.md) | S | 自定义方法命名空间与 request.method 分发规约 | 刘瑜 | — |
+| [S_26_session-measure](jiuwenswarm/extensions_v2/S_26_session-measure.md) | S | session.measure / ops.session.measure 会话用量变化通知契约 | 刘瑜 | — |
 
 <a id="module-gateway-channel_manager-web"></a>
 
