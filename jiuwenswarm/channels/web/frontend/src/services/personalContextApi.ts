@@ -45,6 +45,14 @@ export type FetchItemError = {
 
 /** 单服务采集进度（后端 get_fetch_run_status / status.fetch_run_progress[id]）。 */
 export type FetchRunProgress = {
+  vision_processing?: {
+    images_total: number;
+    images_succeeded: number;
+    images_failed: number;
+    images_skipped: number;
+    text_succeeded_image_failed_items?: number;
+    usage: { input_tokens: number; output_tokens: number; unknown_calls: number };
+  };
   service_id: string;
   run_state: FetchRunState;
   progress_percent: number;
@@ -55,10 +63,29 @@ export type FetchRunProgress = {
   item_errors: FetchItemError[];
   omitted_item_errors: number;
   last_error: string | null;
+  /** 后端给出的一轮失败阶段标识：scan / fetch / pipeline / publish / config / state / timeout / unknown。 */
+  last_error_stage?: string | null;
+  /** 失败的业务错误码（如 154002），仅稳定数字码，不含内部原因文本。 */
+  last_error_code?: string | null;
   /** 本轮实际发布的 Context Markdown 节点（含目录说明）；旧历史缺字段表示未知。 */
   created_node_count?: number;
   updated_node_count?: number;
   no_new_content?: boolean;
+  collection_coverage?: { pending_items: number; incomplete_lanes: string[]; speech_configuration_required?: boolean };
+  capacity_maintenance?: {
+    status: 'succeeded' | 'over_limit' | 'failed';
+    limit_bytes?: number;
+    before_bytes?: number;
+    after_bytes?: number;
+    removed_count?: number;
+    oversized_count?: number;
+    reason?: string;
+  };
+  token_usage?: {
+    total_tokens: number | null;
+    has_estimate: boolean;
+    incomplete: boolean;
+  };
 };
 
 /** get_fetch_run_status 返回的单次运行记录；终端记录会保留 run_id 和起止时间。 */
@@ -140,7 +167,8 @@ export type FetchProvider =
   | 'feishu'
   | 'browser_bookmarks'
   | 'zhihu_reader'
-  | 'toutiao_reader';
+  | 'toutiao_reader'
+  | 'bilibili';
 
 // 后端 _normalize_time_range 接受三种 mode：all（全量）/ recent（近 N 天）/ fixed（时间区间）。
 export type TimeRangeMode = 'all' | 'recent' | 'fixed';
@@ -177,12 +205,18 @@ export type FetchServicePatch = Partial<
 >;
 
 export type PersonalContextConfig = {
+  vision_mode?: 'auto' | 'off';
+  vision_model_ref?: string | null;
+  vision_resolution?: 'disabled' | 'native' | 'auxiliary' | 'text_only';
   configured: boolean;
+  /** Read-only host OS metadata. Older servers may omit it. */
+  host_platform?: string;
   /** 总开关（独立持久化）：控制两个子开关联动，子开关切换不影响它。 */
   master_enabled: boolean;
   collection_enabled: boolean;
   agent_use_enabled: boolean;
   strategy_profile: StrategyProfile;
+  max_context_size_mb: number;
   model_index: number | null;
   model_id: string | null;
   fetch_services: FetchServiceConfig[];
@@ -206,6 +240,19 @@ export type AuthorizationResult = {
   verification_url: string | null;
   expires_at: string | null;
   error: string | null;
+  account?: string | null;
+  error_reason?: string;
+  connection_exists?: boolean;
+  transcription?: {
+    state: 'not_installed' | 'downloading' | 'importing' | 'verifying' | 'ready' | 'failed' | 'cancelled' | 'unavailable';
+    model?: string;
+    local_selected?: boolean;
+    component?: 'model' | 'runtime';
+    downloaded_bytes?: number;
+    total_bytes?: number;
+    reason?: string;
+    import_id?: string;
+  };
 };
 
 // ── Context 图 ────────────────────────────────────────────────────────────
@@ -324,7 +371,7 @@ export const pcApi = {
   getConfig: () =>
     webRequest<PersonalContextConfig>('personal_context.runtime.get_config'),
 
-  patchConfig: (patch: { strategy_profile?: StrategyProfile }) =>
+  patchConfig: (patch: { strategy_profile?: StrategyProfile; max_context_size_mb?: number; vision_mode?: 'auto' | 'off'; vision_model_ref?: string | null }) =>
     webRequest<PersonalContextConfig>(
       'personal_context.runtime.patch_config',
       { patch },
@@ -404,7 +451,7 @@ export const pcApi = {
 
   authorizeProvider: (
     provider: string,
-    credentials?: Record<string, string>,
+    credentials?: Record<string, string> | { cancel: true },
     reauthorize?: boolean,
   ) =>
     webRequest<AuthorizationResult>(
@@ -528,6 +575,7 @@ export const PROVIDER_LABEL_KEYS: Record<FetchProvider, string> = {
   browser_bookmarks: 'personalContext.provider.browserBookmarks',
   zhihu_reader: 'personalContext.provider.zhihuReader',
   toutiao_reader: 'personalContext.provider.toutiaoReader',
+  bilibili: 'personalContext.provider.bilibili',
 };
 
 /**
@@ -540,6 +588,7 @@ export const PROVIDER_ORDER: readonly FetchProvider[] = [
   'browser_bookmarks',
   'zhihu_reader',
   'toutiao_reader',
+  'bilibili',
   'feishu',
   'github',
   'gitcode',

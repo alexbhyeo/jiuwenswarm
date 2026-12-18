@@ -23,7 +23,7 @@ def configured_image_gen_model() -> str:
 
 
 def image_gen_is_minimax() -> bool:
-    """True when the configured image backend is MiniMax image-01 / live."""
+    """True when the configured image backend is MiniMax."""
     from jiuwenswarm.agents.harness.common.tools.gen_toolkits import MINIMAX
     from jiuwenswarm.server.runtime.designer.media_generation import slot_settings
 
@@ -159,7 +159,7 @@ def infer_bgm_lock(prompt: str, audio: dict[str, Any] | None = None) -> dict[str
     """Film-wide BGM lock (mood/style). Empty instruments ok — model fills tastefully."""
     audio = audio if isinstance(audio, dict) else {}
     existing = audio.get("bgm_lock") if isinstance(audio.get("bgm_lock"), dict) else {}
-    if existing.get("mood") or existing.get("style") or existing.get("rule"):
+    if any(existing.get(key) for key in ("mood", "style", "rule", "user_request")):
         out = {
             "mood": str(existing.get("mood") or "")[:120],
             "style": str(existing.get("style") or "")[:120],
@@ -172,6 +172,9 @@ def infer_bgm_lock(prompt: str, audio: dict[str, Any] | None = None) -> dict[str
                 or "Non-vocal underscore only; never drown dialogue; keep one film score identity."
             )[:280],
         }
+        for key, limit in (("user_request", 280), ("tempo_bpm", 24), ("key", 40)):
+            if str(existing.get(key) or "").strip():
+                out[key] = str(existing[key])[:limit]
         return out
     from jiuwenswarm.server.runtime.designer.pipeline.content_language import (
         current_content_language,
@@ -265,6 +268,29 @@ _NO_DIALOGUE_MARKERS = (
     "不说话",
     "纯视觉",
 )
+# Music off, dialogue may stay.
+_NO_MUSIC_MARKERS = (
+    "no music",
+    "no bgm",
+    "no soundtrack",
+    "no background music",
+    "without music",
+    "without bgm",
+    "不要音乐",
+    "不要配乐",
+    "不要背景音乐",
+    "不要bgm",
+    "无配乐",
+    "无音乐",
+    "无背景音乐",
+    "无bgm",
+)
+
+
+def prompt_declines_music(prompt: str) -> bool:
+    """True when the user asked for silence or explicitly for no music / BGM."""
+    text = (prompt or "").lower()
+    return prompt_requests_full_silence(text) or any(marker in text for marker in _NO_MUSIC_MARKERS)
 
 
 def prompt_requests_full_silence(prompt: str) -> bool:
@@ -285,7 +311,8 @@ def apply_default_speech_policy(audio: dict[str, Any], prompt: str = "") -> dict
     """Speech stays on unless the user asked for silence or mime.
 
     An already-silent policy is left silent so a stored silent film is not
-    reopened. Otherwise include_speech is true and a music bed stays underneath.
+    reopened. Music is opt-in: a film only carries a score when the user asked
+    for one, because no clip can render it and no music node exists.
     """
     out = dict(audio or {})
     if str(out.get("policy") or "") == "silent" or user_declined_speech(prompt):
@@ -299,7 +326,7 @@ def apply_default_speech_policy(audio: dict[str, Any], prompt: str = "") -> dict
         return out
     out["include_speech"] = True
     if "include_music" not in out:
-        out["include_music"] = True
+        out["include_music"] = False
     if out.get("include_music"):
         out["policy"] = "speech_and_music"
     else:
@@ -353,10 +380,21 @@ def ensure_audio_locks_on_analysis(
     )
     out["language_lock"] = lang
     audio["language_lock"] = lang
-    bgm = infer_bgm_lock(user, {**audio, "bgm_lock": out.get("bgm_lock") or audio.get("bgm_lock")})
+    audio = apply_default_speech_policy(audio, user)
+    # The user's request decides whether this film has a score; the analysis
+    # model does not. Music is opt-in and stays scoped to session / music nodes.
+    request = detect_music_request(user)
+    if audio.get("policy") != "silent" and str(user).strip():
+        audio["include_music"] = bool(request["requested"])
+    if audio.get("include_music"):
+        bgm = infer_bgm_lock(
+            user, {**audio, "bgm_lock": out.get("bgm_lock") or audio.get("bgm_lock")}
+        )
+    else:
+        bgm = {}
     out["bgm_lock"] = bgm
     audio["bgm_lock"] = bgm
-    audio = apply_default_speech_policy(audio, user)
+    audio["music_requested"] = bool(request["requested"])
     characters = [c for c in (out.get("characters") or []) if isinstance(c, dict)]
     shots = []
     any_speech = False
@@ -390,68 +428,32 @@ def ensure_audio_locks_on_analysis(
     return out
 
 
-def audio_lock_prompt_block(
-    *,
-    language_lock: str = "",
-    speech_by_character: dict[str, str] | None = None,
-    speech_line: str = "",
-    bgm_lock: dict[str, Any] | None = None,
-    include_speech: bool = False,
-    include_music: bool = False,
-    clip_embedded: bool = False,
-) -> str:
-    """Director / clip prompt clause for locked speech + BGM (+ video-model audio)."""
-    lines: list[str] = []
-    lang = _normalize_language(language_lock) if language_lock else ""
-    if lang:
-        lines.append(
-            f"LANGUAGE LOCK: all spoken dialogue in this film must be "
-            f"{language_display_name(lang)} ({lang}). Do not switch languages."
-        )
-    by_char = speech_by_character if isinstance(speech_by_character, dict) else {}
-    if include_speech or by_char or speech_line:
-        if by_char:
-            bits = "; ".join(f"{cid} says exactly: \"{line}\"" for cid, line in by_char.items())
-            lines.append(
-                f"SPEECH LOCK (per character this clip): {bits}. "
-                "Lip-sync timing; do not invent extra lines or off-cast speakers."
-            )
-        elif speech_line:
-            lines.append(
-                f"SPEECH LOCK (this clip): speak exactly: \"{speech_line[:280]}\". "
-                "No extra dialogue."
-            )
-        elif include_speech:
-            lines.append(
-                "SPEECH LOCK: include natural diegetic speech for on-screen cast this shot "
-                f"in {language_display_name(lang or 'en')}; keep lines short."
-            )
-    else:
-        lines.append("SPEECH LOCK: intentional silence this shot — no invented dialogue.")
-    bgm = bgm_lock if isinstance(bgm_lock, dict) else {}
-    if include_music or bgm:
-        lines.append(
-            "BGM LOCK (film-wide, NOT in this clip): one score is mixed onto the "
-            "concatenated film at compose. "
-            f"mood={bgm.get('mood') or 'cinematic'}; "
-            f"style={bgm.get('style') or 'soft underscore'}; "
-            f"instruments={bgm.get('instruments') or 'tasteful non-vocal'}. "
-            "Do NOT generate music, underscore, or ambient bed inside this clip."
-        )
-    else:
-        lines.append("BGM LOCK: no underscore this film; clip stays dialogue-only or silent.")
-    has_speech = include_speech or by_char or speech_line
-    if clip_embedded and has_speech:
-        lines.append(
-            "AUDIO ROUTE: this clip may synthesize NATIVE DIALOGUE only "
-            "(video-model audio=true). No BGM in the clip — score is one track after concat."
-        )
-    elif has_speech:
-        lines.append(
-            "AUDIO ROUTE: clip audio = spoken lines only. Film BGM is a separate "
-            "Music node mixed after concat."
-        )
-    return "\n".join(lines).strip()
+def detect_music_request(prompt: str) -> dict[str, bool]:
+    """Whether the user asked for a score, and whether they asked for none.
+
+    The user decides this, not the analysis model: a film only carries music
+    when the request names it.
+    """
+    text = (prompt or "").lower()
+    # "b gm" covers the spaced form chat input produces ("B GM" for BGM).
+    requested_markers = ("music", "bgm", "soundtrack", "score", "song", "配乐", "音乐", "b gm")
+    declined_markers = (
+        "no music",
+        "without music",
+        "no bgm",
+        "no soundtrack",
+        "no score",
+        "不要配乐",
+        "不要音乐",
+        "无配乐",
+        "无音乐",
+        "不需要配乐",
+        "不要背景音乐",
+        "没有配乐",
+    )
+    declined = any(m in text for m in declined_markers)
+    requested = any(m in text for m in requested_markers) and not declined
+    return {"requested": requested, "declined": declined}
 
 
 def resolve_audio_intent_flags(meta: dict[str, Any] | None, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -485,12 +487,9 @@ def resolve_audio_intent_flags(meta: dict[str, Any] | None, cfg: dict[str, Any] 
         or speech_line
         or cfg.get("include_speech")
     )
-    include_music = bool(
-        audio.get("include_music")
-        or audio.get("policy") in {"optional_music", "music", "speech_and_music"}
-        or cfg.get("include_music")
-        or bgm
-    )
+    # Music is opt-in: a policy name never implies a score. A legacy graph can
+    # still carry a film-wide bgm_lock, which enables music at the session/music level.
+    include_music = bool(audio.get("include_music") or cfg.get("include_music") or bgm)
     if str(audio.get("policy") or "") == "silent":
         include_speech = False
         include_music = False
@@ -620,7 +619,11 @@ def stamp_audio_fields_on_clip_config(
     meta: dict[str, Any] | None = None,
     clip_embedded: bool = False,
 ) -> dict[str, Any]:
-    """Mutate clip config with locked speech/BGM/language + video-audio flags."""
+    """Mutate clip config with locked speech/language/sound + video-audio flags.
+
+    Film-wide ``bgm_lock`` stays on session metadata for the music/compose
+    nodes only — a clip never carries a BGM lock or requests music.
+    """
     analysis = analysis if isinstance(analysis, dict) else {}
     meta = meta if isinstance(meta, dict) else {}
     shot = shot if isinstance(shot, dict) else {}
@@ -642,26 +645,26 @@ def stamp_audio_fields_on_clip_config(
     speech_line = speech_line_from_by_character(by_char) or str(
         shot.get("speech_line") or cfg.get("speech_line") or ""
     ).strip()
-    bgm = shot.get("bgm_lock") if isinstance(shot.get("bgm_lock"), dict) else None
-    if not bgm:
-        bgm = analysis.get("bgm_lock") if isinstance(analysis.get("bgm_lock"), dict) else None
-    if not bgm:
-        bgm = audio.get("bgm_lock") if isinstance(audio.get("bgm_lock"), dict) else infer_bgm_lock("")
     cfg["language_lock"] = _normalize_language(lang)
     cfg["speech_by_character"] = by_char
     cfg["speech_line"] = speech_line
-    cfg["bgm_lock"] = bgm
+    cfg.pop("bgm_lock", None)
+    cfg.pop("include_music", None)
+    policy = str(audio.get("policy") or "").strip()
     include_speech = bool(audio.get("include_speech") or by_char or speech_line)
-    include_music = bool(
-        audio.get("include_music")
-        or audio.get("policy") in {"optional_music", "music", "speech_and_music"}
-        or bgm
-    )
-    if str(audio.get("policy") or "") == "silent":
+    cfg["audio_policy"] = policy
+    if policy == "silent":
         include_speech = False
-        include_music = False
+        by_char = {}
+        speech_line = ""
+        cfg["speech_by_character"] = {}
+        cfg["speech_line"] = ""
+        cfg["sfx"] = []
     cfg["include_speech"] = include_speech
-    cfg["include_music"] = include_music
+    if policy != "silent":
+        cues = shot.get("sfx") or shot.get("sound_cues") or cfg.get("sfx")
+        if isinstance(cues, (list, tuple)):
+            cfg["sfx"] = [str(c).strip()[:80] for c in cues if str(c).strip()][:4]
     # Clip-native audio is dialogue only. Missing music backends never fold BGM
     # into the clip — compose mixes one brief-derived score after concat.
     if include_speech and (

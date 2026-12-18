@@ -1,4 +1,5 @@
 import { webRequest } from '../../services/webClient';
+import type { ModelSelection } from '../../types';
 import type {
   DesignerExecutionGraph,
   DesignerExecutionRun,
@@ -6,7 +7,27 @@ import type {
   DesignerMediaCapabilities,
   DesignerGraphSummary,
 } from './executionGraphTypes';
-import type { DesignerChatMessage } from './designerChatStore';
+import type { DesignerStoredReference } from './designerReferences';
+
+export type DesignerChatRole = 'user' | 'assistant' | 'system';
+
+export type DesignerChatMessageKind = // Runtime emits user/chat_ack; other kinds preserve legacy canvas chat history.
+  | 'user'
+  | 'thinking'
+  | 'bootstrap_done'
+  | 'bootstrap_error'
+  | 'chat_ack'
+  | 'chat_error'
+  | 'not_implemented';
+
+export type DesignerChatMessage = {
+  id: string;
+  role: DesignerChatRole;
+  content: string;
+  kind: DesignerChatMessageKind;
+  createdAt: number;
+  references?: DesignerStoredReference[];
+};
 
 export type DesignerSessionSummary = {
   session_id: string;
@@ -35,23 +56,14 @@ export type DesignerWorkspace = {
   sessions?: DesignerSessionSummary[];
 };
 
+function stableModelPayload(selection?: ModelSelection | null): { model_selection: ModelSelection } | Record<string, never> {
+  if (!selection || selection.type !== 'model') return {};
+  const modelId = selection.id.trim();
+  if (!modelId) return {};
+  return { model_selection: { type: 'model', id: modelId } };
+}
+
 export const designerWorkspaceClient = {
-  create: (params: {
-    prompt: string;
-    createToken: string;
-    modelName?: string;
-    references?: Array<Record<string, unknown>>;
-  }) =>
-    webRequest<DesignerWorkspace>(
-      'designer.workspace.create',
-      {
-        prompt: params.prompt,
-        create_token: params.createToken,
-        ...(params.modelName ? { model_name: params.modelName } : {}),
-        ...(params.references?.length ? { references: params.references } : {}),
-      },
-      { timeoutMs: 60_000 },
-    ),
   get: (projectId: string, sessionId?: string) =>
     webRequest<DesignerWorkspace>('designer.workspace.get', {
       project_id: projectId,
@@ -67,6 +79,7 @@ export const designerWorkspaceClient = {
     sessionId: string;
     prompt: string;
     modelName?: string;
+    modelSelection?: ModelSelection | null;
     references?: Array<Record<string, unknown>>;
   }) =>
     webRequest<DesignerWorkspace>(
@@ -76,6 +89,7 @@ export const designerWorkspaceClient = {
         session_id: params.sessionId,
         prompt: params.prompt,
         ...(params.modelName ? { model_name: params.modelName } : {}),
+        ...stableModelPayload(params.modelSelection),
         ...(params.references?.length ? { references: params.references } : {}),
       },
       { timeoutMs: 60_000 },
@@ -91,8 +105,11 @@ export const designerGraphClient = {
       projectId ? { project_id: projectId } : {},
     ),
 
-  save: (graph: DesignerExecutionGraph) =>
-    webRequest<{ graph: DesignerExecutionGraph }>('designer.graph.save', { graph }),
+  save: (graph: DesignerExecutionGraph, options?: { layoutOnly?: boolean }) =>
+    webRequest<{ graph: DesignerExecutionGraph }>('designer.graph.save', {
+      graph,
+      ...(options?.layoutOnly ? { layout_only: true } : {}),
+    }),
 
   patch: (graphId: string, patch: DesignerGraphPatch) =>
     webRequest<{ graph: DesignerExecutionGraph }>('designer.graph.patch', {
@@ -103,7 +120,13 @@ export const designerGraphClient = {
   mediaCapabilities: (graphId?: string) =>
     webRequest<DesignerMediaCapabilities>('designer.media.capabilities', graphId ? { graph_id: graphId } : {}),
 
-  startRun: (params: { graphId?: string; runId?: string; nodeId?: string; cascade?: boolean }) =>
+  startRun: (params: {
+    graphId?: string;
+    runId?: string;
+    nodeId?: string;
+    cascade?: boolean;
+    sessionId?: string;
+  }) =>
     webRequest<{
       run: DesignerExecutionRun;
       warning?: string | null;
@@ -113,6 +136,9 @@ export const designerGraphClient = {
       ...(params.runId ? { run_id: params.runId } : {}),
       ...(params.nodeId ? { node_id: params.nodeId } : {}),
       ...(params.cascade ? { cascade: true } : {}),
+      // The graph owns a session; sending it routes run pushes to that session
+      // instead of whichever session the RPC envelope happened to carry.
+      ...(params.sessionId ? { session_id: params.sessionId } : {}),
     }),
 
   getRun: (params: { runId?: string; graphId?: string }) =>
@@ -122,21 +148,4 @@ export const designerGraphClient = {
     }),
 
   cancelRun: (runId: string) => webRequest<{ run: DesignerExecutionRun }>('designer.run.cancel', { run_id: runId }),
-
-  listAgentTemplates: () =>
-    webRequest<{ templates?: Array<{ id?: string; displayName?: { zh?: string; en?: string } }> }>(
-      'agent_templates.list',
-      {},
-    ),
-
-  getAgentGroup: (id: string) =>
-    webRequest<{
-      group?: {
-        id?: string;
-        members?: Array<{
-          id?: string;
-          displayName?: { zh?: string; en?: string };
-        }>;
-      };
-    }>('agent_groups.show', { id }),
 };

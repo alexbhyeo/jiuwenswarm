@@ -2,12 +2,12 @@
 
 """Config-sourced swarm-owned tool providers for team assembly.
 
-Only swarm-owned tools are declared here as individual ``swarm.*`` tool
-elements, each self-gated by the config source and filtered against the swarm
-``TOOL_WHITELIST``:
+Swarm-owned tools are declared here as individual ``swarm.*`` tool
+elements and gated by the config source. Shared tool factories use
+``TOOL_WHITELIST``; discovery is built for each member's session:
 
 * ``swarm.skill_toolkit`` — skill discovery / install / uninstall tools.
-* ``swarm.skill_retrieval`` — agentic installed skill tree retrieval tools.
+* ``swarm.skill_retrieval`` — session capability search and Skill directory browsing.
 * ``swarm.user_todos`` — the personal todo tool.
 * ``swarm.video`` — the video-understanding tool (``models.video`` gated).
 * ``swarm.image_gen`` — the image-generation tool (``IMAGE_GEN_API_KEY`` gated).
@@ -64,7 +64,6 @@ from jiuwenswarm.agents.harness.common.tools.skill_retrieval_toolkits import (
     SkillRetrievalToolkit,
     build_model_discovery_settings,
     is_skill_retrieval_enabled,
-    skill_sources_from_manager,
 )
 from jiuwenswarm.agents.harness.common.tools.skill_toolkits import SkillToolkit
 from jiuwenswarm.agents.harness.common.tools.symphony_toolkits import SymphonyToolkit
@@ -188,7 +187,7 @@ def _workspace_root(ctx: SwarmBuildContext) -> str | None:
 
 def _skill_library_dir(ctx: SwarmBuildContext) -> Path:
     """Return the one physical Skill library this context reads."""
-    from jiuwenswarm.common.utils import get_agent_skills_dir
+    from jiuwenswarm.common.paths import get_agent_skills_dir
 
     raw = getattr(ctx, "global_skills_dir", None)
     return Path(raw).expanduser() if raw else get_agent_skills_dir()
@@ -373,7 +372,7 @@ def _build_skill_toolkit_tools() -> list[Any]:
     at the shared agent workspace rather than at the member workspace — a
     member workspace holds a visibility document, never Skill sources.
     """
-    from jiuwenswarm.common.utils import get_agent_workspace_dir
+    from jiuwenswarm.common.paths import get_agent_workspace_dir
 
     try:
         manager = SkillManager(workspace_dir=str(get_agent_workspace_dir()))
@@ -387,36 +386,57 @@ def _build_skill_toolkit_tools() -> list[Any]:
 def skill_retrieval_toolkit_for_context(
     ctx: SwarmBuildContext,
 ) -> SkillRetrievalToolkit:
-    """Return the member runtime shared by skill_index and its prompt rail."""
+    """Return the member runtime shared by discovery and its prompt rail."""
 
     existing = getattr(ctx, "skill_retrieval_toolkit", None)
     if isinstance(existing, SkillRetrievalToolkit):
         return existing
 
+    if getattr(ctx, "skill_retrieval_prepare_error", None):
+        raise ValueError(ctx.skill_retrieval_prepare_error)
+    toolkit = _new_member_toolkit(ctx, auto_build_index=True)
+    ctx.skill_retrieval_toolkit = toolkit
+    return toolkit
+
+
+async def prepare_member_toolkit(ctx: SwarmBuildContext) -> None:
+    """Prepare a single binding for both the member's rail and its tool."""
+    if not is_skill_retrieval_enabled(ctx.config):
+        return
+    try:
+        ctx.skill_retrieval_toolkit = await SkillRetrievalToolkit.create_async(
+            lambda: _new_member_toolkit(ctx, auto_build_index=False), auto_build_index=True,
+        )
+    except Exception as exc:
+        # Do not let a synchronous factory retry a failed scan on the host loop.
+        ctx.skill_retrieval_prepare_error = str(exc) or type(exc).__name__
+        logger.warning("[swarm.skill_retrieval] preparation failed", exc_info=True)
+
+
+def _new_member_toolkit(ctx: SwarmBuildContext, *, auto_build_index: bool) -> SkillRetrievalToolkit:
     member_scope = str(
         getattr(ctx, "member_card_id", None)
         or getattr(ctx, "member_name", None)
         or getattr(ctx, "role", None)
         or "member"
     )
-    source_manager = SkillManager()
-    toolkit = SkillRetrievalToolkit(
+    from jiuwenswarm.agents.harness.common.tools.skill_retrieval_toolkits import skill_sources_from_directories
+    return SkillRetrievalToolkit(
         skill_directories=lambda: [str(_skill_library_dir(ctx))],
-        disabled_skills=load_execution_disabled_skills,
+        disabled_skills=lambda: load_execution_disabled_skills(skills_dir=_skill_library_dir(ctx)),
         visible_skill_names=lambda: visible_skill_names_for_list_skill(ctx),
-        source_by_name=lambda: skill_sources_from_manager(source_manager),
+        source_by_name=lambda: skill_sources_from_directories([_skill_library_dir(ctx)]),
         session_scope=(
             f"{ctx.session_id or 'default'}:{ctx.team_id or 'team'}:{member_scope}"
         ),
         config_base=ctx.config,
+        model=(getattr(ctx, "extras", None) or {}).get("_parent_model"),
         settings=build_model_discovery_settings(
             ctx.config,
             model=(getattr(ctx, "extras", None) or {}).get("_parent_model"),
         ),
-        auto_build_index=True,
+        auto_build_index=auto_build_index,
     )
-    ctx.skill_retrieval_toolkit = toolkit
-    return toolkit
 
 
 def _build_user_todo_tools() -> list[Any]:
@@ -500,7 +520,7 @@ def _build_symphony_tools(ctx: SwarmBuildContext) -> list[Any]:
         return []
     try:
         config = ctx.config or get_config()
-        return list(SymphonyToolkit().get_tools(config))
+        return list(SymphonyToolkit().get_tools(config, team_mode=True))
     except Exception as exc:
         logger.warning("[swarm.symphony_toolkit] construction failed: %s", exc)
         return []
@@ -560,15 +580,13 @@ def build_skill_toolkit(params: dict[str, Any], ctx: SwarmBuildContext) -> list[
     input_model=SkillRetrievalInput,
 )
 def build_skill_retrieval(params: dict[str, Any], ctx: SwarmBuildContext) -> list[Any]:
-    """Build the whitelist-filtered installed-Skill directory tool."""
+    """Build the member-owned discovery tool from this member's visibility scope."""
     SkillRetrievalInput.resolve(params, ctx)
     if not is_skill_retrieval_enabled(ctx.config):
         logger.info("[swarm.skill_retrieval] skipped: disabled")
         return []
     try:
-        return _filter_whitelist(
-            list(skill_retrieval_toolkit_for_context(ctx).get_tools())
-        )
+        return skill_retrieval_toolkit_for_context(ctx).get_tools()
     except Exception as exc:
         logger.warning("[swarm.skill_retrieval] construction failed: %s", exc)
         return []
@@ -647,7 +665,7 @@ def build_xiaoyi_phone(params: dict[str, Any], ctx: SwarmBuildContext) -> list[A
 @harness_element(
     kind=ElementKind.TOOL,
     name=SYMPHONY_TOOLKIT,
-    description="Symphony planning tools (leader only, gated by symphony.enabled).",
+    description="Symphony planning tools (leader only, gated by symphony.orchestration.enabled).",
 )
 def build_symphony_toolkit(params: dict[str, Any], ctx: SwarmBuildContext) -> list[Any]:
     """Build Symphony tools for the leader; teammates get no tools."""

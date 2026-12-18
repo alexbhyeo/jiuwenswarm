@@ -16,7 +16,7 @@ from jiuwenswarm.common.schema.message import ReqMethod
 from jiuwenswarm.runtime.events import RuntimeEvent
 from jiuwenswarm.server import agent_ws_server
 from jiuwenswarm.server.agent_ws_server import AgentWebSocketServer
-from jiuwenswarm.server.client_attachments import directory, get_attachment_directory
+from jiuwenswarm.server.client_attachments import attach, directory, get_attachment_directory
 from jiuwenswarm.server.client_attachments.watch import CLIENT_GONE_GRACE_SECONDS
 from jiuwenswarm.server.runtime.session.session_metadata import flush_pending_writes
 from tests.unit_tests.runtime.test_client_tool_control_resume import (
@@ -26,6 +26,8 @@ from tests.unit_tests.runtime.test_client_tool_control_resume import (
     _paused,
 )
 from tests.unit_tests.agentserver.client_attachments_support import (  # noqa: F401 - the fixture
+    CLIENT_APP,
+    RESOURCE,
     Socket,
     answer_async,
     answered,
@@ -57,6 +59,9 @@ def _server() -> AgentWebSocketServer:
 
 
 def test_agent_server_answers_the_attach_methods_and_a_new_gateway_link_leaves_the_attachments_alone() -> None:
+    metadata = attach.get_agent_sessions_dir() / "session-1" / "metadata.json"
+    metadata.write_text(json.dumps({**json.loads(metadata.read_text()), "message_count": 2}))  # listed once written in
+
     async def scenario() -> None:
         server = _server()
         old_link, new_link = Socket(), Socket()
@@ -71,6 +76,9 @@ def test_agent_server_answers_the_attach_methods_and_a_new_gateway_link_leaves_t
         await server.dispatch_parsed_request(new_link, renew(attachment_id), asyncio.Lock())
         assert new_link.sent[-1]["ok"] is True
         assert [c.attachment_id for c in get_attachment_directory().connections()] == [attachment_id]
+        conversations = request(ReqMethod.CLIENT_CONVERSATIONS, client_app=CLIENT_APP, resource_key=RESOURCE["key"])
+        await server.dispatch_parsed_request(new_link, conversations, asyncio.Lock())
+        assert [c["session_id"] for c in new_link.sent[-1]["payload"]["conversations"]] == ["session-1"]
 
     asyncio.run(scenario())
 
@@ -135,7 +143,7 @@ def _pushing_server(monkeypatch) -> tuple[AgentWebSocketServer, list[dict]]:
     server.send_push = push
     server._heartbeat_runtime.retain_agent = lambda *args: None
     server._execution_runtime = lambda: _AsksTheClient()
-    monkeypatch.setattr(agent_ws_server, "enqueue_history_request_completion", lambda *a, **k: None)
+    monkeypatch.setattr("jiuwenswarm.server.worker.execution_requests.enqueue_history_request_completion", lambda *a, **k: None)
     return server, pushed
 
 
@@ -145,7 +153,7 @@ async def _cross_session_message(server: AgentWebSocketServer, store_path, monke
     from jiuwenswarm.server.runtime.session.session_message_service import SessionMessageService
     from jiuwenswarm.server.runtime.session.session_message_store import SessionMessageStore
 
-    monkeypatch.setattr(agent_ws_server, "get_session_metadata", lambda *a, **k: {
+    monkeypatch.setattr("jiuwenswarm.server.worker.execution_requests.get_session_metadata", lambda *a, **k: {
         "user_id": "user-1", "channel_id": "web", "mode": "agent.code.normal"})
     store = SessionMessageStore(store_path)
     service = SessionMessageService(store=store, admission=SessionRunAdmission(),
@@ -158,7 +166,7 @@ async def _cross_session_message(server: AgentWebSocketServer, store_path, monke
         target_session_id="session-1", content="update the deck", hop_count=1, input_mode="")
     result = await server.execute_internal_session_message(
         store.claim(queued.message_id, f"execution-{uuid.uuid4().hex}", "run-1"))
-    assert result.status == "waiting_user"
+    assert result.status == "waiting_user", result
     await service.stop()
 
 
@@ -294,7 +302,7 @@ class _AsksForAnotherCall(_DocumentAgent):
 
 @pytest.mark.parametrize("is_stream", [False, True])
 def test_a_resume_whose_turn_runs_another_client_tool_sends_its_request(is_stream, monkeypatch) -> None:
-    monkeypatch.setattr(agent_ws_server, "enqueue_history_request_completion", lambda *a, **k: None)
+    monkeypatch.setattr("jiuwenswarm.server.worker.execution_requests.enqueue_history_request_completion", lambda *a, **k: None)
     session_id = "session-1"
 
     async def scenario():

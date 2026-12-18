@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -105,6 +106,32 @@ async def create(service, token="one", **params):
 
 
 @pytest.mark.asyncio
+async def test_colleague_create_and_add_retries_keep_the_original_request(service, monkeypatch):
+    from jiuwenswarm.server.jiuwenmate.service import PersistentAgentService
+
+    colleague = SimpleNamespace(name="Authoritative name", description="Profile", enabled=True,
+                                avatar_url="", category="custom", is_default=False)
+    monkeypatch.setattr(PersistentAgentService, "create_default",
+                        lambda: SimpleNamespace(get_colleague=lambda *_: colleague))
+    first = {"kind": "colleague", "id": "one", "member_name": "assistant"}
+    group = await create(service, members=[dict(first)])
+    assert group["members"][0]["display_name"] == colleague.name
+    assert await create(service, members=[dict(first)]) == group
+    with pytest.raises(gs.GroupError, match="different group"):
+        await create(service, members=[{**first, "id": "different"}])
+
+    second = {"kind": "colleague", "id": "two", "member_name": "reviewer", "display_name": "Old"}
+    args = {"user_id": "owner", "channel_id": "web", "request_id": "add"}
+    response = await service.add_member(group["group_id"], {"member": dict(second)}, **args)
+    assert response["member"]["display_name"] == colleague.name
+    assert await service.add_member(group["group_id"], {"member": dict(second)}, **args) == response
+    persisted = gs.read_group(group["group_id"])
+    assert persisted["receipts"]["add"] == second
+    with pytest.raises(gs.GroupError, match="different member"):
+        await service.add_member(group["group_id"], {"member": {**second, "id": "different"}}, **args)
+
+
+@pytest.mark.asyncio
 async def test_create_list_update_and_owner_isolation(service):
     group = await create(service)
     assert not {"compiled", "user_id", "receipts"} & group.keys()
@@ -126,6 +153,33 @@ async def test_create_list_update_and_owner_isolation(service):
         await service.update(
             group["group_id"], {"members": []}, user_id="owner", channel_id="web"
         )
+
+
+async def test_swarmchat_discovers_group_after_slow_creation_without_parent_mtime_change(
+    service, tmp_path, monkeypatch,
+):
+    from jiuwenswarm.server.jiuwenmate.swarmchat import bridge as module
+
+    sessions = gs.get_agent_sessions_dir()
+    group_id = "group-slow"
+    (sessions / group_id).mkdir(parents=True)
+    parent_mtime = sessions.stat().st_mtime_ns
+    monkeypatch.setattr(module, "get_agent_sessions_dir", gs.get_agent_sessions_dir)
+    read = Mock(wraps=gs.read_group)
+    monkeypatch.setattr(module, "read_group", read)
+    manager = SimpleNamespace(db_path=tmp_path / "agents.sqlite3", reconcile_swarmchat_requests=AsyncMock())
+    bridge = module.ColleagueGroupBridge(manager)
+    try:
+        for _ in range(5):
+            await bridge.catch_up()
+        read.assert_not_called()
+
+        assert (await create(service, token="slow"))["group_id"] == group_id
+        assert sessions.stat().st_mtime_ns == parent_mtime
+        await bridge.catch_up()
+        read.assert_called_once_with(group_id)
+    finally:
+        await bridge.aclose()
 
 
 @pytest.mark.asyncio
@@ -564,6 +618,7 @@ async def test_history_waits_for_live_backend_database_initialization(
 
     assert result == {
         "group_id": group["group_id"],
+        "auto_replies": {},
         "messages": [],
         "total": 0,
         "limit": 50,
@@ -760,18 +815,18 @@ async def test_create_and_add_members_without_count_limit(service):
     assert len(service.get(group["group_id"], user_id="owner", channel_id="web")["members"]) == 102
 
 
-def _publish_file(group, path, *, name="report.md"):
+def _publish_file(group, path, *, name="report.md", message_id="file-message", timestamp=1):
     log = GroupConversationLog(group["team_name"], group["group_id"])
     log.sync([
         ConversationMessage(
-            message_id="file-message",
+            message_id=message_id,
             team_name=group["team_name"],
             session_id=group["group_id"],
-            client_message_id="file-message",
+            client_message_id=message_id,
             sender="expert",
             sender_name="Expert",
             content=f"see {path}",
-            timestamp=1,
+            timestamp=timestamp,
             mentions=[],
             attachments=[{"name": name, "path": str(path)}],
         )
@@ -784,19 +839,223 @@ async def _attachments(service, group):
 
 
 @pytest.mark.asyncio
-async def test_file_rename_changes_display_name_without_touching_disk(service):
+async def test_file_rename_moves_file_and_updates_historical_attachments(service):
     group = await create(service)
     path = gs.group_files.team_home(group["team_name"]) / "outputs" / "report.md"
     path.parent.mkdir(parents=True)
     path.write_text("draft", encoding="utf-8")
     _publish_file(group, path)
+    legacy = gs.read_group(group["group_id"])
+    legacy["file_overrides"] = {str(path): {"name": "final.md"}}
+    gs._save(legacy)
     result = await service.file_rename(
         group["group_id"], {"path": str(path), "name": "  final.md "}, user_id="owner", channel_id="web"
     )
     assert result["name"] == "final.md"
-    assert await _attachments(service, group) == [{"name": "final.md", "path": str(path)}]
-    assert path.read_text(encoding="utf-8") == "draft"
+    target = path.with_name("final.md")
+    assert result["path"] == str(target)
+    assert result["old_path"] == str(path)
+    assert await _attachments(service, group) == [{"name": "final.md", "path": str(target)}]
+    assert not path.exists()
+    assert target.read_text(encoding="utf-8") == "draft"
     assert gs.read_group(group["group_id"])["file_overrides"][str(path)]["name"] == "final.md"
+
+
+@pytest.mark.asyncio
+async def test_repeated_rename_and_delete_follow_historical_aliases(service):
+    group = await create(service)
+    path = gs.group_files.team_home(group["team_name"]) / "outputs" / "report.md"
+    path.parent.mkdir(parents=True)
+    path.write_text("draft", encoding="utf-8")
+    _publish_file(group, path)
+    current = str(path)
+    for name in ["one.md", "two.md", "report.md", "final.md"]:
+        renamed = await service.file_rename(
+            group["group_id"], {"path": current, "name": name}, user_id="owner", channel_id="web",
+        )
+        current = renamed["path"]
+        assert await _attachments(service, group) == [{"name": name, "path": current}]
+    deleted = await service.file_delete(
+        group["group_id"], {"path": current}, user_id="owner", channel_id="web",
+    )
+    assert deleted["file_removed"]
+    assert not Path(current).exists()
+    assert await _attachments(service, group) == []
+
+
+@pytest.mark.asyncio
+async def test_reused_path_keeps_both_attachment_generations(service, monkeypatch):
+    group = await create(service)
+    path = gs.group_files.team_home(group["team_name"]) / "report.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    clock = 1_800_000_000.0
+    monkeypatch.setattr(gs.group_files, "time", SimpleNamespace(time=lambda: clock))
+    path.write_text("first", encoding="utf-8")
+    _publish_file(group, path, timestamp=int((clock - 1) * 1000))
+    await service.file_rename(
+        group["group_id"], {"path": str(path), "name": "first.md"}, user_id="owner", channel_id="web",
+    )
+    clock += 10
+    path.write_text("second", encoding="utf-8")
+    _publish_file(group, path, message_id="second-file", timestamp=int((clock - 1) * 1000))
+    history = await service.history(group["group_id"], {}, user_id="owner", channel_id="web")
+    assert [m["attachments"][0]["path"] for m in history["messages"]] == [str(path.with_name("first.md")), str(path)]
+    assert gs.group_files.group_attachment_paths(history["messages"], []) == {
+        str(path.with_name("first.md")), str(path),
+    }
+    await service.file_rename(
+        group["group_id"], {"path": str(path), "name": "second.md"}, user_id="owner", channel_id="web",
+    )
+    clock += 10
+    await service.file_rename(
+        group["group_id"], {"path": str(path.with_name("first.md")), "name": "final.md"},
+        user_id="owner", channel_id="web",
+    )
+    history = await service.history(group["group_id"], {}, user_id="owner", channel_id="web")
+    paths = [m["attachments"][0]["path"] for m in history["messages"]]
+    assert paths == [str(path.with_name("final.md")), str(path.with_name("second.md"))]
+    assert [Path(value).read_text(encoding="utf-8") for value in paths] == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_deleted_attachment_stays_hidden_when_another_file_takes_its_path(service):
+    group = await create(service)
+    path = gs.group_files.team_home(group["team_name"]) / "report.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("deleted", encoding="utf-8")
+    _publish_file(group, path)
+    await service.file_delete(group["group_id"], {"path": str(path)}, user_id="owner", channel_id="web")
+    other = path.with_name("other.md")
+    other.write_text("survivor", encoding="utf-8")
+    _publish_file(group, other, name="other.md", message_id="other-file")
+    await service.file_rename(
+        group["group_id"], {"path": str(other), "name": path.name}, user_id="owner", channel_id="web",
+    )
+    history = await service.history(group["group_id"], {}, user_id="owner", channel_id="web")
+    assert history["messages"][0]["attachments"] == []
+    assert history["messages"][1]["attachments"] == [{"name": path.name, "path": str(path)}]
+    await service.file_rename(
+        group["group_id"], {"path": str(path), "name": "survivor.md"}, user_id="owner", channel_id="web",
+    )
+    history = await service.history(group["group_id"], {}, user_id="owner", channel_id="web")
+    assert history["messages"][0]["attachments"] == []
+    assert Path(history["messages"][1]["attachments"][0]["path"]).read_text(encoding="utf-8") == "survivor"
+
+
+@pytest.mark.asyncio
+async def test_rename_to_disk_name_persists_display_name_without_moving(service, monkeypatch):
+    group = await create(service)
+    path = gs.group_files.team_home(group["team_name"]) / "report.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("keep", encoding="utf-8")
+    _publish_file(group, path)
+    state = gs.read_group(group["group_id"])
+    state["file_overrides"] = {str(path): {"name": "display.md"}}
+    gs._save(state)
+    move = Mock(side_effect=AssertionError("self rename must not move the file"))
+    monkeypatch.setattr(gs.group_files, "move_file", move)
+    await service.file_rename(
+        group["group_id"], {"path": str(path), "name": path.name}, user_id="owner", channel_id="web",
+    )
+    move.assert_not_called()
+    assert await _attachments(service, group) == [{"name": path.name, "path": str(path)}]
+    assert path.read_text(encoding="utf-8") == "keep"
+
+
+@pytest.mark.asyncio
+async def test_execution_attachment_generation_uses_publication_time(service, monkeypatch):
+    from jiuwenswarm.server.runtime.group_execution import GroupExecutions
+
+    group = await create(service)
+    state = {"file_overrides": {"/report.md": {
+        "name": "final.md", "path": "/final.md", "applies_before": 1_800_000_000,
+    }}}
+    attachment = {"name": "report.md", "path": "/report.md"}
+    old_execution = {"attachments": [attachment], "attachments_published_at": 1_799_999_999,
+                     "created_at": 1_799_999_990, "updated_at": 1_800_000_010,
+                     "execution_id": "old", "execution_kind": "agent", "status": "completed"}
+    new_execution = {**old_execution, "execution_id": "new", "attachments_published_at": 1_800_000_001}
+    GroupExecutions(group["group_id"]).path.write_text(json.dumps({
+        "old": old_execution, "new": new_execution,
+    }), encoding="utf-8")
+    group_state = gs.read_group(group["group_id"])
+    group_state.update(state)
+    gs._save(group_state)
+    monkeypatch.setattr(GroupExecutions, "reconcile", AsyncMock())
+    listed = await service.execution_list(group["group_id"], {}, user_id="owner", channel_id="web")
+    attachments = {record["execution_id"]: record["attachments"] for record in listed["executions"]}
+    assert attachments["old"] == [
+        {"name": "final.md", "path": "/final.md"},
+    ]
+    assert attachments["new"] == [attachment]
+    assert gs.group_files.group_attachment_paths([], [old_execution, new_execution], state["file_overrides"]) == {
+        "/report.md", "/final.md",
+    }
+
+
+@pytest.mark.asyncio
+async def test_execution_status_update_preserves_attachment_publication_time(service, monkeypatch):
+    from jiuwenswarm.server.runtime import group_execution as ge
+
+    group = await create(service)
+    executions = ge.GroupExecutions(group["group_id"])
+    executions.path.write_text(json.dumps({"exec": {
+        "execution_id": "exec", "execution_kind": "agent", "status": "running", "revision": 1, "attachments": [],
+    }}), encoding="utf-8")
+    monkeypatch.setattr(ge.GroupExecutions, "publish", AsyncMock())
+    monkeypatch.setattr(ge, "time", SimpleNamespace(time=lambda: 100))
+    attachment = {"name": "report.md", "path": "/report.md"}
+    await executions.update("exec", attachments=[attachment])
+    monkeypatch.setattr(ge, "time", SimpleNamespace(time=lambda: 200))
+    result = await executions.update("exec", phase="publishing")
+    assert result["updated_at"] == 200
+    assert result["attachments_published_at"] == 100
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["collision", "missing", "permission", "outside", "symlink", "save"])
+async def test_file_rename_failure_preserves_files_and_metadata(service, tmp_path, monkeypatch, failure):
+    group = await create(service)
+    root = gs.group_files.team_home(group["team_name"]) / "outputs"
+    root.mkdir(parents=True)
+    source = (tmp_path if failure == "outside" else root) / "report.md"
+    source.write_text("original", encoding="utf-8")
+    target = source.with_name("final.md")
+    if failure == "collision":
+        target.write_text("existing", encoding="utf-8")
+    if failure == "symlink":
+        link = root / "linked.md"
+        try:
+            link.symlink_to(source)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                pytest.skip("Windows account cannot create symbolic links")
+            raise
+        source = link
+    _publish_file(group, source)
+    before = gs.read_group(group["group_id"]).get("file_overrides")
+    if failure == "missing":
+        source.unlink()
+    elif failure == "permission":
+        monkeypatch.setattr(gs.group_files.os, "link", Mock(side_effect=PermissionError("denied")))
+    elif failure == "save":
+        monkeypatch.setattr(gs, "_save", Mock(side_effect=OSError("disk full")))
+    with pytest.raises(gs.GroupError) as caught:
+        await service.file_rename(
+            group["group_id"], {"path": str(source), "name": "final.md"}, user_id="owner", channel_id="web",
+        )
+    expected_code = {
+        "collision": "FILE_EXISTS", "missing": "NOT_FOUND", "permission": "PERMISSION_DENIED",
+        "outside": "FILE_RENAME_FORBIDDEN", "symlink": "FILE_RENAME_FORBIDDEN", "save": "FILE_RENAME_FAILED",
+    }
+    assert caught.value.code == expected_code[failure]
+    assert gs.read_group(group["group_id"]).get("file_overrides") == before
+    if failure != "missing":
+        assert source.read_text(encoding="utf-8") == "original"
+    if failure == "collision":
+        assert target.read_text(encoding="utf-8") == "existing"
+    else:
+        assert not target.exists()
 
 
 @pytest.mark.asyncio
@@ -869,7 +1128,12 @@ async def test_file_delete_does_not_follow_symlinks_out_of_workspace(service, tm
     target.write_text("keep", encoding="utf-8")
     link = gs.group_files.team_home(group["team_name"]) / "outputs" / "link.txt"
     link.parent.mkdir(parents=True)
-    link.symlink_to(target)
+    try:
+        link.symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows account cannot create symbolic links")
+        raise
     _publish_file(group, link, name="link.txt")
     result = await service.file_delete(group["group_id"], {"path": str(link)}, user_id="owner", channel_id="web")
     assert result["file_removed"] is False
@@ -910,6 +1174,8 @@ async def test_execution_snapshots_apply_file_overrides(service, monkeypatch):
     )
     assert listed["executions"][0]["attachments"][0]["name"] == "trip.md"
     assert fetched["attachments"][0]["name"] == "trip.md"
+    assert listed["executions"][0]["attachments"][0]["path"] == str(path.with_name("trip.md"))
+    assert fetched["attachments"][0]["path"] == str(path.with_name("trip.md"))
 
 
 @pytest.mark.asyncio
@@ -1045,3 +1311,376 @@ async def test_delete_cleans_runs_kept_under_the_outer_team_home(service, monkey
     await service.delete(group["group_id"], user_id="owner", channel_id="web")
     assert remove.await_args.kwargs["team_name"] == "group-expert-one"
     assert not runs.exists()
+
+
+@pytest.mark.asyncio
+async def test_auto_reply_defaults_and_settings_persist(service, monkeypatch):
+    from jiuwenswarm.server.runtime import group_auto_reply
+    from jiuwenswarm.server.runtime import model_routing_registry as registry
+
+    monkeypatch.setattr(group_auto_reply, "AUTO_REPLY_FEATURE_ENABLED", True)
+    group = await create(service, members=[
+        {"kind": "agent_template", "id": "leader", "member_name": "writer"},
+        {"kind": "agent_group", "id": "team", "member_name": "lab"},
+    ])
+    group_id = group["group_id"]
+    assert group["auto_reply"] == {"enabled": False, "model_selection": None}
+    assert "reply_rules" not in group
+
+    async def update(**params):
+        return await service.update(group_id, params, user_id="owner", channel_id="web")
+
+    changed = await update(auto_reply={"enabled": False})
+    assert changed["auto_reply"] == {"enabled": False, "model_selection": None}
+    assert gs.read_group(group_id)["auto_reply"]["enabled"] is False
+
+    resolved = []
+    monkeypatch.setattr(registry.ModelSelectionResolver, "__init__", lambda self: None)
+    monkeypatch.setattr(registry.ModelSelectionResolver, "resolve", lambda self, selection: resolved.append(selection))
+    changed = await update(auto_reply={"model_selection": {"type": "model", "id": "small"}})
+    assert changed["auto_reply"] == {"enabled": False, "model_selection": {"type": "model", "id": "small"}}
+    assert resolved[0].id == "small"
+    changed = await update(auto_reply={"enabled": True, "model_selection": None})
+    assert changed["auto_reply"] == {"enabled": True, "model_selection": None}
+
+    def unresolved(self, selection):
+        raise ValueError("unknown model")
+
+    monkeypatch.setattr(registry.ModelSelectionResolver, "resolve", unresolved)
+    for params in (
+        {"reply_rules": {"lab": "mention"}},
+        {"auto_reply": {"enabled": "yes"}}, {"auto_reply": {"limit": 2}}, {"auto_reply": None},
+        {"auto_reply": {"model_selection": {"type": "model", "id": "missing"}}},
+    ):
+        with pytest.raises(gs.GroupError) as rejected:
+            await update(**params)
+        assert rejected.value.code == "BAD_REQUEST"
+    with pytest.raises(gs.GroupError, match="not found"):
+        await service.update(group_id, {"auto_reply": {"enabled": False}}, user_id="other", channel_id="web")
+    assert gs.read_group(group_id)["auto_reply"]["enabled"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved_auto_reply", [None, {"enabled": True, "model_selection": None}])
+async def test_auto_reply_is_hidden_for_existing_groups(service, saved_auto_reply):
+    group = await create(service, members=[{"kind": "agent_template", "id": "leader", "member_name": "writer"}])
+    path = gs.group_path(group["group_id"])
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if saved_auto_reply is None:
+        state.pop("auto_reply", None)
+    else:
+        state["auto_reply"] = saved_auto_reply
+    # A per-member rule saved by an earlier build is ignored: one group switch covers everyone.
+    state["reply_rules"] = {"writer": "mention"}
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+    restored = service.get(group["group_id"], user_id="owner", channel_id="web")
+    assert restored["auto_reply"] == {"enabled": False, "model_selection": None}
+    assert gs.read_group(group["group_id"])["auto_reply"] == (saved_auto_reply or restored["auto_reply"])
+    assert "reply_rules" not in restored
+    history = await service.history(group["group_id"], {}, user_id="owner", channel_id="web")
+    assert history["auto_replies"] == {}
+
+
+@pytest.mark.asyncio
+async def test_remove_member_offline_idempotent_conflict_and_former_members(service):
+    group = await create(service, members=[
+        {"kind": "agent_template", "id": "leader", "member_name": "writer", "display_name": "Writer"},
+        {"kind": "agent_group", "id": "team", "member_name": "lab", "display_name": "Lab Team"},
+    ])
+    group_id = group["group_id"]
+    args = dict(user_id="owner", channel_id="web", request_id="rm-1")
+
+    removed = await service.remove_member(group_id, {"member_name": "writer", "client_request_id": "rm-1"}, **args)
+    assert removed["status"] == "removed"
+    assert removed["event_type"] == "group.member.removed"
+    assert removed["member_name"] == "writer"
+    # Idempotent retry with the same client_request_id succeeds.
+    assert await service.remove_member(group_id, {"member_name": "writer", "client_request_id": "rm-1"}, **args) == removed
+
+    with pytest.raises(gs.GroupError) as conflict:
+        await service.remove_member(group_id, {"member_name": "lab", "client_request_id": "rm-1"}, **args)
+    assert conflict.value.code == "CONFLICT"
+
+    with pytest.raises(gs.GroupError) as missing:
+        await service.remove_member(group_id, {"member_name": "writer", "client_request_id": "rm-2"}, **args)
+    assert missing.value.code == "NOT_FOUND"
+
+    public = service.get(group_id, user_id="owner", channel_id="web")
+    assert [m["member_name"] for m in public["members"]] == ["lab"]
+    assert [m["member_name"] for m in public["former_members"]] == ["writer"]
+    assert "writer" not in gs.read_group(group_id)["compiled"]
+
+    # Removing the last AI member is allowed.
+    await service.remove_member(group_id, {"member_name": "lab", "client_request_id": "rm-3"}, **args)
+    public = service.get(group_id, user_id="owner", channel_id="web")
+    assert public["members"] == []
+    assert {m["member_name"] for m in public["former_members"]} == {"writer", "lab"}
+
+
+@pytest.mark.asyncio
+async def test_legacy_group_metadata_has_member_removal_defaults(service):
+    from jiuwenswarm.server.runtime.group_metadata import read_group as read_metadata
+
+    group_id = (await create(service))["group_id"]
+    state = gs.read_group(group_id)
+    state.pop("remove_receipts", None)
+    state.pop("former_members", None)
+    gs._save(state)
+
+    metadata = read_metadata(group_id, path=gs.group_path(group_id))
+    assert metadata["remove_receipts"] == {}
+    assert metadata["former_members"] == {}
+    assert gs.read_group(group_id) == metadata
+
+
+@pytest.mark.asyncio
+async def test_remove_member_online_shuts_down_runtime_and_cancels_work(service, monkeypatch):
+    from jiuwenswarm.server.runtime.group_execution import GroupExecutions
+    from jiuwenswarm.server.runtime.group_questions import GroupQuestions, register_question_target
+
+    group = await create(service, members=[
+        {"kind": "agent_group", "id": "team", "member_name": "lab", "display_name": "Lab Team"},
+    ])
+    group_id = group["group_id"]
+
+    # Seed an active private-team execution and a pending question for the member.
+    store = GroupExecutions(group_id)
+    store.save({
+        "exec-1": {
+            "execution_id": "exec-1",
+            "member_name": "lab",
+            "execution_kind": "team",
+            "status": "running",
+            "phase": "executing",
+            "revision": 1,
+            "created_at": 100.0,
+            "updated_at": 100.0,
+            "team_session_id": "private-session-1",
+        }
+    })
+    class _DummyTarget:
+        pass
+
+    dummy_target = _DummyTarget()
+    questions = GroupQuestions(group_id)
+    target_key = register_question_target(group_id, group_id, "lab", dummy_target)
+    questions.save({
+        "q-1": {
+            "request_id": "q-1",
+            "native_request_id": "native-1",
+            "questions": [{"question": "Continue?", "options": [{"label": "Yes"}]}],
+            "source": "ask_user_interrupt",
+            "target": target_key,
+            "member_name": "lab",
+            "execution_id": "exec-1",
+            "created_at": 100.0,
+            "status": "pending",
+        }
+    })
+
+    backend = SimpleNamespace(
+        team_name=group["team_name"],
+        leader_member_name="team_leader",
+        db=SimpleNamespace(
+            initialize=AsyncMock(),
+            member=SimpleNamespace(get_member=AsyncMock(return_value=SimpleNamespace(member_name="lab"))),
+        ),
+        shutdown_member=AsyncMock(return_value=SimpleNamespace(ok=True, reason="")),
+        message_manager=SimpleNamespace(send_message=AsyncMock()),
+    )
+    service.backend_resolver = AsyncMock(return_value=backend)
+    pushes = []
+
+    class FakePush:
+        async def send_push(self, payload):
+            pushes.append(payload)
+
+    monkeypatch.setattr(
+        "jiuwenswarm.server.gateway_push.transport.WebSocketGatewayPushTransport",
+        lambda: FakePush(),
+    )
+
+    await service.remove_member(
+        group_id,
+        {"member_name": "lab", "client_request_id": "rm-online"},
+        user_id="owner",
+        channel_id="web",
+        request_id="req-online",
+    )
+
+    backend.shutdown_member.assert_awaited_once_with("lab", force=True)
+    backend.message_manager.send_message.assert_awaited_once()
+    assert store.read()["exec-1"]["status"] == "cancelled"
+    assert questions.read()["q-1"]["status"] == "cancelled"
+    service.manager_factory("web").stop_session_runtime.assert_awaited_once_with(
+        "private-session-1", reason="group.member.remove.private",
+    )
+    assert any(item["payload"].get("event_type") == "group.member.removed" for item in pushes)
+
+
+@pytest.mark.asyncio
+async def test_remove_colleague_invokes_canceller_and_marks_departed_history(service):
+    from openjiuwen.agent_teams.schema.conversation import ConversationMessage
+    from jiuwenswarm.server.jiuwenmate.swarmchat.port import converted
+
+    group = await create(service)
+    group_id = group["group_id"]
+    state = gs.read_group(group_id)
+    state["members"] = [
+        {"kind": "colleague", "id": "agent-xiaojiu", "member_name": "col-1", "display_name": "小九"},
+    ]
+    state["compiled"]["col-1"] = {
+        "member": {"member_name": "col-1", "display_name": "小九", "role_type": "host_managed"},
+        "avatar_url": "/avatar/xiaojiu.png",
+        "colleague_category": "assistant",
+        "is_default": True,
+    }
+    gs._save(state)
+
+    canceller = AsyncMock()
+    await service.remove_member(
+        group_id,
+        {"member_name": "col-1", "client_request_id": "rm-col"},
+        user_id="owner",
+        channel_id="web",
+        request_id="req-col",
+        colleague_canceller=canceller,
+    )
+    canceller.assert_awaited_once_with(group_id, "agent-xiaojiu", "col-1")
+    updated = gs.read_group(group_id)
+    msg = ConversationMessage(
+        message_id="m-1", team_name=updated["team_name"], session_id=group_id,
+        client_message_id="cm-1", sender="col-1", sender_name="小九",
+        content="请选方案 A 或 B", timestamp=1700000000000, mentions=[], attachments=[],
+    )
+    assert converted(updated, msg).sender_name == "小九 (已离群)"
+
+
+@pytest.mark.asyncio
+async def test_sync_group_roster_normalizes_model_name_for_model_group_pool(service):
+    group = await create(service)
+    state = gs.read_group(group["group_id"])
+    state["compiled"] = {
+        "expert-a": {
+            "member": {
+                "member_name": "expert-a",
+                "display_name": "Expert A",
+                "desc": "Normal expert",
+                "prompt": "be helpful",
+                "model_name": "legacy-single-model",
+            },
+        },
+        "cli-b": {
+            "member": {
+                "member_name": "cli-b",
+                "display_name": "CLI B",
+                "desc": "CLI expert",
+                "prompt": "use cli",
+                "model_name": "claude-sonnet",
+                "external_cli": {"cli_agent": "claude"},
+            },
+        },
+    }
+    allocated = []
+
+    def fake_allocate(model_name=None):
+        allocated.append(model_name)
+        return SimpleNamespace(model_name=model_name)
+
+    backend = SimpleNamespace(
+        conversation_mode="group_chat",
+        team_name=state["team_name"],
+        leader_member_name="team_leader",
+        teammate_mode="inprocess",
+        group_chat_spec=SimpleNamespace(predefined_members=[]),
+        is_model_group_pool=lambda: True,
+        allocate_model=fake_allocate,
+        db=SimpleNamespace(
+            initialize=AsyncMock(),
+            team=SimpleNamespace(get_team=AsyncMock(return_value=SimpleNamespace(team_name=state["team_name"]))),
+            member=SimpleNamespace(get_member=AsyncMock(return_value=None)),
+        ),
+        spawn_member=AsyncMock(return_value=SimpleNamespace(ok=True, reason="")),
+        spawn_external_cli_agent=AsyncMock(return_value=SimpleNamespace(ok=True, reason="")),
+        message_manager=SimpleNamespace(send_message=AsyncMock()),
+    )
+
+    await gs.sync_group_roster(state, backend)
+    assert allocated == ["*", "claude-sonnet"]
+
+
+def test_sync_child_model_config_aligns_private_team_with_outer_model_group():
+    from openjiuwen.agent_teams.schema.team import TeamRole
+    from jiuwenswarm.agents.swarm.group_chat import _sync_child_model_config
+
+    outer_entry = SimpleNamespace(model_copy=lambda deep=True: SimpleNamespace(model_name="*", api_provider="intelli_router"))
+    normal_member = SimpleNamespace(role_type=TeamRole.TEAMMATE, model_name="old-model")
+    cli_member = SimpleNamespace(role_type=TeamRole.EXTERNAL_CLI, model_name="claude-sonnet")
+    child = SimpleNamespace(
+        model_pool=[SimpleNamespace(model_name="old-model")],
+        model_pool_strategy="by_model_name",
+        model_router="stale-router",
+        model_intelli_router="stale-intelli",
+        leader=SimpleNamespace(model_name="old-model"),
+        predefined_members=[normal_member, cli_member],
+    )
+    backend = SimpleNamespace(
+        is_model_group_pool=lambda: True,
+        group_chat_spec=SimpleNamespace(
+            model_pool=[outer_entry],
+            model_pool_strategy="intelli_router",
+        ),
+    )
+
+    _sync_child_model_config(child, backend)
+    assert child.model_pool_strategy == "intelli_router"
+    assert len(child.model_pool) == 1 and child.model_pool[0].model_name == "*"
+    assert child.model_router is None and child.model_intelli_router is None
+    assert child.leader.model_name == "*"
+    assert normal_member.model_name == "*"
+    assert cli_member.model_name == "claude-sonnet"
+
+
+def test_sync_child_model_config_aligns_single_model_pool_and_skips_multi_entry_pool():
+    from openjiuwen.agent_teams.schema.team import TeamRole
+    from jiuwenswarm.agents.swarm.group_chat import _sync_child_model_config
+
+    single_entry = SimpleNamespace(model_name="new-model", model_copy=lambda deep=True: SimpleNamespace(model_name="new-model"))
+    normal_member = SimpleNamespace(role_type=TeamRole.TEAMMATE, model_name="old-model")
+    cli_member = SimpleNamespace(role_type=TeamRole.EXTERNAL_CLI, model_name="claude-sonnet")
+    child = SimpleNamespace(
+        model_pool=[SimpleNamespace(model_name="old-model")],
+        model_pool_strategy="by_model_name",
+        model_router="keep-router",
+        model_intelli_router="keep-intelli",
+        leader=SimpleNamespace(model_name="old-model"),
+        predefined_members=[normal_member, cli_member],
+    )
+    single_backend = SimpleNamespace(
+        is_model_group_pool=lambda: False,
+        group_chat_spec=SimpleNamespace(
+            model_pool=[single_entry],
+            model_pool_strategy="by_model_name",
+        ),
+    )
+
+    _sync_child_model_config(child, single_backend)
+    assert child.model_pool_strategy == "by_model_name"
+    assert len(child.model_pool) == 1 and child.model_pool[0].model_name == "new-model"
+    assert child.model_router == "keep-router" and child.model_intelli_router == "keep-intelli"
+    assert child.leader.model_name == "new-model"
+    assert normal_member.model_name == "new-model"
+    assert cli_member.model_name == "claude-sonnet"
+
+    # Multi-entry non-group pool leaves child config untouched.
+    multi_backend = SimpleNamespace(
+        is_model_group_pool=lambda: False,
+        group_chat_spec=SimpleNamespace(
+            model_pool=[SimpleNamespace(model_name="m1"), SimpleNamespace(model_name="m2")],
+            model_pool_strategy="round_robin",
+        ),
+    )
+    _sync_child_model_config(child, multi_backend)
+    assert child.model_pool_strategy == "by_model_name"
+    assert child.leader.model_name == "new-model"

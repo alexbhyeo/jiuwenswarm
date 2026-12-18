@@ -37,6 +37,7 @@ export const JIUWENMATE_METHODS = {
   modelsList: 'jiuwenmate.models.list',
   chatSend: 'jiuwenmate.chat.send',
   chatHistory: 'jiuwenmate.chat.history',
+  artifactList: 'jiuwenmate.artifact.list',
   requestGet: 'jiuwenmate.request.get',
   requestAbort: 'jiuwenmate.request.abort',
   permissionDecide: 'jiuwenmate.permission.decide',
@@ -73,12 +74,21 @@ export const JIUWENMATE_METHODS = {
 export interface JiuwenMateDingTalkAuthStatus {
   status: 'unavailable' | 'not_connected' | 'authorizing' | 'connected' | 'error';
   cli_version: string | null;
-  error_code?: 'org_access_denied' | 'authorization_expired' | 'authorization_failed';
+  error_code?:
+    | 'org_access_denied'
+    | 'authorization_expired'
+    | 'authorization_failed'
+    | 'authorization_process_unverified'
+    | 'authorization_cleanup_failed';
   operation_id?: string;
   auth_url?: string;
   user_code?: string;
   account?: string;
   organization?: string;
+  group_monitor?: {
+    status: 'discovering' | 'listening' | 'no_groups' | 'error' | 'disabled' | 'mentions_only' | 'unavailable';
+    group_count: number;
+  };
 }
 
 export interface JiuwenMateWelinkOfficeStatus {
@@ -146,10 +156,17 @@ export interface JiuwenMateWireSettings {
   capabilities: JiuwenMateWireCapabilities;
 }
 
+export interface JiuwenMatePlaceholderModel {
+  alias: string;
+  index: number;
+  reasonKey: 'placeholder' | 'incomplete' | 'invalid';
+}
+
 export interface JiuwenMateModelCatalog {
   models: JiuwenMateModelOption[];
   defaultModelId: string;
   defaultModelLabel: string;
+  placeholderModels?: JiuwenMatePlaceholderModel[];
 }
 
 export interface JiuwenMatePublishedVersion {
@@ -182,6 +199,8 @@ export interface JiuwenMateChatRequest {
   files: JiuwenMateSharedFile[];
   reason: string | null;
   draft: JiuwenMateChatDraft | null;
+  reasoning?: JiuwenMateReasoningSegment[];
+  tools?: JiuwenMateToolExecution[];
   control: JiuwenMateRequestControl | null;
   recovery: JiuwenMateRequestRecovery | null;
   approval: JiuwenMatePermissionApproval | null;
@@ -232,14 +251,41 @@ export interface JiuwenMateChatDraft {
   closed: boolean;
 }
 
-/** One pushed step: model text, the end of a model call, or the end of the execution. */
+export interface JiuwenMateReasoningSegment {
+  executionId: string;
+  segmentId: string;
+  seq: number;
+  text: string;
+  closed: boolean;
+  startedAt: number;
+  updatedAt: number;
+}
+
+export interface JiuwenMateToolExecution {
+  executionId: string;
+  toolCallId: string;
+  seq: number;
+  toolName: string;
+  argsSummary: string;
+  status: 'pending' | 'succeeded' | 'failed' | 'unknown';
+  resultSummary: string;
+  startedAt: number;
+  updatedAt: number;
+}
+
+/** One pushed step: model text, private reasoning, or a call/execution boundary. */
 export interface JiuwenMateStreamEvent {
-  kind: 'delta' | 'segment' | 'ended';
+  kind: 'delta' | 'segment' | 'ended' | 'reasoning' | 'reasoning_end' | 'tool';
   agentId: string;
   requestId: string;
   executionId: string;
   seq: number;
   text: string;
+  segmentId?: string;
+  offset?: number;
+  startedAt?: number;
+  updatedAt?: number;
+  tool?: JiuwenMateToolExecution;
 }
 
 /** How a message is shown: waiting, running, interrupted by a server restart, or its recorded outcome. */
@@ -433,9 +479,10 @@ export function withColleagueEdit(
     connectors?: readonly string[];
     plugins?: readonly string[];
     knowledge?: readonly string[];
+    starterPrompts?: readonly string[];
   },
 ): JiuwenMateWireSettings {
-  return toWireSettings(
+  const settings = toWireSettings(
     {
       ...colleague,
       name: edit.name ?? colleague.name,
@@ -451,11 +498,17 @@ export function withColleagueEdit(
         connectors: [...(edit.connectors ?? colleague.capabilities.connectors)],
         plugins: [...(edit.plugins ?? colleague.capabilities.plugins)],
         knowledge: [...(edit.knowledge ?? colleague.capabilities.knowledge)],
+        starterPrompts: [...(edit.starterPrompts ?? colleague.capabilities.starterPrompts)],
       },
     },
     models,
   );
+  // An editing client's catalog may be stale; the server validates the stored selection.
+  settings.capabilities.model = (edit.model ?? colleague.capabilities.model).trim() || null;
+  return settings;
 }
+
+export type JiuwenMateSettingsEdit = Parameters<typeof withColleagueEdit>[2];
 
 function toConnections(value: unknown, agentId: string, workspaceDir: string | null): JiuwenMateConnection[] {
   const connections = rows(value).flatMap((item): JiuwenMateConnection[] => {
@@ -513,6 +566,7 @@ export function toColleague(value: unknown): JiuwenMateColleague {
     isDefault: wire.is_default === true,
     currentVersion: typeof wire.current_version === 'string' ? wire.current_version : null,
     hasUnpublishedChanges: wire.has_unpublished_changes === true,
+    hasUnpublishedModelChanges: wire.has_unpublished_model_changes === true,
     workspaceDir,
   };
 }
@@ -552,10 +606,23 @@ export function toModelCatalog(value: unknown): JiuwenMateModelCatalog {
     const model = record(item);
     const id = text(model.selection_key);
     if (!id) return [];
-    return [{ id, label: text(model.display_name) || text(model.model_name) || id, provider: text(model.provider) }];
+    return [{
+      id,
+      label: text(model.display_name) || text(model.model_name) || id,
+      provider: text(model.provider),
+      ...(text(model.vendor_key) ? { vendorKey: text(model.vendor_key) } : {}),
+    }];
+  });
+  const placeholderModels = (Array.isArray(wire.placeholder_models) ? wire.placeholder_models : []).flatMap((item) => {
+    const row = record(item);
+    const alias = text(row.alias);
+    const reasonKey = text(row.reason_key);
+    if (!alias || !['placeholder', 'incomplete', 'invalid'].includes(reasonKey)) return [];
+    return [{ alias, index: Number(row.index) || 0, reasonKey } as JiuwenMatePlaceholderModel];
   });
   return {
     models,
+    placeholderModels,
     defaultModelId: text(wire.current_selection),
     defaultModelLabel: text(wire.current_display_name),
   };
@@ -568,10 +635,28 @@ function toDraft(value: unknown): JiuwenMateChatDraft | null {
   return { executionId, seq: wire.seq, text: text(wire.text), closed: wire.closed === true };
 }
 
+function toPrivateTool(value: unknown): JiuwenMateToolExecution | null {
+  const wire = record(value);
+  const executionId = text(wire.execution_id);
+  const toolCallId = text(wire.tool_call_id);
+  const toolName = text(wire.tool_name);
+  const status = text(wire.status) as JiuwenMateToolExecution['status'];
+  if (!executionId || !toolCallId || !toolName || count(wire.seq) <= 0
+    || !['pending', 'succeeded', 'failed', 'unknown'].includes(status)) return null;
+  return {
+    executionId, toolCallId, toolName, status, seq: count(wire.seq),
+    argsSummary: text(wire.args_summary), resultSummary: text(wire.result_summary),
+    startedAt: count(wire.started_at), updatedAt: count(wire.updated_at),
+  };
+}
+
 export function toStreamEvent(value: unknown): JiuwenMateStreamEvent | null {
   const wire = record(value);
   const kind = text(wire.kind);
-  if (kind !== 'delta' && kind !== 'segment' && kind !== 'ended') return null;
+  if (!['delta', 'segment', 'ended', 'reasoning', 'reasoning_end', 'tool'].includes(kind)) return null;
+  if ((kind === 'reasoning' || kind === 'reasoning_end') && !text(wire.segment_id)) return null;
+  const tool = kind === 'tool' ? toPrivateTool(wire.tool) : null;
+  if (kind === 'tool' && (!tool || tool.executionId !== wire.execution_id || tool.seq !== wire.seq)) return null;
   const event = {
     kind,
     agentId: text(wire.agent_id),
@@ -579,7 +664,12 @@ export function toStreamEvent(value: unknown): JiuwenMateStreamEvent | null {
     executionId: text(wire.execution_id),
     seq: typeof wire.seq === 'number' ? wire.seq : 0,
     text: text(wire.text),
-  } as const;
+    ...(tool ? { tool } : {}),
+    ...((kind === 'reasoning' || kind === 'reasoning_end') ? {
+      segmentId: text(wire.segment_id), offset: count(wire.offset),
+      startedAt: count(wire.started_at), updatedAt: count(wire.updated_at),
+    } : {}),
+  } as JiuwenMateStreamEvent;
   return event.agentId && event.requestId && event.executionId && event.seq > 0 ? event : null;
 }
 
@@ -620,6 +710,19 @@ export function toChatRequest(value: unknown): JiuwenMateChatRequest {
     files: toSharedFiles(wire.files),
     reason: typeof wire.reason === 'string' && wire.reason ? wire.reason : null,
     draft: status === 'ended' ? null : toDraft(wire.draft),
+    reasoning: rows(wire.reasoning).flatMap((value) => {
+      const segment = record(value);
+      const executionId = text(segment.execution_id);
+      const segmentId = text(segment.segment_id);
+      if (!executionId || !segmentId || !text(segment.text)) return [];
+      return [{ executionId, segmentId, seq: count(segment.seq), text: text(segment.text),
+        closed: status === 'ended' || segment.closed === true,
+        startedAt: count(segment.started_at), updatedAt: count(segment.updated_at) }];
+    }),
+    tools: rows(wire.tools).flatMap((value) => {
+      const tool = toPrivateTool(value);
+      return tool ? [{ ...tool, status: tool.status === 'pending' && !wire.running ? 'unknown' as const : tool.status }] : [];
+    }),
     control: toControl(wire.control),
     recovery: toRecovery(wire.recovery),
     approval: toPermissionApproval(wire.approval),
@@ -664,10 +767,18 @@ export function latestSharedFiles(requests: readonly { files: readonly JiuwenMat
 export function formatSharedFileSize(size: number): string {
   if (!Number.isFinite(size) || size < 0) return '0 B';
   if (size < 1024) return `${size} B`;
-  const scaled = size < 1024 * 1024 ? size / 1024 : size / (1024 * 1024);
-  const unit = size < 1024 * 1024 ? 'KB' : 'MB';
-  const digits = scaled < 10 ? 1 : 0;
-  return `${Number(scaled.toFixed(digits))} ${unit}`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  const digits = (value: number): number => (value < 10 ? 1 : 0);
+  let value = size / 1024;
+  let unit = 0;
+  // 按取整后的显示值判断进位：1023.99 KB 四舍五入后是 1024 KB，应显示为 1 MB。
+  let display = Number(value.toFixed(digits(value)));
+  while (unit < units.length - 1 && display >= 1024) {
+    value /= 1024;
+    unit += 1;
+    display = Number(value.toFixed(digits(value)));
+  }
+  return `${display} ${units[unit]}`;
 }
 
 function toSharedFiles(value: unknown): JiuwenMateSharedFile[] {
@@ -730,6 +841,21 @@ function isNewer(draft: JiuwenMateChatDraft | null, than: JiuwenMateChatDraft | 
   return !than || (draft.executionId === than.executionId && draft.seq > than.seq);
 }
 
+function mergePrivateTools(
+  current: readonly JiuwenMateToolExecution[] = [],
+  incoming: readonly JiuwenMateToolExecution[] = [],
+): JiuwenMateToolExecution[] {
+  const tools = new Map(current.map((tool) => [`${tool.executionId}:${tool.toolCallId}`, tool]));
+  for (const tool of incoming) {
+    const key = `${tool.executionId}:${tool.toolCallId}`;
+    const previous = tools.get(key);
+    if (previous && (previous.seq > tool.seq
+      || (previous.seq === tool.seq && previous.status !== 'pending' && tool.status === 'pending'))) continue;
+    tools.set(key, { ...tool, startedAt: previous ? Math.min(previous.startedAt, tool.startedAt) : tool.startedAt });
+  }
+  return [...tools.values()];
+}
+
 /**
  * Replaces a request with its newer state, or appends it if the list does not have it yet.
  * Pushed text can be ahead of a query, because the server writes fragments in the background,
@@ -742,8 +868,23 @@ export function mergeChatRequest(
   const index = requests.findIndex((item) => item.requestId === request.requestId);
   if (index < 0) return [...requests, request];
   const current = requests[index];
-  const merged =
-    request.status !== 'ended' && isNewer(current.draft, request.draft) ? { ...request, draft: current.draft } : request;
+  const segments = new Map((current.reasoning ?? []).map((segment) => [segment.segmentId, segment]));
+  for (const segment of request.reasoning ?? []) {
+    const previous = segments.get(segment.segmentId);
+    if (!previous || segment.seq > previous.seq || (segment.seq === previous.seq && segment.closed)) {
+      segments.set(segment.segmentId, segment);
+    }
+  }
+  const reasoning = [...segments.values()].map((segment) => ({
+    ...segment, closed: segment.closed || request.status === 'ended' || !request.running,
+  }));
+  const merged = {
+    ...request, reasoning,
+    tools: mergePrivateTools(current.tools, request.tools).map((tool) => ({
+      ...tool, status: tool.status === 'pending' && !request.running ? 'unknown' as const : tool.status,
+    })),
+    ...(request.status !== 'ended' && isNewer(current.draft, request.draft) ? { draft: current.draft } : {}),
+  };
   return requests.map((item, position) => (position === index ? merged : item));
 }
 
@@ -756,14 +897,54 @@ export function applyStreamEvent(
   if (index < 0) return null;
   const current = requests[index];
   const draft = current.draft;
-  if (current.status === 'ended' || event.kind === 'ended') return requests;
+  if (current.status === 'ended') return requests;
+  if (event.kind === 'tool') {
+    const tool = event.tool;
+    if (!tool) return requests;
+    return requests.map((item, position) => position === index
+      ? { ...item, tools: mergePrivateTools(item.tools, [tool]) } : item);
+  }
+  if (event.kind === 'reasoning' || event.kind === 'reasoning_end') {
+    if (!event.segmentId) return requests;
+    const reasoning = current.reasoning ?? [];
+    const previous = reasoning.find((segment) => segment.segmentId === event.segmentId);
+    if (previous && (previous.executionId !== event.executionId || previous.seq >= event.seq)) return requests;
+    const offset = event.offset ?? previous?.text.length ?? 0;
+    // Missing earlier fragments are recovered by the existing request poll.
+    if (event.kind === 'reasoning' && offset > (previous?.text.length ?? 0)) return requests;
+    const segment: JiuwenMateReasoningSegment = {
+      executionId: event.executionId, segmentId: event.segmentId, seq: event.seq,
+      text: event.kind === 'reasoning' ? (previous?.text ?? '').slice(0, offset) + event.text : previous?.text ?? '',
+      closed: event.kind === 'reasoning_end',
+      startedAt: previous?.startedAt || event.startedAt || Date.now(),
+      updatedAt: event.updatedAt || previous?.updatedAt || Date.now(),
+    };
+    const next = previous ? reasoning.map((item) => item.segmentId === segment.segmentId ? segment : item) : [...reasoning, segment];
+    return requests.map((item, position) => position === index ? { ...item, reasoning: next } : item);
+  }
+  if (event.kind === 'ended') {
+    if (!current.reasoning?.some((segment) => segment.executionId === event.executionId && !segment.closed)
+      && !current.tools?.some((tool) => tool.executionId === event.executionId && tool.status === 'pending')) return requests;
+    return requests.map((item, position) => position === index ? {
+      ...item, reasoning: item.reasoning?.map((segment) => segment.executionId === event.executionId
+        ? { ...segment, closed: true } : segment),
+      tools: item.tools?.map((tool) => tool.executionId === event.executionId && tool.status === 'pending'
+        ? { ...tool, status: 'unknown' } : tool),
+    } : item);
+  }
   if (draft && draft.executionId === event.executionId && draft.seq >= event.seq) return requests;
   const continues = draft !== null && draft.executionId === event.executionId && !draft.closed;
   const next: JiuwenMateChatDraft =
     event.kind === 'delta'
       ? { executionId: event.executionId, seq: event.seq, text: (continues ? draft.text : '') + event.text, closed: false }
       : { executionId: event.executionId, seq: event.seq, text: draft?.executionId === event.executionId ? draft.text : '', closed: true };
-  return requests.map((item, position) => (position === index ? { ...item, draft: next } : item));
+  return requests.map((item, position) => (position === index ? {
+    ...item, draft: next,
+    ...(item.reasoning?.length ? {
+      reasoning: item.reasoning.map((segment) => segment.executionId === event.executionId
+        ? { ...segment, closed: true } : segment),
+    } : {}),
+  } : item));
 }
 
 export function findModel(catalog: JiuwenMateModelCatalog, id: string): JiuwenMateModelOption | null {
@@ -809,6 +990,7 @@ function toActivityDay(value: unknown): JiuwenMateActivityDay | null {
     tasks: count(row.tasks),
     ...(row.finished_tasks !== undefined ? { finishedTasks: count(row.finished_tasks) } : {}),
     ...(row.failures !== undefined ? { failures: count(row.failures) } : {}),
+    ...(row.replies !== undefined ? { replies: count(row.replies) } : {}),
     minutes: count(row.minutes),
     calls: count(row.calls),
     tokens: count(row.tokens),
@@ -924,8 +1106,15 @@ export function toSchedule(value: unknown): JiuwenMateSchedule {
     endsAt: text(plan.ends_at) || null,
     conversationId: text(plan.conversation_id) || `schedule:${text(plan.plan_id)}`,
     runCount: typeof plan.run_count === 'number' ? plan.run_count : 0,
-    lastStatus: plan.last_status === 'failed' || plan.last_status === 'completed' || plan.last_status === 'paused'
-      ? plan.last_status : plan.enabled === true ? 'running' : 'paused',
+    // Trust server last_status including running: a finished once/ends_at plan can be
+    // enabled=false while its latest fire is still in flight; remapping that to paused
+    // flashes "已暂停" before "已完成" on the next refresh.
+    lastStatus: plan.last_status === 'failed'
+      || plan.last_status === 'completed'
+      || plan.last_status === 'paused'
+      || plan.last_status === 'running'
+      ? plan.last_status
+      : plan.enabled === true ? 'running' : 'paused',
   };
 }
 
@@ -1032,6 +1221,19 @@ export function createJiuwenMateApi(request: JiuwenMateRequest, subscribe?: Jiuw
     async readSettings(agentId: string): Promise<JiuwenMateWireSettings> {
       return record(await request(JIUWENMATE_METHODS.settingsGet, { agent_id: agentId })).settings as JiuwenMateWireSettings;
     },
+    async saveSettings(
+      agentId: string, models: readonly JiuwenMateModelOption[], edit: JiuwenMateSettingsEdit,
+    ): Promise<JiuwenMateColleague> {
+      const current = record(await request(JIUWENMATE_METHODS.settingsGet, { agent_id: agentId }));
+      const source = toColleague({ ...record(current.settings), agent_id: agentId });
+      const settings = withColleagueEdit(source, models, edit);
+      await request(JIUWENMATE_METHODS.settingsUpdate, {
+        agent_id: agentId, settings,
+      });
+      const replyModeOnly = edit.groupReplyMode !== undefined && Object.keys(edit).every((key) => key === 'groupReplyMode');
+      if (settings.capabilities.model && !replyModeOnly) await request(JIUWENMATE_METHODS.publish, { agent_id: agentId });
+      return colleague(JIUWENMATE_METHODS.get, { agent_id: agentId });
+    },
     updateSettings: (agentId: string, settings: JiuwenMateWireSettings) =>
       colleague(JIUWENMATE_METHODS.settingsUpdate, { agent_id: agentId, settings }),
     async publish(agentId: string): Promise<JiuwenMatePublishedVersion> {
@@ -1066,16 +1268,21 @@ export function createJiuwenMateApi(request: JiuwenMateRequest, subscribe?: Jiuw
     /** Removes the IM app; its agent keeps its data and returns if the same app is bound again. */
     async unbindConnection(connection: JiuwenMateConnection): Promise<void> {
       if (connection.channel === 'web') return;
+      const idKey = connection.channel === 'dingtalk' ? 'client_id' : 'app_id';
       await request(
         `channel.${connection.channel}.unbind_agent`,
-        connection.channel === 'dingtalk' ? { client_id: connection.connectionKey } : { app_id: connection.connectionKey },
+        { [idKey]: connection.connectionKey, persistent_agent_id: connection.agentId },
       );
     },
     async listModels(): Promise<JiuwenMateModelCatalog> {
       return toModelCatalog(await request(JIUWENMATE_METHODS.modelsList));
     },
     async loadActivity(): Promise<JiuwenMateActivity> {
-      return toActivity(record(await request(JIUWENMATE_METHODS.activityGet)).activity);
+      const viewer = {
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+        utc_offset_minutes: -new Date().getTimezoneOffset(),
+      };
+      return toActivity(record(await request(JIUWENMATE_METHODS.activityGet, viewer)).activity);
     },
     async listSchedules(agentId?: string): Promise<JiuwenMateSchedule[]> {
       const listed = record(await request(JIUWENMATE_METHODS.scheduleList, agentId ? { agent_id: agentId } : {}));
@@ -1202,6 +1409,10 @@ export function createJiuwenMateApi(request: JiuwenMateRequest, subscribe?: Jiuw
         await request(JIUWENMATE_METHODS.chatHistory, { agent_id: agentId, conversation_id: conversationId }),
       );
       return (Array.isArray(listed.requests) ? listed.requests : []).map(toChatRequest);
+    },
+    async listArtifacts(agentId: string): Promise<JiuwenMateSharedFile[]> {
+      const listed = record(await request(JIUWENMATE_METHODS.artifactList, { agent_id: agentId }));
+      return toSharedFiles(listed.files);
     },
     /** The colleague's conversations, latest message first. */
     async listConversations(agentId: string): Promise<JiuwenMateConversation[]> {

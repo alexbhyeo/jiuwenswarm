@@ -55,8 +55,8 @@ interface WorkspaceState {
   loadPinnedSessions: (refreshEpoch?: number) => Promise<void>;
   setSelectedProject: (project: ProjectInfo | null) => void;
   toggleProjectExpanded: (projectId: string) => void;
-  createProject: (name: string, projectDir: string) => Promise<ProjectInfo>;
-  renameProject: (projectId: string, name: string) => Promise<void>;
+  createProject: (name: string, projectDir: string, additionalDirs?: string[]) => Promise<ProjectInfo>;
+  renameProject: (projectId: string, name: string, additionalDirs?: string[], primary?: string, expectedRevision?: string) => Promise<void>;
   pinProject: (projectId: string, pinned: boolean) => Promise<void>;
   removeProject: (projectId: string) => Promise<ProjectRemoveResult>;
   hideProjectLocally: (projectId: string) => void;
@@ -193,8 +193,9 @@ function getVisibleCount(state: WorkspaceState, projectId: string): number {
 }
 
 function normalizeActivityTime(value: number | undefined): number | null {
-  if (typeof value !== 'number') return null;
-  return value < 1e11 ? value * 1000 : value;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+  const milliseconds = value < 1e11 ? value * 1000 : value;
+  return Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : null;
 }
 
 function getSessionActivityAt(session: Pick<Session, 'last_user_message_at' | 'last_message_at' | 'updated_at' | 'created_at'>): number {
@@ -316,6 +317,14 @@ function getProjectSessionListsAfterPin(
 let workspaceRefreshEpoch = 0;
 let projectListRequestId = 0;
 let appliedProjectListRequestId = 0;
+let workspaceModeRevision = 0;
+let projectSessionsRequestId = 0;
+let pinnedSessionsRequestId = 0;
+const pendingProjectSessionRequests = new Map<string, number>();
+
+export function getWorkspaceModeRevision(): number {
+  return workspaceModeRevision;
+}
 
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   workMode: readStoredWorkMode(),
@@ -331,6 +340,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
 
   setWorkMode: async (workMode) => {
     if (get().workMode === workMode) return;
+    workspaceModeRevision += 1;
     // Invalidate pending lists even when switching back to a previously used mode.
     appliedProjectListRequestId = ++projectListRequestId;
     persistWorkMode(workMode);
@@ -345,6 +355,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       expandedProjectIds: {},
       error: null,
     });
+    const activeSessionId = useChatStore.getState().activeSessionId;
+    if (workMode === 'work' && activeSessionId) {
+      useSessionStore.getState().removeEnabledPlugin(activeSessionId, 'ttse');
+    }
     await get().loadProjects();
   },
 
@@ -396,11 +410,24 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   loadProjectSessions: async (projectId, limit, refreshEpoch) => {
+    const requestedRefreshEpoch = refreshEpoch ?? workspaceRefreshEpoch;
+    if (requestedRefreshEpoch !== workspaceRefreshEpoch) return;
     const requestedLimit = limit ?? getVisibleCount(get(), projectId);
+    const mode = get().workMode;
+    const modeRevision = getWorkspaceModeRevision();
+    const requestId = ++projectSessionsRequestId;
+    pendingProjectSessionRequests.set(projectId, requestId);
+    const isCurrent = () => pendingProjectSessionRequests.get(projectId) === requestId
+      && get().workMode === mode
+      && getWorkspaceModeRevision() === modeRevision
+      && requestedRefreshEpoch === workspaceRefreshEpoch;
+    // Keep pagination intent while this read is pending so refreshes use it too.
+    set((state) => ({
+      sessionVisibility: { ...state.sessionVisibility, [projectId]: { visibleCount: requestedLimit } },
+    }));
     try {
-      const mode = get().workMode;
       const payload = await projectRegistryClient.getSessions(projectId, requestedLimit, mode);
-      if (refreshEpoch !== undefined && refreshEpoch !== workspaceRefreshEpoch) return;
+      if (!isCurrent()) return;
       const sessions = reconcileVisibleProjectSessions(
         (payload.sessions || []).filter((session) => (session.work_mode || 'work') === mode),
         get().projectSessions[projectId] || [],
@@ -421,6 +448,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         },
       }));
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load project sessions', error);
       set((state) => ({
         error: error instanceof Error ? error.message : String(error),
@@ -428,6 +456,10 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           ? state.projectSessions
           : { ...state.projectSessions, [projectId]: [] },
       }));
+    } finally {
+      if (pendingProjectSessionRequests.get(projectId) === requestId) {
+        pendingProjectSessionRequests.delete(projectId);
+      }
     }
   },
 
@@ -443,9 +475,18 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   loadPinnedSessions: async (refreshEpoch) => {
+    const requestedRefreshEpoch = refreshEpoch ?? workspaceRefreshEpoch;
+    if (requestedRefreshEpoch !== workspaceRefreshEpoch) return;
+    const requestId = ++pinnedSessionsRequestId;
+    const requestedWorkMode = get().workMode;
+    const modeRevision = getWorkspaceModeRevision();
+    const isCurrent = () => requestId === pinnedSessionsRequestId
+      && get().workMode === requestedWorkMode
+      && getWorkspaceModeRevision() === modeRevision
+      && requestedRefreshEpoch === workspaceRefreshEpoch;
     try {
       const payload = await projectRegistryClient.pinnedSessions();
-      if (refreshEpoch !== undefined && refreshEpoch !== workspaceRefreshEpoch) return;
+      if (!isCurrent()) return;
       const { workMode, projects } = get();
       const visibleProjectIds = new Set(projects.map((project) => project.project_id));
       set({
@@ -457,6 +498,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
           }),
       });
     } catch (error) {
+      if (!isCurrent()) return;
       console.error('Failed to load pinned sessions', error);
       set({ error: error instanceof Error ? error.message : String(error) });
     }
@@ -470,8 +512,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     },
   })),
 
-  createProject: async (name, projectDir) => {
-    const projectId = (await projectRegistryClient.create(name, projectDir, get().workMode)).project_id;
+  createProject: async (name, projectDir, additionalDirs) => {
+    const projectId = (await projectRegistryClient.create(name, projectDir, get().workMode, additionalDirs)).project_id;
     await get().loadProjects();
     // 用同一目录 + work_mode 创建项目会恢复被隐藏的同名项目，其定时任务
     // 重新回到 cron 列表（默认停用）；cron 缓存必须跟着刷一次。
@@ -485,8 +527,8 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
     return project;
   },
 
-  renameProject: async (projectId, name) => {
-    await projectRegistryClient.rename(projectId, name);
+  renameProject: async (projectId, name, additionalDirs, primary, expectedRevision) => {
+    await projectRegistryClient.rename(projectId, name, additionalDirs, primary, expectedRevision);
     await get().loadProjects();
   },
 
@@ -507,12 +549,16 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   removeProject: async (projectId) => {
     const result = await projectRegistryClient.remove(projectId);
     get().hideProjectLocally(projectId);
-    await get().refreshWorkspaceAndCron();
     // 隐藏的项目不能再作为新建会话的默认归属：后端会拒绝它的会话绑定。
     if (get().selectedProject?.project_id === projectId) {
       const fallback = findProject(get().projects, findDefaultProjectId(get().projects));
       set({ selectedProject: fallback });
     }
+    // The mutation is complete. Slow list reconciliation must not keep the
+    // confirmation dialog busy or turn a successful removal into an error.
+    void get().refreshWorkspaceAndCron().catch((error) => {
+      console.warn('Failed to refresh workspace after project removal', error);
+    });
     return result;
   },
 

@@ -18,14 +18,27 @@ functions, hence this hook.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-import jiuwenswarm.common.utils as _utils
+import jiuwenswarm.common.paths as _paths
+
+
+@pytest.fixture
+def isolated_tenant_plane(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate lazy tenant assembly when a test switches AgentServer editions."""
+    from jiuwenswarm.enterprise import plane
+    from jiuwenswarm.enterprise.tenant.tenant_agent_pool import TenantAgentPool
+
+    monkeypatch.setattr(plane, "_PLANE", None)
+    monkeypatch.setattr(plane, "_BUILD_ATTEMPTED", False)
+    monkeypatch.setattr(TenantAgentPool, "_instance", None)
 
 
 @pytest.fixture
@@ -35,8 +48,8 @@ def ttse_plugin_source(tmp_path: Path) -> Path:
     return Path(shutil.copytree(source, tmp_path / "ttse-source"))
 
 
-_REAL_GET_CONFIG_FILE = _utils.get_config_file
-_REAL_GET_AGENT_WORKSPACE_DIR = _utils.get_agent_workspace_dir
+_REAL_GET_CONFIG_FILE = _paths.get_config_file
+_REAL_GET_AGENT_WORKSPACE_DIR = _paths.get_agent_workspace_dir
 
 # Must match the stubs used in test_external_memory_{builder,config}.py
 _STUB_CONFIG = Path("/tmp/test_config.yaml")
@@ -66,8 +79,11 @@ def _isolate_user_workspace(tmp_path_factory):
             Path(__file__).resolve().parents[2] / "jiuwenswarm/resources/config.yaml",
             config_dir / "config.yaml",
         )
-        mp.setattr(_utils, "_workspace_base_dir", data)
-        mp.setattr(_utils, "_initialized", False)
+        # 路径解析真身在 paths（utils 为门面再导出）：隔离其缓存全局
+        mp.setattr(_paths, "_workspace_base_dir", data)
+        mp.setattr(_paths, "_initialized", False)
+        for name in ("_config_dir", "_workspace_dir", "_root_dir"):
+            mp.setattr(_paths, name, None)
         mp.setenv("JIUWENSWARM_CONFIG_DIR", str(config_dir))
         # A Gateway operation can resolve either package's cached config path.
         for name in ("agent_gateway.common.config", "jiuwenswarm.common.config"):
@@ -129,12 +145,116 @@ def _is_external_memory_patched_module(node_path) -> bool:
     return base in _EXTERNAL_MEMORY_BASENAMES
 
 
+def _ensure_agent_checkpointer() -> None:
+    """Put back a checkpointer that implements the agent and team hooks.
+
+    ``CheckpointerFactory`` is process-wide. A test can leave its default as a
+    bare ``object()``. The next session then dies in ``pre_run`` with
+    ``'object' object has no attribute 'pre_agent_execute'`` or
+    ``'pre_agent_team_execute'``, and ``Runner.release`` fails the same way on
+    ``release``.
+    """
+    from openjiuwen.core.session.checkpointer import CheckpointerFactory
+    from openjiuwen.core.session.checkpointer.inmemory import InMemoryCheckpointer
+
+    try:
+        current = CheckpointerFactory.get_checkpointer()
+    except Exception:
+        current = None
+    if current is not None and all(
+        hasattr(current, name)
+        for name in ("pre_agent_execute", "pre_agent_team_execute", "release")
+    ):
+        return
+    CheckpointerFactory.set_default_checkpointer(InMemoryCheckpointer())
+
+
+@pytest.fixture(autouse=True)
+def _restore_inmemory_checkpointer():
+    _ensure_agent_checkpointer()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _ensure_open_process_kernel():
+    """xdist 同 worker 上若有用例关掉全局 process_kernel，后续 session_paths/canonical_path 会连环 Kernel is closed。
+
+    与 checkpointer 隔离同理：每个用例开始前若发现已关闭则换一个新的 ResourceKernel。
+    """
+    from jiuwenswarm.runtime import kernel as kernel_module
+
+    if getattr(kernel_module._PROCESS_KERNEL, "_closed", False):
+        kernel_module._PROCESS_KERNEL = kernel_module.ResourceKernel()
+    yield
+
+
 def pytest_runtest_setup(item) -> None:
     path = getattr(item, "path", None) or getattr(item, "fspath", None)
     p = str(path) if path is not None else ""
     if _is_external_memory_patched_module(p):
-        _utils.get_config_file = _stub_get_config_file
-        _utils.get_agent_workspace_dir = _stub_get_agent_workspace_dir
+        _paths.get_config_file = _stub_get_config_file
+        _paths.get_agent_workspace_dir = _stub_get_agent_workspace_dir
     else:
-        _utils.get_config_file = _REAL_GET_CONFIG_FILE
-        _utils.get_agent_workspace_dir = _REAL_GET_AGENT_WORKSPACE_DIR
+        _paths.get_config_file = _REAL_GET_CONFIG_FILE
+        _paths.get_agent_workspace_dir = _REAL_GET_AGENT_WORKSPACE_DIR
+
+
+# pytest-html 4.x only counts outcomes for rows that stay in the report.
+# We omit passed detail rows (keeps the HTML small) but restore the Passed
+# total in pytest_html_results_summary so the summary checkboxes stay accurate.
+_OMITTED_HTML_OUTCOMES = {"passed": 0, "xpassed": 0}
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_html_results_table_row(report, cells) -> None:
+    """Omit passed rows from pytest-html so large CI reports stay openable."""
+    if not report.passed:
+        return
+    if report.when == "call":
+        key = "xpassed" if hasattr(report, "wasxfail") else "passed"
+        _OMITTED_HTML_OUTCOMES[key] += 1
+    del cells[:]
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_html_results_table_html(report, data) -> None:
+    """Drop captured log bodies for passed tests (main contributor to HTML size)."""
+    if report.passed:
+        del data[:]
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_html_results_summary(prefix, summary, postfix, session) -> None:
+    """Put omitted Passed/XPassed counts back into the summary filter totals."""
+    report_data = None
+    for plugin in session.config.pluginmanager.get_plugins():
+        candidate = getattr(plugin, "_report", None)
+        if candidate is not None and hasattr(candidate, "outcomes"):
+            report_data = candidate
+            break
+    if report_data is None:
+        return
+    for key, count in _OMITTED_HTML_OUTCOMES.items():
+        if count:
+            report_data.outcomes[key]["value"] += count
+
+
+@pytest.fixture(scope="session")
+def event_loop_policy(
+    event_loop_policy: asyncio.AbstractEventLoopPolicy,
+) -> Iterator[asyncio.AbstractEventLoopPolicy]:
+    """Prevent implicit loop creation before pytest-asyncio enters its runner."""
+    if sys.version_info >= (3, 14):
+        yield event_loop_policy
+        return
+
+    # pytest-asyncio looks up the current loop before installing its runner.
+    # On older Python versions, a fresh policy may create an unowned loop on
+    # that lookup. Explicitly start with no current loop in an isolated policy.
+    policy = asyncio.DefaultEventLoopPolicy()
+    policy.set_event_loop(None)
+    asyncio.set_event_loop_policy(policy)
+    try:
+        yield policy
+    finally:
+        asyncio.set_event_loop_policy(event_loop_policy)

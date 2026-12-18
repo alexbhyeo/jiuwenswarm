@@ -1,6 +1,7 @@
 """Private-team background ownership, interaction, continuation and provenance."""
 
 import asyncio
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -60,7 +61,9 @@ def private_session(run, output):
 
 async def wait_worker(run, accepted):
     worker = run.manager.get_stream_task(private_session(run, accepted))
-    await asyncio.wait_for(asyncio.shield(worker), 2)
+    # A fast failure can finish and unregister before the test observes it.
+    if worker is not None:
+        await asyncio.wait_for(asyncio.shield(worker), 2)
     return run.store.get(accepted.data["execution_id"])
 
 
@@ -79,6 +82,7 @@ async def submit_private(child, *, task=False):
 
 
 @pytest.mark.asyncio
+@pytest.mark.timeout(30)
 async def test_background_proxy_remains_available_and_adjusts_same_execution(private_run, monkeypatch):
     run = private_run
     started = asyncio.Event()
@@ -92,7 +96,8 @@ async def test_background_proxy_remains_available_and_adjusts_same_execution(pri
         yield None
 
     monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
-    accepted = await asyncio.wait_for(run.proxy.invoke({"run_id": "one", "task": "Research"}), 1)
+    # The release event verifies that acceptance precedes completion without a lock timing assumption.
+    accepted = await run.proxy.invoke({"run_id": "one", "task": "Research"})
     assert accepted.success and accepted.data["accepted"]
     await started.wait()
     key = accepted.data["execution_id"]
@@ -111,9 +116,10 @@ async def test_background_proxy_remains_available_and_adjusts_same_execution(pri
     assert repeat.data["execution_id"] == key and len(run.store.read()) == 1
     worker = run.manager.get_stream_task(private_session(run, accepted))
     release.set()
-    await asyncio.wait_for(asyncio.shield(worker), 2)
+    await worker
     assert run.store.get(key)["status"] == "completed"
     assert run.store.get(key)["presentation"] == "message"
+    assert key not in gc._private_run_tools
 
 
 @pytest.mark.asyncio
@@ -169,6 +175,7 @@ async def test_cancel_waits_for_private_stream_cleanup_and_preserves_card(privat
     assert result.success and result.data["status"] == "cancelled"
     assert stopped.is_set()
     assert run.store.get(accepted.data["execution_id"])["cancellation_reason"] == "No longer needed"
+    assert accepted.data["execution_id"] not in gc._private_run_tools
     assert run.manager.get_stream_task(private_session(run, accepted)) is None
     run.backend.append_group_message.assert_not_awaited()
     assert not gc._results and not gc._private_runs
@@ -483,6 +490,25 @@ async def test_run_binds_the_assigned_task_and_runs_other_tasks_beside_it(privat
 
 
 @pytest.mark.asyncio
+async def test_member_removal_releases_failed_run_handle(private_run, service, monkeypatch):
+    run = private_run
+
+    async def stream(child, inputs, *, session):
+        yield SimpleNamespace(payload={"event_type": "team.error"})
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    accepted = await run.proxy.invoke({"run_id": "failed", "task": "Research"})
+    record = await wait_worker(run, accepted)
+    assert record["status"] == "failed"
+    assert record["execution_id"] in gc._private_run_tools
+    await service.remove_member(
+        run.context.session_id, {"member_name": "advisor", "client_request_id": "remove-advisor"},
+        user_id="owner", channel_id="web", request_id="remove",
+    )
+    assert record["execution_id"] not in gc._private_run_tools
+
+
+@pytest.mark.asyncio
 async def test_group_delete_stops_worker_even_before_run_ticket_is_written(private_run, service, monkeypatch):
     run = private_run
 
@@ -496,6 +522,7 @@ async def test_group_delete_stops_worker_even_before_run_ticket_is_written(priva
     result = await service.delete(run.context.session_id, user_id="owner", channel_id="web")
     assert result["deleted"]
     assert worker.done()
+    assert accepted.data["execution_id"] not in gc._private_run_tools
     assert gs.read_group(run.context.session_id) is None
 
 
@@ -663,8 +690,13 @@ async def test_private_work_gate_and_stale_start(private_run, monkeypatch):
         key = next(t.params["key"] for t in child.agents["leader"].tools if t.type == gc.COMPLETE_RUN)
         execution_id = gc._private_runs[key]["execution_id"]
         policy = gc.PrivateTaskPolicy(None, key)
-        ctx = SimpleNamespace(
+        bootstrap = SimpleNamespace(
             inputs=SimpleNamespace(tool_name="build_team", tool_call=None), extra={},
+        )
+        await policy.before_tool_call(bootstrap)
+        assert not bootstrap.extra
+        ctx = SimpleNamespace(
+            inputs=SimpleNamespace(tool_name="create_task", tool_call=None), extra={},
         )
         await policy.before_tool_call(ctx)
         assert ctx.extra["_skip_tool"]
@@ -943,3 +975,604 @@ async def test_update_racing_the_queued_runs_start_is_not_lost(private_run, monk
             break
         await asyncio.sleep(0.01)
     assert queries[2] == "Test\n\nAdditional instructions:\n- Cover edge cases"
+
+
+@pytest.mark.asyncio
+async def test_started_work_idle_on_an_interim_note_reminds_the_leader_first(private_run, monkeypatch):
+    run = private_run
+    reminded = asyncio.Event()
+    delivered = AsyncMock(side_effect=lambda *a, **k: (reminded.set(), SimpleNamespace(ok=True, reason=None))[1])
+    monkeypatch.setattr(gc.Runner, "interact_agent_team", delivered)
+
+    async def stream(child, inputs, *, session):
+        key = next(t.params["key"] for t in child.agents["leader"].tools if t.type == gc.COMPLETE_RUN)
+        execution_id = gc._private_runs[key]["execution_id"]
+        assert (await gc.BeginTeamTask(key).invoke({"execution_id": execution_id})).success
+        yield _leader("llm_output", content="Waiting for the last edit.")
+        yield IDLE
+        await reminded.wait()
+        await gc.CompleteTeamRun(key).invoke({"result": "Final report", "execution_id": execution_id})
+        yield IDLE
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    accepted = await run.proxy.invoke({"run_id": "one", "task": "Write it"})
+    record = await wait_worker(run, accepted)
+
+    assert record["status"] == "completed"
+    assert record["result"] == "Final report"
+    assert delivered.await_count == 1
+    assert delivered.await_args.args[0].body == gc.PRIVATE_RESULT_REMINDER
+
+
+@pytest.mark.asyncio
+async def test_idle_after_the_reminder_falls_back_to_the_reply_with_output_files(private_run, monkeypatch, tmp_path):
+    run = private_run
+    monkeypatch.setattr(gc.Runner, "interact_agent_team", AsyncMock(return_value=SimpleNamespace(ok=True)))
+
+    async def stream(child, inputs, *, session):
+        key = next(t.params["key"] for t in child.agents["leader"].tools if t.type == gc.COMPLETE_RUN)
+        run_state = gc._private_runs[key]
+        execution_id = run_state["execution_id"]
+        outputs = tmp_path / "outputs"
+        outputs.mkdir()
+        run_state["outputs_dir"] = str(outputs)
+        note = outputs / "note.md"
+        note.write_text("deliverable", encoding="utf-8")
+        # Model an output from this run independently of filesystem timestamp resolution.
+        written_at = run_state["started_at"] + 1
+        os.utime(note, (written_at, written_at))
+        assert (await gc.BeginTeamTask(key).invoke({"execution_id": execution_id})).success
+        yield _leader("llm_output", content="Interim note.")
+        yield IDLE
+        yield _leader("llm_output", content="Done, see note.md.")
+        yield IDLE
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    accepted = await run.proxy.invoke({"run_id": "one", "task": "Write it"})
+    record = await wait_worker(run, accepted)
+
+    assert record["status"] == "completed"
+    assert record["result"] == "Done, see note.md."
+    assert [item["name"] for item in record["attachments"]] == ["note.md"]
+    assert gc.Runner.interact_agent_team.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("submission", ["reply", "no_board", "explicit"])
+async def test_pausing_private_team_twice_keeps_original_work_until_delivery(
+    private_run, monkeypatch, tmp_path, submission,
+):
+    from jiuwenswarm.agents.swarm.group_task_control import control_execution_task
+
+    run = private_run
+    group = gs.read_group(run.context.session_id)
+    ready = asyncio.Event()
+    ending = asyncio.Event()
+    sessions = []
+    board = []
+    outputs = tmp_path / "outputs"
+    outputs.mkdir()
+    backend = SimpleNamespace(task_manager=SimpleNamespace(list_tasks=AsyncMock(return_value=board)))
+
+    async def pause(*, team_name, session_id):
+        ending.set()
+        return True
+
+    async def stream(child, inputs, *, session):
+        sessions.append(session)
+        key = next(t.params["key"] for t in child.agents["leader"].tools if t.type == gc.COMPLETE_RUN)
+        current = gc._private_runs[key]
+        current["outputs_dir"] = str(outputs)
+        if submission != "no_board":
+            current["backend"] = backend
+        execution_id = current["execution_id"]
+        if len(sessions) == 1:
+            assert (await gc.BeginTeamTask(key).invoke({"execution_id": execution_id})).success
+            board.append(SimpleNamespace(
+                task_id="report", status="in_progress", updated_at=int(current["started_at"] * 1000) + 1,
+            ))
+            report = outputs / "research.md"
+            report.write_text("Research", encoding="utf-8")
+            os.utime(report, (current["started_at"] + 0.001,) * 2)
+            yield SimpleNamespace(type="message", payload={
+                "event_type": "team.task", "event": {"task_id": "report", "status": "in_progress"},
+            })
+        if len(sessions) == 3:
+            tool = gc.CompleteTeamRun(key, backend)
+            interim = await tool.invoke({"execution_id": execution_id, "result": "Still editing."})
+            assert not interim.success
+            board.clear()
+            yield SimpleNamespace(type="message", payload={
+                "event_type": "team.task", "event": {"task_id": "report", "status": "completed"},
+            })
+            await submit_private(child)
+            return
+        yield _leader("llm_output", content="Waiting for the compiler.")
+        ready.set()
+        await ending.wait()
+        if submission == "explicit":
+            await submit_private(child)
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    monkeypatch.setattr(gc.Runner, "pause_agent_team", pause)
+    accepted = await run.proxy.invoke({"run_id": "one", "task": "Write report"})
+    eid = accepted.data["execution_id"]
+    for _ in range(2):
+        await asyncio.wait_for(ready.wait(), 3)
+        paused = await control_execution_task(group, execution_id=eid, action="stop")
+        assert paused["status"] == "paused" and paused["tasks"] == {"report": "paused"}
+        assert run.store.get(eid)["result"] is None
+        run.backend.append_group_message.assert_not_awaited()
+        duplicate = await run.proxy.invoke({"run_id": "one", "task": "Write report"})
+        assert duplicate.data["status"] == "paused"
+        assert run.manager.get_stream_task(private_session(run, accepted)) is None
+        ready.clear()
+        ending.clear()
+        resumed = await control_execution_task(group, execution_id=eid, action="resume")
+        assert resumed["tasks"] == {"report": "in_progress"}
+    record = await wait_worker(run, accepted)
+    assert sessions == [record["team_session_id"]] * 3
+    assert record["status"] == "completed" and record["tasks"] == {"report": "completed"}
+    assert posted_errors(run) == ["Final"]
+    assert [item["name"] for item in record["attachments"]] == ["research.md"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raises", [False, True])
+async def test_rejected_team_pause_leaves_retryable_card_after_worker_exits(private_run, monkeypatch, raises):
+    from jiuwenswarm.agents.swarm.group_task_control import control_execution_task
+
+    run = private_run
+    group = gs.read_group(run.context.session_id)
+    ready = asyncio.Event()
+    release = asyncio.Event()
+
+    async def stream(child, inputs, *, session):
+        if ready.is_set():
+            await submit_private(child)
+            return
+        ready.set()
+        await release.wait()
+        yield _leader("llm_output", content="Incomplete")
+
+    async def reject_pause(*, team_name, session_id):
+        if release.is_set():
+            return True
+        release.set()
+        await asyncio.wait_for(asyncio.shield(run.manager.get_stream_task(session_id)), 3)
+        if raises:
+            raise RuntimeError("pause unavailable")
+        return False
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    monkeypatch.setattr(gc.Runner, "pause_agent_team", reject_pause)
+    accepted = await run.proxy.invoke({"run_id": "failed-stop", "task": "Research"})
+    eid = accepted.data["execution_id"]
+    await asyncio.wait_for(ready.wait(), 3)
+    await run.store.update(eid, tasks={"draft": "completed", "review": "in_progress"})
+    with pytest.raises(gs.GroupError) as exc:
+        await control_execution_task(group, execution_id=eid, action="stop")
+    assert exc.value.code == "GROUP_BUSY"
+    assert eid not in gc._execution_workers
+    assert run.store.get(eid)["status"] == "interrupted"
+    assert run.store.get(eid)["tasks"] == {"draft": "completed", "review": "interrupted"}
+    run.backend.append_group_message.assert_not_awaited()
+    await control_execution_task(group, execution_id=eid, action="retry")
+    assert (await wait_worker(run, accepted))["status"] == "completed"
+    assert posted_errors(run) == ["Final"]
+    assert eid not in gc._private_run_tools
+
+
+@pytest.mark.asyncio
+async def test_resume_waits_for_previous_worker_and_keeps_session_ownership(private_run, monkeypatch):
+    from jiuwenswarm.agents.swarm.group_task_control import control_execution_task
+
+    run = private_run
+    group = gs.read_group(run.context.session_id)
+    started, release, resumed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def stream(child, inputs, *, session):
+        if not started.is_set():
+            started.set()
+            await release.wait()
+            raise RuntimeError("superseded")
+        resumed.set()
+        yield _leader("llm_output", content="Final")
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    accepted = await run.proxy.invoke({"run_id": "race-resume", "task": "Research"})
+    eid = accepted.data["execution_id"]
+    session = private_session(run, accepted)
+    await asyncio.wait_for(started.wait(), 3)
+    old_worker = run.manager.get_stream_task(session)
+    await run.store.reopen(eid, status="paused", phase="paused", pause_subtasks=True)
+    await asyncio.wait_for(control_execution_task(group, execution_id=eid, action="resume"), 2)
+    new_worker = gc._execution_workers[eid]
+    assert gc._session_tails[session] is new_worker
+    assert new_worker is not old_worker
+    assert run.manager.get_stream_task(session) is old_worker
+    assert not resumed.is_set()
+    release.set()
+    await asyncio.wait_for(new_worker, 3)
+    assert resumed.is_set() and old_worker.done()
+    assert run.store.get(eid)["status"] == "completed"
+    assert posted_errors(run) == ["Final"]
+    assert session not in gc._session_tails
+    assert eid not in gc._execution_workers
+    assert eid not in gc._private_run_tools
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before_update", [True, False])
+async def test_team_pause_during_publication_discards_staged_result(private_run, monkeypatch, before_update):
+    from jiuwenswarm.agents.swarm.group_task_control import control_execution_task
+
+    run = private_run
+    group = gs.read_group(run.context.session_id)
+    publishing = asyncio.Event()
+    stopped = asyncio.Event()
+    original = GroupExecutions.publish
+    replies = iter(["Progress note", "Final report"])
+
+    async def stream(child, inputs, *, session):
+        yield _leader("llm_output", content=next(replies))
+
+    async def pause(*, team_name, session_id):
+        if before_update and not publishing.is_set():
+            publishing.set()
+            await stopped.wait()
+        elif publishing.is_set():
+            stopped.set()
+        return True
+
+    async def publish(self, record, action):
+        await original(self, record, action)
+        if record["phase"] == "publishing" and not publishing.is_set():
+            publishing.set()
+            await stopped.wait()
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    monkeypatch.setattr(gc.Runner, "pause_agent_team", pause)
+    monkeypatch.setattr(GroupExecutions, "publish", publish)
+    accepted = await run.proxy.invoke({"run_id": "race", "task": "Write report"})
+    eid = accepted.data["execution_id"]
+    await asyncio.wait_for(publishing.wait(), 3)
+    paused = await control_execution_task(group, execution_id=eid, action="stop")
+    assert paused["status"] == "paused"
+    assert run.store.get(eid)["result"] is None
+    run.backend.append_group_message.assert_not_awaited()
+    await control_execution_task(group, execution_id=eid, action="resume")
+    assert (await wait_worker(run, accepted))["status"] == "completed"
+    assert posted_errors(run) == ["Final report"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream_ends", [False, True])
+async def test_text_fallback_does_not_complete_unfinished_tasks(private_run, monkeypatch, stream_ends):
+    run = private_run
+    monkeypatch.setattr(gc.Runner, "interact_agent_team", AsyncMock(return_value=SimpleNamespace(ok=True)))
+
+    async def stream(child, inputs, *, session):
+        key = next(t.params["key"] for t in child.agents["leader"].tools if t.type == gc.COMPLETE_RUN)
+        current = gc._private_runs[key]
+        tasks = [SimpleNamespace(
+            task_id="editing", status="in_progress", updated_at=int(current["started_at"] * 1000) + 1,
+        )]
+        backend = SimpleNamespace(task_manager=SimpleNamespace(list_tasks=AsyncMock(return_value=tasks)))
+        current["backend"] = backend
+        tool = gc.CompleteTeamRun(key, backend)
+        assert (await gc.BeginTeamTask(key).invoke({"execution_id": current["execution_id"]})).success
+        yield _leader("llm_output", content="Still editing.")
+        yield IDLE
+        yield _leader("llm_output", content="Waiting for the editor.")
+        if stream_ends:
+            return
+        yield IDLE
+        assert not gc._results[key].done()
+        refused = await tool.invoke({"execution_id": current["execution_id"], "result": "An interim note"})
+        assert not refused.success
+        tasks.clear()
+        yield _leader("tool_result", result="Tasks finished")
+        yield _leader("llm_output", content="Final report")
+        yield IDLE
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    accepted = await run.proxy.invoke({"run_id": "one", "task": "Write it"})
+    record = await wait_worker(run, accepted)
+
+    if stream_ends:
+        assert record["status"] == "failed"
+        assert record.get("result") != "Waiting for the editor."
+    else:
+        assert record["status"] == "completed"
+        assert record["result"] == "Final report"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("empty_replies", [False, True])
+async def test_idle_timeout_releases_the_session_for_a_queued_continuation(private_run, monkeypatch, empty_replies):
+    run = private_run
+    monkeypatch.setattr(gc, "_PRIVATE_IDLE_GRACE_WINDOWS", 0.1)
+    run.proxy.child_spec.update(stale_claim_idle_timeout=1, stale_pending_idle_timeout=1)
+    monkeypatch.setattr(gc.Runner, "interact_agent_team", AsyncMock(return_value=SimpleNamespace(ok=True)))
+    stalled = asyncio.Event()
+
+    async def stream(child, inputs, *, session):
+        if inputs["query"] != "Stall":
+            await submit_private(child)
+            await asyncio.Event().wait()
+            return
+        key = next(t.params["key"] for t in child.agents["leader"].tools if t.type == gc.COMPLETE_RUN)
+        current = gc._private_runs[key]
+        tasks = [SimpleNamespace(task_id="stuck", status="in_progress", updated_at=current["started_at"] * 1000)]
+        current["backend"] = SimpleNamespace(task_manager=SimpleNamespace(list_tasks=AsyncMock(return_value=tasks)))
+        assert (await gc.BeginTeamTask(key).invoke({"execution_id": current["execution_id"]})).success
+        yield _leader("llm_output", content="Still working")
+        yield IDLE
+        stalled.set()
+        if empty_replies:
+            while True:
+                await asyncio.sleep(0.02)
+                yield _leader("llm_output", content="Still waiting")
+                yield IDLE
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    seed = await run.proxy.invoke({"run_id": "seed", "task": "Seed"})
+    await wait_worker(run, seed)
+    previous_id = seed.data["execution_id"]
+    stuck = await run.proxy.invoke({
+        "action": "continue", "run_id": "stuck", "content": "Stall", "execution_id": previous_id,
+    })
+    await asyncio.wait_for(stalled.wait(), 1)
+    queued = await run.proxy.invoke({
+        "action": "continue", "run_id": "queued", "content": "Finish", "execution_id": previous_id,
+    })
+    session = private_session(run, stuck)
+    assert private_session(run, queued) == session
+    queued_worker = gc._execution_workers[queued.data["execution_id"]]
+    await asyncio.wait_for(asyncio.shield(queued_worker), 2)
+    failed = run.store.get(stuck.data["execution_id"])
+    assert failed["status"] == "failed"
+    assert any("remained idle" in text for text in posted_errors(run))
+    assert run.store.get(queued.data["execution_id"])["status"] == "completed"
+    assert session not in gc._session_tails
+    assert run.manager.get_stream_task(session) is None
+    assert stuck.data["execution_id"] not in gc._execution_workers
+    assert queued.data["execution_id"] not in gc._waiting_runs
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("progress", ["board", "member", "model", "user"])
+async def test_idle_guard_does_not_expire_after_progress_or_while_waiting(private_run, monkeypatch, progress):
+    run = private_run
+    monkeypatch.setattr(gc, "_PRIVATE_IDLE_GRACE_WINDOWS", 0.12)
+    run.proxy.child_spec.update(stale_claim_idle_timeout=1, stale_pending_idle_timeout=1)
+    monkeypatch.setattr(gc.Runner, "interact_agent_team", AsyncMock(return_value=SimpleNamespace(ok=True)))
+    from jiuwenswarm.server.runtime.group_questions import GroupQuestions
+
+    async def stream(child, inputs, *, session):
+        key = next(t.params["key"] for t in child.agents["leader"].tools if t.type == gc.COMPLETE_RUN)
+        current = gc._private_runs[key]
+        tasks = [SimpleNamespace(task_id="editing", status="in_progress", updated_at=current["started_at"] * 1000)]
+        current["backend"] = SimpleNamespace(task_manager=SimpleNamespace(list_tasks=AsyncMock(return_value=tasks)))
+        assert (await gc.BeginTeamTask(key).invoke({"execution_id": current["execution_id"]})).success
+        yield IDLE
+        await asyncio.sleep(0.08)
+        if progress == "board":
+            tasks[0].updated_at += 1
+        elif progress == "member":
+            yield SimpleNamespace(type="message", payload={
+                "event_type": "team.member", "event": {"new_status": "running"},
+            })
+        elif progress == "model":
+            yield _leader("tool_call", name="bash")
+        else:
+            monkeypatch.setattr(GroupQuestions, "pending", lambda *_: [{"execution_id": current["execution_id"]}])
+        await asyncio.sleep(0.1 if progress == "board" else 0.2)
+        assert not gc._results[key].done()
+        tasks.clear()
+        await submit_private(child)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(gc.Runner, "run_agent_team_streaming", stream)
+    accepted = await run.proxy.invoke({"run_id": "one", "task": "Write it"})
+    assert (await wait_worker(run, accepted))["status"] == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('failure', ['typed', 'dict', 'sentinel', 'retry_idle', 'stream_error'])
+async def test_failed_private_response_never_completes_card(private_run, monkeypatch, failure):
+    run = private_run
+
+    async def stream(child, inputs, *, session):
+        key = next(t.params['key'] for t in child.agents['leader'].tools if t.type == gc.COMPLETE_RUN)
+        await gc.BeginTeamTask(key).invoke({'execution_id': gc._private_runs[key]['execution_id']})
+        yield _leader('llm_output', content='About to create the tasks. ')
+        if failure == 'typed':
+            from openjiuwen.core.stream.schema import CustomSchema
+            yield SimpleNamespace(type='custom', role=gc.TeamRole.LEADER,
+                                  payload=CustomSchema(type='task_failed', data=[]))
+        elif failure == 'dict':
+            yield _leader('custom', type='task_failed', data=[])
+        elif failure == 'sentinel':
+            yield _leader('llm_output', content='[Request interrupted by ')
+            yield _leader('llm_output', content='an unexpected error]')
+        elif failure == 'retry_idle':
+            yield _leader('llm_output', content='Retrying', retrying=True)
+        else:
+            raise RuntimeError('stream disconnected')
+        yield IDLE
+
+    monkeypatch.setattr(gc.Runner, 'run_agent_team_streaming', stream)
+    accepted = await run.proxy.invoke({'run_id': 'failed', 'task': 'Research'})
+    record = await wait_worker(run, accepted)
+    assert record['status'] == 'failed'
+    assert record['presentation'] == 'card'
+    assert not record.get('result')
+    assert all(text.startswith('执行失败：') for text in posted_errors(run))
+
+
+@pytest.mark.asyncio
+async def test_retry_then_success_uses_only_recovered_reply(private_run, monkeypatch):
+    run = private_run
+
+    async def stream(child, inputs, *, session):
+        yield _leader('llm_output', content='Incomplete failed attempt. ')
+        yield _leader('llm_output', content='Retrying', retrying=True)
+        yield _leader('llm_output', content='Recovered final answer.')
+        yield IDLE
+
+    monkeypatch.setattr(gc.Runner, 'run_agent_team_streaming', stream)
+    accepted = await run.proxy.invoke({'run_id': 'recover', 'task': 'Research'})
+    record = await wait_worker(run, accepted)
+    assert record['status'] == 'completed'
+    assert record['result'] == 'Recovered final answer.'
+
+
+async def _until(condition, timeout: float = 10.0) -> None:
+    # group_lock takes a file lock in a worker thread, so poll a condition instead of yielding once.
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while not condition():
+        assert loop.time() < deadline, "condition not reached"
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("cancelled, batch", [
+    (["B"], False),
+    (["C"], False),
+    # Control case: cancelling the tail releases no one, so it also passes without the fix.
+    pytest.param(["D"], False, id="control-cancel-tail"),
+    (["B", "C"], True),
+    (["C", "B"], True),
+])
+async def test_cancelling_queued_continuations_keeps_the_rest_behind_the_running_one(
+    service, monkeypatch, cancelled, batch,
+):
+    """A run queued behind a cancelled one must still wait for the run that owns the session."""
+    from jiuwenswarm.agents.harness import team
+    import jiuwenswarm.server.runtime.group_execution as group_execution
+
+    team_key = "k" * 40
+    child_session = f"group-run-{team_key[:32]}"
+    records = {}
+    gates = {}
+    started = []
+
+    class Store:
+        def __init__(self, session_id):
+            pass
+
+        def read(self):
+            return dict(records)
+
+        def get(self, execution_id):
+            if execution_id not in records:
+                raise ValueError("execution not found")
+            return dict(records[execution_id])
+
+        async def update(self, execution_id, **fields):
+            records[execution_id].update(fields)
+            return dict(records[execution_id])
+
+    class Manager:
+        def __init__(self):
+            self.streams = {}
+            # Workers that consulted or claimed the session owner, observed from inside the worker.
+            self.checked = set()
+
+        def register_stream_task(self, session, task):
+            self.checked.add(asyncio.current_task())
+            self.streams[session] = task
+
+        def get_stream_task(self, session):
+            self.checked.add(asyncio.current_task())
+            return self.streams.get(session)
+
+        def pop_stream_task(self, session):
+            return self.streams.pop(session, None)
+
+        async def stop_session_runtime(self, session, reason=""):
+            raise AssertionError("a queued run is cancelled without stopping the session")
+
+    async def run(self, key, task, *, execution=None, query=None):
+        started.append(execution["execution_id"])
+        await gates[execution["execution_id"]].wait()
+
+    manager = Manager()
+    monkeypatch.setattr(group_execution, "GroupExecutions", Store)
+    monkeypatch.setattr(gs, "read_group", lambda group_id: {"status": "active"})
+    monkeypatch.setattr(team, "get_team_manager", lambda *args: manager)
+    monkeypatch.setattr(gc.RunTeam, "_run", run)
+    tool = object.__new__(gc.RunTeam)
+    tool.context = SimpleNamespace(session_id="queued-cancel-group", channel_id="web")
+    tool.backend = SimpleNamespace(member_name="expert")
+
+    # Queue the workers the way RunTeam.invoke does: each waits for the previous tail.
+    workers = {}
+    predecessor = None
+    for execution_id in ("A", "B", "C", "D"):
+        records[execution_id] = {
+            "execution_id": execution_id, "member_name": "expert", "status": "running",
+            "phase": "executing", "team_session_id": child_session, "private_team_key": team_key,
+            "execution_kind": "team", "adjustments": [],
+        }
+        gates[execution_id] = asyncio.Event()
+        worker = asyncio.create_task(
+            tool._execute_background(execution_id, "task", records[execution_id], manager, after=predecessor),
+        )
+        gc._execution_workers[execution_id] = worker
+        gc._session_tails[child_session] = worker
+        if predecessor is None:
+            manager.register_stream_task(child_session, worker)
+        else:
+            gc._waiting_runs.add(execution_id)
+            records[execution_id]["phase"] = "waiting_for_team"
+        workers[execution_id] = predecessor = worker
+    order = ["A", *[execution_id for execution_id in ("B", "C", "D") if execution_id not in cancelled]]
+    queue = ["A", "B", "C", "D"]
+    # Survivors queued right behind a cancelled run are the ones its exit wakes up.
+    woken = [
+        workers[queue[index + 1]] for index, execution_id in enumerate(queue[:-1])
+        if execution_id in cancelled and queue[index + 1] not in cancelled
+    ]
+    try:
+        await _until(lambda: started == ["A"])
+        if batch:
+            await gc.cancel_waiting_runs(cancelled)
+        else:
+            for execution_id in cancelled:
+                output = await tool._adjust({"action": "cancel", "execution_id": execution_id})
+                assert output.success and output.data["status"] == "cancelled"
+        await _until(lambda: all(workers[execution_id].done() for execution_id in cancelled))
+        await _until(lambda: all(worker in manager.checked for worker in woken))
+        # The cancelled runs leave; the rest stay queued while A still owns the private session.
+        assert started == ["A"]
+        assert manager.get_stream_task(child_session) is workers["A"]
+        assert all(workers[execution_id].cancelled() for execution_id in cancelled)
+
+        # Each finished run hands the session to exactly the next surviving run, in order.
+        for index, current in enumerate(order):
+            assert started == order[: index + 1]
+            assert manager.get_stream_task(child_session) is workers[current]
+            gates[current].set()
+            await asyncio.wait_for(asyncio.shield(workers[current]), 2)
+            if index + 1 < len(order):
+                await _until(lambda: started == order[: index + 2])
+        assert started == order
+        assert manager.get_stream_task(child_session) is None
+        assert child_session not in gc._session_tails
+    finally:
+        for worker in workers.values():
+            worker.cancel()
+        await asyncio.gather(*workers.values(), return_exceptions=True)
+        for execution_id in workers:
+            gc._execution_workers.pop(execution_id, None)
+            gc._waiting_runs.discard(execution_id)
+        gc._session_tails.pop(child_session, None)

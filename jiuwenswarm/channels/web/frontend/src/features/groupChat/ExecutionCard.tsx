@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CheckCircle2, Circle, CircleAlert, CirclePause, Network, Users } from 'lucide-react';
+import { CheckCircle2, Circle, CircleAlert, CirclePause, Network, Pause, Play, RotateCcw, Users } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { GroupExecution, GroupMessage } from './client';
-import { shortTaskName, taskCounts } from './state';
+import { FEATURE_GROUP_CHAT_TASK_CONTROLS_UI } from '../../featureFlags';
+import type { GroupExecution, GroupExpertTask, GroupMessage, GroupTaskControlAction } from './client';
+import { executionTaskAction, shortTaskName, taskCounts } from './state';
 
 const RUNNING = ['running', 'in_progress', 'planning', 'in_review'];
 const FAILED = ['failed', 'timed_out'];
-const STOPPED = ['cancelled', 'stopped', 'interrupted'];
+const STOPPED = ['cancelled', 'stopped', 'interrupted', 'paused', 'pausing'];
 
 type RenderAvatar = (member: string) => ReactNode;
 
@@ -56,15 +57,97 @@ function Assignee({ member, name, renderAvatar, testId }: {
   </small>;
 }
 
-export function ExecutionCard({ execution, result, renderAvatar }: {
-  execution: GroupExecution; result?: GroupMessage; renderAvatar?: RenderAvatar;
+function ExpertTasks({ tasks, unavailable }: { tasks: GroupExpertTask[]; unavailable?: boolean }) {
+  const { t } = useTranslation();
+  const completed = tasks.filter((task) => task.status === 'completed').length;
+  return <details className="group-chat-expert-tasks" data-testid="group-chat-expert-tasks">
+    <summary data-testid="group-chat-expert-tasks-toggle">
+      {t('groupChat.expertTasks')} <span data-testid="group-chat-expert-tasks-count">
+        {t('groupChat.expertTasksProgress', { completed, total: tasks.length })}
+      </span>
+    </summary>
+    {unavailable && <p data-testid="group-chat-expert-tasks-unavailable">{t('groupChat.expertTasksUnavailable')}</p>}
+    {!unavailable && !tasks.length && <p data-testid="group-chat-expert-tasks-empty">{t('groupChat.noSubtasks')}</p>}
+    <div data-testid="group-chat-expert-task-list">
+      {tasks.map((task) => <div className="group-chat-expert-task" key={task.task_id}
+        data-testid="group-chat-expert-task" data-variant={task.task_id}>
+        <div className="group-chat-subtask-info">
+          <strong title={task.title} data-testid="group-chat-expert-task-title">{shortTaskName(task.title, t('groupChat.unnamedTask'))}</strong>
+          <small data-testid="group-chat-expert-task-assignee">{task.assignee || t('groupChat.expertTaskUnassigned')}</small>
+        </div>
+        <TaskStatus status={task.status} testId="group-chat-expert-task-status" />
+      </div>)}
+    </div>
+  </details>;
+}
+
+function TaskActionButton({
+  action,
+  pending,
+  labelOverride,
+  onClick,
+}: {
+  action: GroupTaskControlAction;
+  pending: boolean;
+  labelOverride?: string;
+  onClick: () => void;
+}) {
+  const { t } = useTranslation();
+  const Icon = action === 'stop' ? Pause : action === 'resume' ? Play : RotateCcw;
+  const label = labelOverride ?? t(`groupChat.taskActions.${action}`);
+  const title = t(`groupChat.taskActions.${action}Title`);
+  return <button
+    type="button"
+    className={`group-chat-task-action is-${action}`}
+    disabled={pending}
+    title={title}
+    aria-label={label}
+    data-testid="group-chat-task-action"
+    data-action={action}
+    onClick={onClick}
+  >
+    <Icon size={12} aria-hidden />
+    <span>{label}</span>
+  </button>;
+}
+
+export function ExecutionCard({ execution, result, renderAvatar, onControlTask, pendingControls }: {
+  execution: GroupExecution;
+  result?: GroupMessage;
+  renderAvatar?: RenderAvatar;
+  onControlTask?: (executionId: string, action: GroupTaskControlAction) => void;
+  pendingControls?: Map<string, GroupTaskControlAction>;
 }) {
   const { t } = useTranslation();
   const titleRef = useRef<HTMLSpanElement>(null);
   const [titleOverflow, setTitleOverflow] = useState(false);
   const singleAgent = execution.execution_kind === 'agent';
+  const cardControllable = execution.execution_kind !== 'organization' && execution.controllable !== false && Boolean(onControlTask);
+  const pendingAction = pendingControls?.get(execution.execution_id);
+  const isPausing = execution.status === 'pausing';
+  const cardAction: GroupTaskControlAction | null = isPausing
+    ? (cardControllable ? 'stop' : null)
+    : (pendingAction ?? executionTaskAction(execution.status, cardControllable));
+  const cardActionPending = isPausing || Boolean(pendingAction);
+  const pendingLabelKey = isPausing || pendingAction === 'stop'
+    ? 'stopping'
+    : pendingAction === 'resume'
+      ? 'resuming'
+      : pendingAction === 'retry'
+        ? 'retrying'
+        : undefined;
+  const cardActionLabel = pendingLabelKey ? t(`groupChat.taskActions.${pendingLabelKey}`) : undefined;
+  const organizationStage = execution.execution_kind === 'organization'
+    && execution.status === 'running'
+    && ['starting', 'processing', 'executing', 'summarizing'].includes(execution.organization_stage ?? '')
+    ? t(`groupChat.organizationStage.${execution.organization_stage}`) : undefined;
   const counts = taskCounts(execution.tasks ?? {});
+  // A team that has not split its work into subtasks reads like one expert at work, so it uses the
+  // single-row layout until its first subtask arrives. Organization cards keep their stage empty state.
+  const compact = singleAgent || (!counts.total && execution.execution_kind !== 'organization');
   const fullTitle = shortTaskName(execution.title || execution.task, t('groupChat.taskTitle'), Infinity);
+  // A team's task text is the proxy's delegation brief, so only its first sentence is shown on hover.
+  const summaryHover = singleAgent ? execution.title || execution.task : fullTitle;
   const owner = execution.member_name || execution.owner_member || execution.display_name;
   const ownerName = execution.display_name || execution.member_name || '';
   const progress = execution.progress && execution.progress.total > 0
@@ -84,20 +167,26 @@ export function ExecutionCard({ execution, result, renderAvatar }: {
         className={titleOverflow ? 'is-marquee' : undefined}>
         <span ref={titleRef}>{fullTitle}</span>
       </strong>
-      {!singleAgent && <div className="group-chat-task-counts" data-testid="group-chat-task-counts">
+      {!compact && <div className="group-chat-task-counts" data-testid="group-chat-task-counts">
         {(['total', 'running', 'completed', 'stopped', 'failed'] as const).map((key) => <span key={key}
           data-testid="group-chat-task-count" data-variant={key}>
           {t(`groupChat.counts.${key}`)} <b>{counts[key]}</b>
         </span>)}
       </div>}
+      {FEATURE_GROUP_CHAT_TASK_CONTROLS_UI && cardAction && onControlTask && <TaskActionButton
+        action={cardAction}
+        pending={cardActionPending}
+        labelOverride={cardActionLabel}
+        onClick={() => onControlTask(execution.execution_id, cardAction)}
+      />}
     </header>
-    <div className="group-chat-subtasks" data-testid="group-chat-subtasks">
-      {!singleAgent && Object.entries(execution.tasks ?? {}).map(([id, status]) => {
+    <div className={`group-chat-subtasks${execution.execution_kind === 'organization' ? ' is-organization' : ''}`} data-testid="group-chat-subtasks">
+      {!compact && Object.entries(execution.tasks ?? {}).map(([id, status]) => {
         const detail = execution.task_details?.[id];
         const member = detail?.member_id || owner;
         const teammate = detail?.member_id && detail.member_id !== owner ? detail.member_id : '';
         const assigneeName = teammate ? `${ownerName}｜${teammate}` : ownerName;
-        return <div className="group-chat-subtask" key={id} data-testid="group-chat-subtask" data-variant={id}>
+        const row = <div className="group-chat-subtask" key={id} data-testid="group-chat-subtask" data-variant={id}>
           <div className="group-chat-subtask-info">
             <strong data-testid="group-chat-subtask-title" title={detail?.title}>
               {shortTaskName(detail?.title, t('groupChat.unnamedTask'))}
@@ -107,10 +196,15 @@ export function ExecutionCard({ execution, result, renderAvatar }: {
           </div>
           <TaskStatus status={status} testId="group-chat-subtask-status" />
         </div>;
+        if (execution.execution_kind !== 'organization' || !detail?.expert_tasks) return row;
+        return <div key={id} className="group-chat-organization-task" data-testid="group-chat-organization-task" data-variant={id}>
+          {row}
+          <ExpertTasks tasks={detail.expert_tasks} unavailable={detail.expert_tasks_unavailable} />
+        </div>;
       })}
-      {singleAgent && <div className="group-chat-subtask" data-testid="group-chat-execution-summary">
+      {compact && <div className="group-chat-subtask" data-testid="group-chat-execution-summary">
         <div className="group-chat-subtask-info">
-          <strong data-testid="group-chat-execution-task" title={execution.title || execution.task}>
+          <strong data-testid="group-chat-execution-task" title={summaryHover}>
             {shortTaskName(execution.title || execution.task, t('groupChat.taskTitle'))}
           </strong>
           <Assignee member={owner} name={ownerName} renderAvatar={renderAvatar}
@@ -119,11 +213,15 @@ export function ExecutionCard({ execution, result, renderAvatar }: {
         <TaskStatus status={execution.status} percent={progress} testId="group-chat-execution-status" />
       </div>}
     </div>
-    {!singleAgent && !counts.total && <div className="group-chat-no-subtasks" data-testid="group-chat-no-subtasks">
+    {!compact && !counts.total && <div className="group-chat-no-subtasks" data-testid="group-chat-no-subtasks">
       <span>{t('groupChat.noSubtasks')}</span>
       <TaskStatus status={execution.status} percent={progress} testId="group-chat-execution-status"
-        labelOverride={RUNNING.includes(execution.status) ? t('groupChat.generatingTasks') : undefined} />
+        labelOverride={organizationStage ?? (RUNNING.includes(execution.status) ? t('groupChat.generatingTasks') : undefined)} />
     </div>}
+    {execution.execution_kind === 'organization' && execution.error_code === 'ORGANIZATION_RUNTIME_LOST'
+      && execution.status === 'interrupted' && <p data-testid="group-chat-organization-interrupted">
+        {t('groupChat.organizationInterrupted')}
+      </p>}
     {result && <a className="group-chat-text-button" href={`#group-chat-message-${result.message_id}`}
       data-testid="group-chat-execution-result">{t('groupChat.viewResult')}</a>}
   </article>;

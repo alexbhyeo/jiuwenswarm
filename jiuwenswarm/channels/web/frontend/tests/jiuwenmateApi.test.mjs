@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -15,6 +16,7 @@ import {
   toActivity,
   toChannelMessage,
   toChatRequest,
+  toStreamEvent,
   toColleague,
   toModelCatalog,
   upsertConversation,
@@ -25,6 +27,19 @@ import {
   withColleagueEdit,
   withResourceSelection,
 } from '../node_modules/.cache/jiuwenmate-api/jiuwenmateApi.js';
+
+test('employee artifacts load independently of chat history and retain signed download links', async () => {
+  const calls = [];
+  const api = createJiuwenMateApi(async (method, params) => {
+    calls.push({ method, params });
+    return { files: [{ output_id: 'workspace-report', name: 'report.md', path: 'sessions/old/output/report.md',
+      size: 20, download_url: '/file-api/download?token=signed' }] };
+  });
+  const files = await api.listArtifacts('employee-1');
+  assert.deepEqual(calls, [{ method: 'jiuwenmate.artifact.list', params: { agent_id: 'employee-1' } }]);
+  assert.equal(files[0].name, 'report.md');
+  assert.equal(files[0].downloadUrl, '/file-api/download?token=signed');
+});
 
 test('DingTalk authorization methods keep their RPC names, scope and response envelopes', async () => {
   const calls = [];
@@ -44,6 +59,31 @@ test('DingTalk authorization methods keep their RPC names, scope and response en
   assert.equal(calls[2].params.operation_id, 'operation');
   assert.equal(calls[3].params.operation_id, 'operation');
 });
+
+for (const code of ['authorization_process_unverified', 'authorization_cleanup_failed']) {
+  test(`DingTalk status and polling retain ${code} without treating it as expiry`, async () => {
+    const status = { status: 'error', cli_version: '1.0.65', error_code: code };
+    const calls = [];
+    const api = createJiuwenMateApi(async (method, params) => {
+      calls.push({ method, params });
+      return { dingtalk_auth: status };
+    });
+
+    assert.deepEqual(await api.dingtalkAuthStatus('agent-1', 'ding-app'), status);
+    assert.deepEqual(await api.pollDingTalkAuth('agent-1', 'ding-app', 'operation'), status);
+    assert.deepEqual(calls.map(({ method }) => method), [
+      'jiuwenmate.dingtalk_auth.status', 'jiuwenmate.dingtalk_auth.poll',
+    ]);
+    for (const language of ['zh', 'en']) {
+      const locale = JSON.parse(readFileSync(new URL(`../src/i18n/locales/${language}.json`, import.meta.url), 'utf8'));
+      const message = locale.jiuwenmate.profile.dingtalkAuth.failures[status.error_code];
+      assert.equal(typeof message, 'string', `${language} must describe the returned authorization error`);
+      assert.ok(message.trim());
+    }
+    assert.ok(calls.every(({ params }) => params.agent_id === 'agent-1' && params.connection_key === 'ding-app'));
+    assert.equal(calls[1].params.operation_id, 'operation');
+  });
+}
 
 const wireColleague = {
   agent_id: 'agent-1',
@@ -79,6 +119,126 @@ const wireCatalog = {
   current_selection: 'deepseek#0',
   current_display_name: 'DeepSeek',
 };
+
+test('employee views preserve the model-specific publication status without inferring it from other drafts', () => {
+  assert.equal(toColleague({ ...wireColleague, has_unpublished_changes: true,
+    has_unpublished_model_changes: false }).hasUnpublishedModelChanges, false);
+  assert.equal(toColleague({ ...wireColleague, has_unpublished_changes: true,
+    has_unpublished_model_changes: true }).hasUnpublishedModelChanges, true);
+  assert.equal(toColleague(wireColleague).hasUnpublishedModelChanges, false);
+});
+
+test('the team model catalog retains explicit vendor identity independently of the protocol', () => {
+  const catalog = toModelCatalog({ models: [
+    { selection_key: 'deepseek-flash#0', model_name: 'deepseek-flash', provider: 'OpenAI', vendor_key: 'deepseek' },
+    { selection_key: 'kimi#1', model_name: 'kimi', provider: 'OpenAI', vendor_key: 'kimi' },
+    { selection_key: 'custom#2', model_name: 'custom', provider: 'OpenAI' },
+  ] });
+  assert.equal(catalog.models[0].vendorKey, 'deepseek');
+  assert.equal(catalog.models[1].vendorKey, 'kimi');
+  assert.equal(catalog.models[2].vendorKey, undefined);
+  assert.equal(catalog.models[0].provider, 'OpenAI');
+});
+
+test('saving an employee model reads current settings, publishes and returns the shared employee', async () => {
+  const calls = [];
+  const stored = { ...wireColleague, persona: '保留最新人设', permission_profile: 'full_access',
+    capabilities: { ...wireColleague.capabilities, skills: ['latest-skill'], model: 'deepseek#0' } };
+  const api = createJiuwenMateApi(async (method, params) => {
+    calls.push({ method, params });
+    if (method === JIUWENMATE_METHODS.settingsGet) return { settings: stored };
+    if (method === JIUWENMATE_METHODS.get) return { colleague: {
+      ...stored, capabilities: { ...stored.capabilities, model: 'kimi#1' }, current_version: 'v2',
+    } };
+    return {};
+  });
+
+  const saved = await api.saveSettings('agent-1', toModelCatalog(wireCatalog).models, { model: 'kimi#1' });
+
+  assert.deepEqual(calls.map(({ method }) => method), [JIUWENMATE_METHODS.settingsGet,
+    JIUWENMATE_METHODS.settingsUpdate, JIUWENMATE_METHODS.publish, JIUWENMATE_METHODS.get]);
+  const written = calls[1].params.settings;
+  assert.equal(written.capabilities.model, 'kimi#1');
+  assert.deepEqual(written.capabilities.skills, ['latest-skill']);
+  assert.equal(written.persona, '保留最新人设');
+  assert.equal(written.permission_profile, 'full_access');
+  assert.equal(saved.capabilities.model, 'kimi#1');
+  assert.equal(saved.currentVersion, 'v2');
+});
+
+test('an employee without a model can save its persona as an unpublished draft', async () => {
+  const calls = [];
+  let stored = { ...wireColleague, current_version: null };
+  const api = createJiuwenMateApi(async (method, params) => {
+    calls.push(method);
+    if (method === JIUWENMATE_METHODS.settingsGet) return { settings: stored };
+    if (method === JIUWENMATE_METHODS.settingsUpdate) {
+      stored = { ...stored, ...params.settings, has_unpublished_changes: true };
+      return { colleague: stored };
+    }
+    if (method === JIUWENMATE_METHODS.publish) throw new Error('choose a model before publishing');
+    if (method === JIUWENMATE_METHODS.get) return { colleague: stored };
+  });
+  const saved = await api.saveSettings('agent-1', [], { persona: '更新后的人设' });
+  assert.equal(stored.persona, '更新后的人设');
+  assert.equal(stored.capabilities.model, null);
+  assert.equal(saved.currentVersion, null);
+  assert.equal(saved.hasUnpublishedChanges, true);
+  assert.deepEqual(calls, [JIUWENMATE_METHODS.settingsGet, JIUWENMATE_METHODS.settingsUpdate, JIUWENMATE_METHODS.get]);
+});
+
+test('a persona edit preserves the stored model when the frontend model catalog is unavailable', async () => {
+  let written;
+  const stored = { ...wireColleague, capabilities: { ...wireColleague.capabilities, model: 'deepseek#0' } };
+  const api = createJiuwenMateApi(async (method, params) => {
+    if (method === JIUWENMATE_METHODS.settingsGet) return { settings: stored };
+    if (method === JIUWENMATE_METHODS.settingsUpdate) written = params.settings;
+    if (method === JIUWENMATE_METHODS.publish) {
+      assert.equal(written.capabilities.model, 'deepseek#0');
+      return {};
+    }
+    if (method === JIUWENMATE_METHODS.get) return { colleague: { ...stored, ...written } };
+    return {};
+  });
+  const saved = await api.saveSettings('agent-1', [], { persona: '仅修改人设' });
+  assert.equal(written.capabilities.model, 'deepseek#0');
+  assert.equal(saved.capabilities.model, 'deepseek#0');
+});
+
+test('a failed employee model save does not publish or report success', async () => {
+  const calls = [];
+  const api = createJiuwenMateApi(async (method) => {
+    calls.push(method);
+    if (method === JIUWENMATE_METHODS.settingsGet) return { settings: wireColleague };
+    throw new Error('save refused');
+  });
+  await assert.rejects(api.saveSettings('agent-1', toModelCatalog(wireCatalog).models, { model: 'kimi#1' }), /save refused/);
+  assert.deepEqual(calls, [JIUWENMATE_METHODS.settingsGet, JIUWENMATE_METHODS.settingsUpdate]);
+});
+
+test('a model publication failure is propagated and its saved draft can be published on retry', async () => {
+  let stored = { ...wireColleague };
+  let failPublication = true;
+  let reads = 0;
+  const api = createJiuwenMateApi(async (method, params) => {
+    if (method === JIUWENMATE_METHODS.settingsGet) return { settings: stored };
+    if (method === JIUWENMATE_METHODS.settingsUpdate) stored = { ...stored, ...params.settings };
+    if (method === JIUWENMATE_METHODS.publish && failPublication) throw new Error('publish refused');
+    if (method === JIUWENMATE_METHODS.get) {
+      reads += 1;
+      return { colleague: { ...stored, current_version: 'v2', has_unpublished_changes: false } };
+    }
+    return {};
+  });
+  const models = toModelCatalog(wireCatalog).models;
+  await assert.rejects(api.saveSettings('agent-1', models, { model: 'kimi#1' }), /publish refused/);
+  assert.equal(reads, 0);
+  assert.equal(stored.capabilities.model, 'kimi#1');
+  failPublication = false;
+  const fresh = await api.saveSettings('agent-1', models, { model: 'kimi#1' });
+  assert.equal(fresh.capabilities.model, 'kimi#1');
+  assert.equal(fresh.hasUnpublishedChanges, false);
+});
 
 const draft = {
   name: '  品牌顾问 ',
@@ -169,6 +329,14 @@ test('draft settings trim blanks, drop uploaded images and keep only listed mode
   assert.deepEqual(settings.capabilities.starter_prompts, ['写一份周报']);
   assert.equal('persona' in settings, false);
   assert.equal(withColleagueEdit(toColleague(wireColleague), models, { persona: '新的人设' }).persona, '新的人设');
+  assert.deepEqual(
+    withColleagueEdit(toColleague(wireColleague), models, { persona: '新的人设' }).capabilities.starter_prompts,
+    ['帮我整理本周工作进展。'],
+  );
+  assert.deepEqual(
+    withColleagueEdit(toColleague(wireColleague), models, { starterPrompts: [] }).capabilities.starter_prompts,
+    [],
+  );
 
   const unlisted = toWireSettings({ ...draft, capabilities: { ...draft.capabilities, model: 'deepseek-v3.2' } }, models);
   assert.equal(unlisted.capabilities.model, null);
@@ -417,6 +585,16 @@ test('a handed-off file becomes a download card and ignores foreign links', () =
   assert.equal(formatSharedFileSize(512), '512 B');
   assert.equal(formatSharedFileSize(1280), '1.3 KB');
   assert.equal(formatSharedFileSize(2 * 1024 * 1024), '2 MB');
+  assert.equal(formatSharedFileSize(0), '0 B');
+  assert.equal(formatSharedFileSize(1023), '1023 B');
+  assert.equal(formatSharedFileSize(1024), '1 KB');
+  assert.equal(formatSharedFileSize(1048575), '1 MB');
+  assert.equal(formatSharedFileSize(1048576), '1 MB');
+  assert.equal(formatSharedFileSize(1024 ** 3), '1 GB');
+  assert.equal(formatSharedFileSize(5 * 1024 ** 3), '5 GB');
+  assert.equal(formatSharedFileSize(1024 ** 4), '1 TB');
+  assert.equal(formatSharedFileSize(-1), '0 B');
+  assert.equal(formatSharedFileSize(Number.NaN), '0 B');
   assert.equal(toChatRequest({ ...wireRequest, recovery: { decision: 'rerun' } }).recovery, null);
 });
 
@@ -524,7 +702,7 @@ test('activity payload keeps counts and drops a member without an id', () => {
         failures: 1,
         companion_days: 16,
         last_response_at: '2026-10-16T10:00:00+00:00',
-        days: [{ date: '2026-10-16', tasks: 2, minutes: 90, calls: 2, tokens: 65 }],
+        days: [{ date: '2026-10-16', tasks: 2, replies: 1, minutes: 90, calls: 2, tokens: 65 }],
         hours: [{ date: '2026-10-16', hour: 10, minutes: 0, tasks: 1, tokens: 65 }],
         channels: [{ channel: 'web', calls: 2, tokens: 65, tasks: 2, replies: 1, failures: 1 }],
         groups: [],
@@ -549,6 +727,7 @@ test('activity payload keeps counts and drops a member without an id', () => {
   assert.equal(activity.members[0].tokens, 65);
   assert.equal(activity.members[0].replies, 1);
   assert.equal(activity.members[0].failures, 1);
+  assert.deepEqual(activity.members[0].days, [{ date: '2026-10-16', tasks: 2, replies: 1, minutes: 90, calls: 2, tokens: 65 }]);
   assert.deepEqual(activity.members[0].hours, [{ date: '2026-10-16', hour: 10, minutes: 0, tasks: 1, tokens: 65 }]);
   assert.deepEqual(activity.members[0].kinds, [{ date: '2026-10-16', conversation: 1, channel: 0, schedule: 1 }]);
   assert.deepEqual(activity.members[0].history, [
@@ -676,6 +855,21 @@ test('channel records map public messages and execution trace rows', async () =>
   ]);
 });
 
+test('an in-flight terminal schedule stays running instead of flashing paused', async () => {
+  const api = createJiuwenMateApi(async () => ({
+    plans: [{
+      plan_id: 'once-1', agent_id: 'a1', name: '提醒', prompt: '提醒我', cron_expr: '',
+      timezone: 'Asia/Shanghai', schedule_kind: 'once', interval_seconds: null,
+      run_at: '2026-10-18T01:00:00Z', starts_at: null, ends_at: null,
+      enabled: false, next_fire_at: null, conversation_id: 'schedule:once-1',
+      run_count: 1, last_status: 'running',
+    }],
+  }));
+  const [plan] = await api.listSchedules();
+  assert.equal(plan.enabled, false);
+  assert.equal(plan.lastStatus, 'running');
+});
+
 test('schedule API preserves interval, validity, completed state and real run history', async () => {
   const calls = [];
   const wire = {
@@ -790,8 +984,8 @@ test('binding and unbinding an IM app name the colleague configuration and the a
       config_id: 'agent-1', client_id: 'ding-app', client_secret: 'test-secret', robot_code: 'robot',
     }],
     ['channel.feishu.bind_agent', { config_id: 'agent-1', app_id: 'cli-app', app_secret: 'test-secret' }],
-    ['channel.dingtalk.unbind_agent', { client_id: 'ding-app' }],
-    ['channel.feishu.unbind_agent', { app_id: 'cli-app' }],
+    ['channel.dingtalk.unbind_agent', { client_id: 'ding-app', persistent_agent_id: 'agent-ding' }],
+    ['channel.feishu.unbind_agent', { app_id: 'cli-app', persistent_agent_id: 'agent-feishu' }],
   ]);
 });
 
@@ -811,3 +1005,150 @@ test('WeLink office setup uses colleague-scoped status, connect and disconnect R
     ['jiuwenmate.welink_office.disconnect', { agent_id: 'agent-1' }],
   ]);
 });
+
+
+test('reply mode saves independently of a deleted model and never publishes pending settings', async () => {
+  let stored = { ...wireColleague, capabilities: { ...wireColleague.capabilities, model: 'removed#9' } };
+  const api = createJiuwenMateApi(async (method, params) => {
+    if (method === JIUWENMATE_METHODS.settingsGet) return { settings: stored };
+    if (method === JIUWENMATE_METHODS.settingsUpdate) stored = { ...stored, ...params.settings };
+    if (method === JIUWENMATE_METHODS.publish) throw new Error('model is not available: model not found');
+    if (method === JIUWENMATE_METHODS.get) return { colleague: stored };
+    return {};
+  });
+  for (const mode of ['passive', 'adaptive']) {
+    const saved = await api.saveSettings('agent-1', [], { groupReplyMode: mode });
+    assert.equal(saved.groupReplyMode, mode);
+    assert.equal(saved.capabilities.model, 'removed#9');
+  }
+});
+
+
+test('private reasoning stays separate from replies and stale polling cannot erase it', () => {
+  const list = [toChatRequest(running)];
+  const reason = (kind, seq, text = '', segmentId = 'execution:1') => step(kind, seq, text, {
+    segmentId, startedAt: 1796100000000, updatedAt: 1796100000000 + seq,
+  });
+  const thinking = replay(list, reason('reasoning', 1, '先分析'), reason('reasoning', 2, '地图规则'));
+  assert.equal(thinking[0].reasoning[0].text, '先分析地图规则');
+  assert.equal(thinking[0].draft, null);
+  assert.deepEqual(thinking[0].replies, []);
+  assert.equal(mergeChatRequest(thinking, toChatRequest(running))[0].reasoning[0].text, '先分析地图规则');
+  const done = replay(thinking, reason('reasoning_end', 3));
+  assert.equal(done[0].reasoning[0].closed, true);
+  assert.equal(replay(done, reason('reasoning', 1, '重复'))[0].reasoning[0].text, '先分析地图规则');
+  const final = mergeChatRequest(done, toChatRequest(wireRequest));
+  assert.equal(final[0].reasoning[0].closed, true);
+  assert.deepEqual(final[0].replies, ['进展如下']);
+});
+
+test('private history restores reasoning and terminal requests close unfinished segments', () => {
+  const restored = toChatRequest({ ...wireRequest, reasoning: [null, 42, 'invalid', [], {}, {
+    execution_id: 'exe-1', segment_id: 'execution:1',
+    seq: 4, text: '检查边界', started_at: 1796100000000, updated_at: 1796100000010, closed: false }] });
+  assert.equal(restored.reasoning.length, 1);
+  assert.equal(restored.reasoning[0].text, '检查边界');
+  assert.equal(restored.reasoning[0].closed, true);
+});
+
+for (const kind of ['ended', 'delta', 'segment']) {
+  test(`private ${kind} only closes reasoning from its own execution`, () => {
+    const polled = toChatRequest({ ...running, reasoning: [
+      { execution_id: 'exe-1', segment_id: 'exe-1:1', seq: 1, text: '上一轮思考', closed: false },
+      { execution_id: 'exe-2', segment_id: 'exe-2:1', seq: 1, text: '新轮思考', closed: false },
+    ] });
+    const updated = replay([polled], step(kind, 3, kind === 'delta' ? '上一轮回复' : ''));
+    assert.equal(updated[0].reasoning[0].closed, true);
+    assert.equal(updated[0].reasoning[1].closed, false);
+
+    const continued = replay(updated, step('reasoning', 2, '继续', {
+      executionId: 'exe-2', segmentId: 'exe-2:1', offset: 4,
+    }));
+    assert.equal(continued[0].reasoning[1].text, '新轮思考继续');
+    assert.equal(continued[0].reasoning[1].closed, false);
+  });
+}
+
+test('ending an already closed execution leaves another execution reasoning unchanged', () => {
+  const requests = [toChatRequest({ ...running, reasoning: [
+    { execution_id: 'exe-1', segment_id: 'exe-1:1', seq: 2, text: '上一轮思考', closed: true },
+    { execution_id: 'exe-2', segment_id: 'exe-2:1', seq: 1, text: '新轮思考', closed: false },
+  ] })];
+  assert.equal(applyStreamEvent(requests, step('ended', 3)), requests);
+});
+
+
+test('a coalesced private reasoning frame overlaps a polled prefix without duplicating text', () => {
+  const polled = toChatRequest({ ...running, reasoning: [{ execution_id: 'exe-1', segment_id: 'phase-1',
+    seq: 1, text: '先分析', closed: false, started_at: 1796100000000, updated_at: 1796100000001 }] });
+  const updated = applyStreamEvent([polled], step('reasoning', 2, '先分析地图规则', {
+    segmentId: 'phase-1', offset: 0, startedAt: 1796100000000, updatedAt: 1796100000002,
+  }));
+  assert.equal(updated[0].reasoning[0].text, '先分析地图规则');
+  const duplicate = applyStreamEvent(updated, step('reasoning', 2, '先分析地图规则', { segmentId: 'phase-1', offset: 0 }));
+  assert.equal(duplicate, updated);
+});
+
+
+test('private reasoning preserves emoji when applying browser character offsets', () => {
+  const list = [toChatRequest(running)];
+  const first = applyStreamEvent(list, step('reasoning', 1, '🧠', { segmentId: 'emoji', offset: 0 }));
+  const second = applyStreamEvent(first, step('reasoning', 2, '检查规则', { segmentId: 'emoji', offset: 2 }));
+  assert.equal(second[0].reasoning[0].text, '🧠检查规则');
+});
+
+test('private tool progress preserves completed results across stale queries and execution-local call IDs', () => {
+  const tool = { execution_id: 'exe-1', tool_call_id: 'read-1', seq: 2, tool_name: 'read_file',
+    args_summary: '{"file_path":"rules.txt"}', status: 'pending', result_summary: '',
+    started_at: 1000, updated_at: 1000 };
+  const initial = toChatRequest({ ...running, tools: [tool] });
+  assert.equal(initial.tools[0].status, 'pending');
+  const event = toStreamEvent({ kind: 'tool', agent_id: 'agent-1', request_id: 'req-1', execution_id: 'exe-1',
+    seq: 4, tool: { ...tool, seq: 4, status: 'succeeded', result_summary: '地图规则', started_at: 2000, updated_at: 2000 } });
+  assert.ok(event);
+  const completed = applyStreamEvent([initial], event);
+  assert.equal(completed[0].tools[0].status, 'succeeded');
+  assert.equal(completed[0].tools[0].startedAt, 1000);
+  assert.equal(completed[0].tools[0].resultSummary, '地图规则');
+  assert.equal(completed[0].draft, null, 'tool events must not become reply drafts');
+  const restored = mergeChatRequest(completed, initial);
+  assert.equal(restored[0].tools[0].status, 'succeeded');
+  assert.equal(restored[0].tools[0].seq, 4);
+  const retried = applyStreamEvent(restored, { ...event, executionId: 'exe-2', seq: 1,
+    tool: { ...event.tool, executionId: 'exe-2', seq: 1, status: 'failed', resultSummary: '文件不存在' } });
+  assert.equal(retried[0].tools.length, 2);
+  assert.equal(retried[0].tools[1].status, 'failed');
+  assert.equal(toStreamEvent({ ...event, kind: 'tool', tool: {} }), null);
+});
+
+test('private terminal history marks unfinished tool results unknown without inventing success', () => {
+  const request = toChatRequest({ ...wireRequest, tools: [
+    { execution_id: 'exe-1', tool_call_id: 'write-1', seq: 2, tool_name: 'write_file',
+      args_summary: 'redacted', status: 'pending', result_summary: '', started_at: 1000, updated_at: 1000 },
+  ] });
+  assert.equal(request.tools[0].status, 'unknown');
+  assert.equal(request.tools[0].resultSummary, '');
+});
+
+test('toModelCatalog parses placeholder_models with a strict reason_key whitelist', () => {
+  const catalog = toModelCatalog({
+    models: [],
+    placeholder_models: [
+      { alias: 'DeepSeek-V4-Flash', index: 0, reason_key: 'placeholder' },
+      { alias: 'broken', index: 1, reason_key: 'incomplete' },
+      { alias: 'bad-config', index: 2, reason_key: 'invalid' },
+      { alias: 'dropped-unknown', index: 3, reason_key: 'unknown-reason' },
+      { index: 4, reason_key: 'placeholder' },
+      { alias: 'dropped-nonnumeric', index: 'not-a-number', reason_key: 'placeholder' },
+    ],
+    current_selection: '',
+    current_display_name: '',
+  });
+  assert.deepEqual(catalog.placeholderModels, [
+    { alias: 'DeepSeek-V4-Flash', index: 0, reasonKey: 'placeholder' },
+    { alias: 'broken', index: 1, reasonKey: 'incomplete' },
+    { alias: 'bad-config', index: 2, reasonKey: 'invalid' },
+    { alias: 'dropped-nonnumeric', index: 0, reasonKey: 'placeholder' },
+  ], '合法三值映射保留；未知 reason_key 与 alias 缺失条目丢弃；index 数字归一');
+});
+

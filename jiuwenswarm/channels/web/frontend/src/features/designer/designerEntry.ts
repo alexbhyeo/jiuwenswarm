@@ -5,9 +5,10 @@ import { flushApplicationConversationHistory } from '../../applicationPlugins/Ap
 import { webClient } from '../../services/webClient';
 import { buildConversationModelPayload } from '../../multi-session/state/conversationModelSelection';
 import { useDesignerStore } from './designerStore';
-import { useDesignerChatStore, type DesignerChatMessage } from './designerChatStore';
+import type { DesignerChatMessage } from './designerGraphClient';
 import { designerWorkspaceClient } from './designerGraphClient';
-import { findDesignModelsProblem } from './designPromptReadiness';
+import { findDesignModelsProblem } from './designModelsReadiness';
+import { stripMentionAppendix, withMentionAppendix } from './designerMentions';
 import {
   mediaItemsToBootstrapReferences,
   type DesignerBootstrapReference,
@@ -24,12 +25,25 @@ interface DesignerModelChoice {
 /**
  * Resolve the chat model picked for ``sessionId``; without one, the shared
  * composer draft (the design landing) is the source of truth.
+ *
+ * A stable ``model_id`` wins over the display name. Several custom models can
+ * share ``model_name``, and the name lookup returns the first row, which is
+ * the Settings default.
  */
 function resolveDesignerModelChoice(sessionId?: string): DesignerModelChoice {
   const activeSessionId = useChatStore.getState().activeSessionId;
   const sessionState = useSessionStore.getState();
   const sourceId = sessionId ?? activeSessionId ?? '';
   const runtime = sessionState.runtimes[sourceId];
+  const selection = runtime?.selectedModelSelection?.type === 'model'
+    ? runtime.selectedModelSelection
+    : null;
+  const byId = selection
+    ? sessionState.chatAvailableModels.find((model) => model.model_id === selection.id)
+    : undefined;
+  if (byId?.model_name) {
+    return { name: byId.model_name, selection };
+  }
   const selected = resolveChatModelSelection(
     sessionState.chatAvailableModels,
     runtime?.selectedModelName ?? null,
@@ -37,7 +51,7 @@ function resolveDesignerModelChoice(sessionId?: string): DesignerModelChoice {
   );
   return {
     name: selected?.model_name,
-    selection: runtime?.selectedModelSelection ?? null,
+    selection,
   };
 }
 
@@ -84,7 +98,7 @@ export function seedDesignerChatHistory(sessionId: string, messages: DesignerCha
     .map((item) => ({
       id: item.id,
       role: item.role === 'user' ? 'user' : 'assistant',
-      content: item.content,
+      content: item.role === 'user' ? stripMentionAppendix(item.content) : item.content,
       timestamp: new Date(item.createdAt || Date.now()).toISOString(),
     }));
   if (history.length > 0) {
@@ -92,30 +106,40 @@ export function seedDesignerChatHistory(sessionId: string, messages: DesignerCha
   }
 }
 
-/** One leader round: echo the user bubble, then ``chat.send(mode='team.design')``. */
+/**
+ * One leader round: echo the user bubble, then ``chat.send(mode='team.design')``.
+ * "@Label" mentions of canvas nodes reach the leader with their node ids appended.
+ */
 export async function sendDesignerLeaderMessage(params: {
   sessionId: string;
   prompt: string;
   errorText?: string;
+  /** Choice captured before session metadata can replace the landing selection. */
+  modelChoice?: DesignerModelChoice;
 }): Promise<void> {
   const { sessionId, prompt } = params;
   const chat = useChatStore.getState();
   bindDesignerChatSession(sessionId);
-  const modelChoice = resolveDesignerModelChoice(sessionId);
+  const modelChoice = params.modelChoice ?? resolveDesignerModelChoice(sessionId);
   chat.addMessage(sessionId, {
     id: `designer-user-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     role: 'user',
     content: prompt,
     timestamp: new Date().toISOString(),
   });
-  chat.setProcessing(sessionId, true);
+  const previous = chat.getRuntime(sessionId);
+  chat.setProcessing(sessionId, true, { newTurn: true });
+  const turnRevision = chat.getRuntime(sessionId)?.turnRevision;
+  if (previous?.isPaused) {
+    chat.setPaused(sessionId, false);
+  }
   chat.setThinking(sessionId, true);
   try {
     await useDesignerStore.getState().flushSave();
     await flushApplicationConversationHistory(sessionId);
     await webClient.request('chat.send', {
       session_id: sessionId,
-      query: prompt,
+      query: withMentionAppendix(prompt, useDesignerStore.getState().domainGraph),
       mode: DESIGNER_TEAM_MODE,
       ...buildConversationModelPayload({
         mode: DESIGNER_TEAM_MODE,
@@ -123,10 +147,25 @@ export async function sendDesignerLeaderMessage(params: {
         selectedModelSelection: modelChoice.selection,
       }),
     });
+    // An accepted query supersedes the old questions. A newer card may
+    // already have arrived while the request was in flight.
+    for (const question of previous?.pendingQuestions ?? []) {
+      if (chat.getRuntime(sessionId)?.pendingQuestions.includes(question)) {
+        chat.consumePendingQuestion(sessionId, question);
+      }
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    chat.setProcessing(sessionId, false);
-    chat.setThinking(sessionId, false);
+    const current = chat.getRuntime(sessionId);
+    if (current && current.turnRevision === turnRevision) {
+      // A rejected send cannot resume the previous task. A later pause or
+      // cancel may already have settled this turn while the RPC was pending.
+      if (previous?.isPaused && current.foregroundIsProcessing && !current.isPaused) {
+        chat.setPaused(sessionId, true, previous.pausedTask);
+      }
+      chat.setProcessing(sessionId, false);
+      chat.setThinking(sessionId, false);
+    }
     chat.addMessage(sessionId, {
       id: `designer-error-${Date.now()}`,
       role: 'assistant',
@@ -159,7 +198,6 @@ export async function createDesignerConversation(title = ''): Promise<{ projectI
   const sessionId = String(workspace.session?.session_id || '').trim();
   if (!sessionId || workspace.graph.metadata?.session_id !== sessionId) throw new Error('missing design session');
   useDesignerStore.getState().applyGraph(workspace.graph);
-  useDesignerChatStore.getState().replaceMessages(workspace.graph.graph_id, workspace.messages);
   bindDesignerChatSession(sessionId);
   return { projectId, sessionId };
 }
@@ -178,8 +216,8 @@ export async function submitDesignComposer(params: {
     throw new Error('empty');
   }
   // Design landing gate (frontend-only): fail on the prompt itself when the
-  // chat / video / image models are missing or switched off, before any
-  // session or graph is created.
+  // chat model is missing or either generation modality has no multimodal
+  // model, before any session or graph is created.
   const modelProblem = await findDesignModelsProblem();
   if (modelProblem) {
     throw new Error(modelProblem);
@@ -196,14 +234,11 @@ export async function submitDesignComposer(params: {
     sessionId,
     prompt: leaderPrompt,
     modelName: modelChoice.name,
+    modelSelection: modelChoice.selection,
     references: checked.refs,
   });
   useDesignerStore.getState().applyGraph(workspace.graph);
-  useDesignerChatStore.getState().replaceMessages(
-    workspace.graph.graph_id,
-    workspace.messages,
-  );
-  void sendDesignerLeaderMessage({ sessionId, prompt: leaderPrompt });
+  void sendDesignerLeaderMessage({ sessionId, prompt: leaderPrompt, modelChoice });
   return { projectId, sessionId };
 }
 
@@ -219,10 +254,11 @@ export async function composeDesignerSession(params: {
   const references = params.references || [];
   if (!prompt && references.length === 0) return;
   const leaderPrompt = prompt || '根据参考素材创作';
+  const modelChoice = resolveDesignerModelChoice(params.sessionId);
   try {
     // Same design landing gate as ``submitDesignComposer``: the first message
     // on an empty canvas must fail before the director builds the graph.
-    const modelProblem = await findDesignModelsProblem(params.sessionId);
+    const modelProblem = await findDesignModelsProblem();
     if (modelProblem) {
       throw new Error(modelProblem);
     }
@@ -230,7 +266,8 @@ export async function composeDesignerSession(params: {
       projectId: params.projectId,
       sessionId: params.sessionId,
       prompt: leaderPrompt,
-      modelName: resolveDesignerModelChoice(params.sessionId).name,
+      modelName: modelChoice.name,
+      modelSelection: modelChoice.selection,
       references,
     });
     useDesignerStore.getState().applyGraph(workspace.graph);
@@ -249,5 +286,6 @@ export async function composeDesignerSession(params: {
     sessionId: params.sessionId,
     prompt: leaderPrompt,
     errorText: params.errorText,
+    modelChoice,
   });
 }

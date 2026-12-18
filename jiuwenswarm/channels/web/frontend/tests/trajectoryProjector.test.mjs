@@ -1338,7 +1338,7 @@ test('the v2 reducer rebuilds only subjects whose events changed', () => {
 
 test('schema-v2 sequence validation is isolated across runtime epochs', () => {
   const beforeRestart = contextMessage('before-restart', 'user', 'before restart');
-  const afterRestart = contextMessage('after-restart', 'user', 'after restart');
+  const afterRestart = { ...contextMessage('after-restart', 'user', 'after restart'), source_kind: 'query' };
   const records = [
     v2Record({
       eventId: 'event-before-restart',
@@ -1461,6 +1461,53 @@ test('new epoch baseline does not replay unchanged logical system slots', () => 
   assert.equal(cells.filter(cell => cell.kind === 'system').length, 2);
   assert.deepEqual(cells.filter(cell => cell.kind === 'user').map(cell => cell.text), [
     'current input',
+  ]);
+});
+
+test('unchanged epoch baseline stays silent and still seeds the next delta', () => {
+  const system = contextMessage('openjiuwen:request-system-slot:0', 'system', 'stable prompt');
+  const original = { ...contextMessage('original-query', 'user', 'same text'), source_kind: 'query' };
+  const repeated = { ...original, message_id: 'new-query' };
+  const records = [
+    v2Record({
+      eventId: 'event-before-recovery',
+      sequence: 1,
+      sequenceEpoch: 'before-recovery',
+      time: 1_000_000,
+      turn: 1,
+      payload: contextCommit('window-before-recovery', null, [system, original], []),
+    }),
+    v2Record({
+      eventId: 'event-after-recovery',
+      sequence: 1,
+      sequenceEpoch: 'after-recovery',
+      traceId: '88888888888888888888888888888888',
+      time: 2_000_000,
+      turn: 2,
+      payload: contextCommit('window-after-recovery', null, [system, original], []),
+    }),
+    v2Record({
+      eventId: 'event-follow-up',
+      sequence: 2,
+      sequenceEpoch: 'after-recovery',
+      traceId: '88888888888888888888888888888888',
+      time: 3_000_000,
+      turn: 3,
+      payload: contextCommit('window-follow-up', 'window-after-recovery', [system, original, repeated], [{
+        op: 'insert',
+        message_id: repeated.message_id,
+        index: 2,
+        message: repeated,
+      }]),
+    }),
+  ];
+
+  const cells = cellsOf(projectOtelTrajectory(records));
+
+  assert.equal(cells.filter(cell => cell.kind === 'system').length, 1);
+  assert.deepEqual(cells.filter(cell => cell.kind === 'user').map(cell => cell.messageSource.messageId), [
+    'original-query',
+    'new-query',
   ]);
 });
 
@@ -3371,7 +3418,7 @@ test('a resumed run does not present the messages it resumed with as newly said'
     source_kind: 'query',
   };
   const askedNow = {
-    ...contextMessage('msg-second', 'user', 'what was asked after the restart'),
+    ...contextMessage('msg-second', 'user', askedBefore.content),
     source_kind: 'query',
   };
   const records = [
@@ -3392,14 +3439,13 @@ test('a resumed run does not present the messages it resumed with as newly said'
   ];
 
   const snapshot = projectOtelTrajectory(records);
-  const userText = snapshot.turns
-    .flatMap(turn => turn.groups.flatMap(group => group.cells))
+  const userMessageIds = cellsOf(snapshot)
     .filter(cell => cell.kind === 'user')
-    .map(cell => String(cell.text ?? ''));
+    .map(cell => cell.messageSource.messageId);
 
   // Each message appears once. Presenting the baseline as all-new would show
   // the first one twice, which is what a reader saw after every restart.
-  assert.deepEqual(userText, ['the first thing asked', 'what was asked after the restart']);
+  assert.deepEqual(userMessageIds, ['msg-first', 'msg-second']);
 });
 
 test('tool payload unwraps a recorded invocation signature to the model arguments', async () => {
@@ -3635,4 +3681,66 @@ test('projecting a schema-v2 record never reads an attribute it does not use', (
   projectOtelTrajectory([record], { v2Reducer: createTrajectoryV2Reducer() });
 
   assert.equal(reads, 0);
+});
+
+
+function goalRequest(sequence, purpose, answer, { failed = false, subjectId = 'leader', attempt = 1 } = {}) {
+  const record = compactionAttemptRecord({ sequence, compactionNumber: 0, failed, subjectId });
+  const span = spansOf([record])[0];
+  setStringAttribute(span, 'openjiuwen.request.purpose', purpose);
+  setStringAttribute(span, 'openjiuwen.goal.id', 'goal-1');
+  span.attributes.push(v2Attribute('openjiuwen.goal.attempt.number', attempt, true));
+  setStringAttribute(span, 'openjiuwen.goal.assessment.id', `assessment-${sequence}`);
+  setStringAttribute(span, 'openjiuwen.goal.strategy', 'hybrid');
+  setStringAttribute(span, 'gen_ai.system_instructions', JSON.stringify([{ type: 'text', content: purpose === 'goal_assessment' ? 'ASSESSOR ONLY' : 'EXECUTOR ONLY' }]));
+  setStringAttribute(span, 'gen_ai.input.messages', JSON.stringify([{ role: 'user', parts: [{ type: 'text', content: purpose === 'goal_assessment' ? 'judge the work' : 'deliver the work' }] }]));
+  setStringAttribute(span, 'gen_ai.output.messages', JSON.stringify([{ role: 'assistant', parts: [{ type: 'text', content: answer }] }]));
+  span.attributes.push(v2Attribute('gen_ai.usage.input_tokens', 11, true));
+  span.attributes.push(v2Attribute('gen_ai.usage.output_tokens', 3, true));
+  return record;
+}
+
+test('goal assessor has its own request and input baseline without entering execution steps', () => {
+  const before = goalRequest(1, 'assistant', 'first output');
+  const assessment = goalRequest(2, 'goal_assessment', '{"status":"continue","evidence":"missing report"}');
+  const after = goalRequest(3, 'assistant', 'report delivered');
+  const snapshot = projectOtelTrajectory([before, assessment, after]);
+  const main = cellsOf(snapshot);
+  assert.equal(snapshot.requests.length, 2);
+  assert.ok(main.some(cell => cell.text === 'first output'));
+  assert.ok(main.some(cell => cell.text === 'report delivered'));
+  assert.ok(!main.some(cell => (cell.text ?? '').includes('ASSESSOR ONLY')));
+  assert.ok(!main.some(cell => (cell.text ?? '').includes('missing report')));
+  assert.ok(snapshot.turns[0].groups.some(group => group.title.includes('Goal #1')));
+  assert.equal(snapshot.goalAssessments.length, 1);
+  const isolated = snapshot.goalAssessments[0];
+  assert.equal(isolated.result, 'continue');
+  assert.equal(isolated.attempt, 1);
+  assert.equal(isolated.goalId, 'goal-1');
+  assert.equal(isolated.strategy, 'hybrid');
+  assert.equal(isolated.request.purpose, 'goal_assessment');
+  assert.ok(isolated.request.traceDetail);
+  assert.ok(cellsOf(isolated).some(cell => (cell.text ?? '').includes('ASSESSOR ONLY')));
+  assert.ok(cellsOf(isolated).some(cell => (cell.text ?? '').includes('missing report')));
+  assert.equal(isolated.request.usage.input, 11);
+  assert.equal(isolated.request.usage.output, 3);
+});
+
+test('multiple goal rounds and failed evaluator requests remain isolated on replay', () => {
+  const records = [
+    goalRequest(1, 'assistant', 'work'),
+    goalRequest(2, 'goal_assessment', '{"status":"continue","evidence":"more work"}'),
+    goalRequest(3, 'assistant', 'more work done', { attempt: 2 }),
+    goalRequest(4, 'goal_assessment', '', { failed: true, attempt: 2 }),
+    goalRequest(5, 'goal_assessment', '{"status":"complete","evidence":"all done"}', { attempt: 2 }),
+  ];
+  const projector = createTrajectoryV2Reducer();
+  projectOtelTrajectory(records.slice(0, 3), { v2Reducer: projector });
+  const live = projectOtelTrajectory(records, { v2Reducer: projector });
+  const replay = projectOtelTrajectory(records);
+  assert.deepEqual(live, replay);
+  assert.equal(live.requests.length, 2);
+  assert.equal(live.goalAssessments.length, 3);
+  assert.equal(live.goalAssessments[1].request.status, 'error');
+  assert.equal(live.goalAssessments[2].result, 'complete');
 });

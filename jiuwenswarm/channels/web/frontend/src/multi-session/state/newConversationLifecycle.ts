@@ -12,6 +12,15 @@ import { toDisplaySessionTitle } from '../../utils/documentMessage';
 
 export const NEW_CONVERSATION_ID = 'new';
 
+export function moveConversationDraft(sourceId: string, targetId: string): boolean {
+  const store = useChatStore.getState();
+  const source = store.getRuntime(sourceId);
+  if (sourceId === targetId || !source?.inputValue || !store.getRuntime(targetId)) return false;
+  store.setInputValue(targetId, source.inputValue, source.inputSkillPositions);
+  store.setInputValue(sourceId, '');
+  return true;
+}
+
 interface ConversationRuntimeSettings {
   mode: AgentMode;
   selectedModelName: string | null;
@@ -105,7 +114,7 @@ export function registerCreatedConversation(
   settings: ConversationRuntimeSettings,
   createdAt = Date.now(),
   initialContent = '',
-  workContext: Partial<Pick<Session, 'project_id' | 'project_dir' | 'work_mode' | 'persist_session'>> = {},
+  workContext: Partial<Pick<Session, 'project_id' | 'project_dir' | 'work_mode' | 'persist_session' | 'permission_selection'>> = {},
 ): Session {
   applyRuntimeSettings(sessionId, settings);
   useChatStore.getState().setProcessing(sessionId, true);
@@ -118,6 +127,7 @@ export function registerCreatedConversation(
     project_dir: workContext.project_dir || settings.projectDir || '',
     persist_session: workContext.persist_session === true,
     work_mode: workContext.work_mode,
+    permission_selection: workContext.permission_selection,
     mode: settings.mode,
     model_selection: useSessionStore.getState().getRuntime(sessionId)?.selectedModelSelection ?? null,
     status: 'active',

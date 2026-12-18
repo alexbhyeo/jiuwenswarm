@@ -819,6 +819,27 @@ test('subagent roster updates keep the persisted display role', () => {
   assert.equal(replay?.payload.role, '查询汕头今日天气');
 });
 
+test('subagent history replays the saved expert name and avatar', () => {
+  const avatar = 'data:image/webp;base64,YXZhdGFy';
+  const displayNames = { zh: '调研专家', en: 'Research Expert' };
+  const replay = parseSubagentHistoryReplay({
+    role: 'assistant',
+    event_type: 'chat.subtask_update',
+    timestamp: 1787019579.059,
+    subagent_id: subagentId,
+    parent_session_id: sessionId,
+    display_name: displayNames.zh,
+    display_name_i18n: displayNames,
+    avatar,
+    status: 'idle',
+    revision: 2,
+  }, sessionId, subagentId);
+
+  assert.equal(replay?.kind, 'updated');
+  assert.deepEqual(replay?.payload.display_name_i18n, displayNames);
+  assert.equal(replay?.payload.avatar, avatar);
+});
+
 test('subagent history rejects activity whose nested parent session differs', () => {
   const replay = parseSubagentHistoryReplay({
     role: 'assistant',
@@ -1287,6 +1308,38 @@ test('history preserves diagnostics for an unknown stable error code', () => {
     content: 'Unrecognized diagnostic text', code: 'FUTURE_ERROR_CODE', timestamp: 1,
   }], sessionId);
   assert.equal(messages[0].content, 'Unrecognized diagnostic text');
+});
+
+for (const nested of [false, true]) {
+  test(`history localizes interact chat.error from ${nested ? 'event payload' : 'top-level'} detail_key`, () => {
+    const details = {
+      detail_key: 'teams.errors.interact.humanAgentNotEnabled',
+      reason: 'human_agent_not_enabled',
+    };
+    const messages = parseHistoryJsonFileToPreviewMessages([{
+      id: 'interact-err:assistant',
+      role: 'assistant',
+      event_type: 'chat.error',
+      content: 'Human members are not enabled for this team, so $ cannot address a member. To reach an AI member, use @member_name instead.',
+      timestamp: 1,
+      ...(nested ? { event_payload: details } : details),
+    }], sessionId);
+    assert.equal(messages.length, 1);
+    assert.equal(messages[0].role, 'system');
+    assert.equal(
+      messages[0].content,
+      '团队未启用人类成员，无法使用 $ 指定成员。联系 AI 成员请使用 @成员名。',
+    );
+    assert.equal(messages[0].turnError, messages[0].content);
+  });
+}
+
+test('history only fills missing error content from a model failure', () => {
+  const record = { role: 'assistant', event_type: 'chat.error', timestamp: 1, content: '' };
+  const message = '[181001] model call failed, reason: upstream busy';
+  const restored = parseHistoryJsonFileToPreviewMessages([{ ...record, event_payload: { message } }], sessionId);
+  assert.equal(restored[0].content, message);
+  assert.deepEqual(parseHistoryJsonFileToPreviewMessages([{ ...record, detail: 'tool error' }], sessionId), []);
 });
 
 test('history skips chat.error with empty content', () => {

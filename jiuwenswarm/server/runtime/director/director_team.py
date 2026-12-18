@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
-from jiuwenswarm.common.utils import get_agent_root_dir
+from jiuwenswarm.common.paths import get_agent_root_dir
 from jiuwenswarm.server.runtime.director.director_team_bandit import (
     ARM_OPTIONS,
     DIMENSIONS,
@@ -174,7 +174,7 @@ def load_team(team_name: str = TEAM_NAME) -> dict[str, Teammate]:
     不是代码里的常量，所以用户/我们可以直接改 persona 而不动 Python。
     """
     try:
-        from jiuwenswarm.agents.swarm.agent_group import load_agent_group_package
+        from openjiuwen.agent_teams.experts import load_agent_group_package
     except Exception as exc:  # pragma: no cover - openjiuwen 缺失时明确降级
         raise TeamUnavailableError(f"AgentGroup 加载器不可用: {exc}") from exc
 

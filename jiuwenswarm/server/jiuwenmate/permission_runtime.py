@@ -27,9 +27,7 @@ class EmployeePermissionRailFactory:
             normalize_auto_permission_options,
             normalize_permissions_for_runtime,
         )
-        from jiuwenswarm.agents.harness.common.rails.permissions.auto_permission_rail import (
-            AutoPermissionInterruptRail,
-        )
+        from jiuwenswarm.server.jiuwenmate.employee_permission_rail import EmployeeAutoPermissionRail
         from jiuwenswarm.agents.harness.common.rails.permissions.auto_reviewer import (
             AutoReviewer,
             IsolatedModelReviewerClient,
@@ -50,12 +48,19 @@ class EmployeePermissionRailFactory:
             persist_session_allow_rule=lambda *_args, **_kwargs: False,
             resolve_workspace_dir=lambda: workspace,
         )
+        # 员工执行 rail 为一次性装配（S4）：独立 key 隔离于会话 rail，
+        # 随执行 Agent 的 uninit 由 core rail remove_config 回收。即使承载
+        # 会话 id 与普通会话 rail 相同，employee 段也保证互不覆盖、互不注销。
+        from jiuwenswarm.agents.harness.common.rails.permissions.permission_key import (
+            employee_permission_key,
+        )
         base_rail = JiuwenSwarmPermissionInterruptRail(
             config=policy,
             tool_names=tool_names,
             llm=model,
             model_name=model_name,
             host=host,
+            permission_key=employee_permission_key(getattr(execution, "session_id", None)),
             exact_persist_callback=None,
         )
         options = normalize_auto_permission_options(policy.get("auto"))
@@ -64,17 +69,18 @@ class EmployeePermissionRailFactory:
             AutoReviewer(
                 client=IsolatedModelReviewerClient(model=reviewer_model, display_language_getter=lambda: "zh"),
                 timeout_ms=options["reviewer_timeout_ms"],
-                min_confidence=options["reviewer_min_confidence"],
+                reviewer_output_format=options["reviewer_output_format"],
             )
             if reviewer_model is not None
             else None
         )
-        return AutoPermissionInterruptRail(
+        return EmployeeAutoPermissionRail(
             base_rail=base_rail,
             permission_config=policy,
             workspace_root=workspace,
             sys_operation=sys_operation,
             auto_reviewer=reviewer,
+            swarmchat=str(getattr(execution, "source_ref", "")).startswith("swarmchat:"),
         )
 
 

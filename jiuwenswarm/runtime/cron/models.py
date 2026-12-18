@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from openjiuwen_protocol.cron_models import (
+from e2a.cron_models import (
     CronJob as _ProtocolCronJob,
     CronRunState as _ProtocolCronRunState,
     CronTarget as _ProtocolCronTarget,
@@ -26,7 +26,7 @@ from jiuwenswarm.runtime.cron.cron_expr import validate_cron_expression
 logger = logging.getLogger(__name__)
 
 # CronTargetChannel / CronTarget / CronJob / CronRunState 的字段定义以
-# ``openjiuwen_protocol.cron_models`` 为唯一 source of truth；本模块只保留
+# ``e2a.cron_models`` 为唯一 source of truth；本模块只保留
 # 序列化/归一化等行为（to_dict / from_dict / normalize_*）。
 
 
@@ -42,7 +42,7 @@ def is_valid_target_channel_id(raw: str) -> bool:
     s = str(raw or "").strip()
     if not s:
         return False
-    if s.startswith("feishu_enterprise:"):
+    if s.lower().startswith("feishu_enterprise:"):
         return bool(_feishu_enterprise_app_id(s))
     try:
         CronTargetChannel(s.lower())
@@ -57,12 +57,12 @@ def normalize_target_channel_id(
     s = str(raw or "").strip()
     if not s:
         return default
-    if s.startswith("feishu_enterprise:"):
+    low = s.lower()
+    if low.startswith("feishu_enterprise:"):
         app_id = _feishu_enterprise_app_id(s)
         if app_id:
             return f"feishu_enterprise:{app_id}"
         return default
-    low = s.lower()
     try:
         return CronTargetChannel(low).value
     except ValueError:
@@ -91,8 +91,7 @@ CRON_JOB_MODES: frozenset[str] = frozenset(
         "code.normal",
         "code.plan",
         "team.code",
-        # 不走 chat.send，scheduler 消费时直接发 PROACTIVE_TICK WS 请求
-        # 触发 AgentServer ProactiveEngine.tick_now()。由 proactive_cron_sync 自动注册。
+        # Kept for gateway packages; AgentServer proactive.tick is a soft no-op.
         "proactive.tick",
         # 新三段命名 canonical（与 message_handler /mode 同源）。
         "agent.work.normal",
@@ -169,14 +168,33 @@ def cron_job_modes_for_tools() -> list[str]:
     return sorted(CRON_JOB_MODES)
 
 
-def cron_job_metadata() -> dict[str, str | list[str] | int]:
-    """Cron job schema for clients (TUI/Web); single source for supported modes."""
+# 企业版 Web 面板「每位用户可启用」定时任务数默认上限（与 Gateway 对齐）。
+# 个人版不限制；0 表示企业面板不能再启用新任务。服务端 create/toggle 不强制校验。
+CRON_DEFAULT_MAX_JOBS_PER_USER: int = 5
+
+
+def cron_job_metadata(
+    *,
+    max_jobs_per_user: int | None = None,
+) -> dict[str, str | list[str] | int]:
+    """Cron job schema for clients (TUI/Web); single source for supported modes.
+
+    ``max_jobs_per_user`` is advisory for **enterprise** Web CronPanel soft quota.
+    Personal edition should omit the field / treat as unlimited. Server
+    create/toggle do not enforce it. ``None`` on this helper falls back to
+    ``CRON_DEFAULT_MAX_JOBS_PER_USER``; ``0`` means the panel cannot enable more.
+    """
     return {
         "modes": cron_job_modes_for_tools(),
         "default_mode": CRON_JOB_DEFAULT_MODE,
         "default_timeout_seconds": CRON_DEFAULT_TIMEOUT_SECONDS,
         "default_team_timeout_seconds": CRON_TEAM_DEFAULT_TIMEOUT_SECONDS,
         "max_timeout_seconds": CRON_MAX_TIMEOUT_SECONDS,
+        "max_jobs_per_user": (
+            CRON_DEFAULT_MAX_JOBS_PER_USER
+            if max_jobs_per_user is None
+            else int(max_jobs_per_user)
+        ),
     }
 
 
@@ -253,8 +271,8 @@ def resolve_cron_model(
     """Resolve a cron model name/alias to ``(canonical_model_name, source)``.
 
     source ∈ ``{"", "config", "zen", "login"}``；``""`` 表示未指定模型（None/空）。
-    命中顺序 config → zen → login，同名时自配优先（与 ``get_available_models``
-    的去重规则一致）。未知模型抛 ``ValueError``，语义与
+    命中顺序 config → zen → login，同名时裸名归自配、``<name>#login`` 归登录模型
+    （与 ``get_available_models`` 一致）。未知模型抛 ``ValueError``，语义与
     :func:`validate_cron_model`（本函数去掉来源信息的封装）完全一致。
 
     ``login`` 来源对调用方另有含义：controller 需在此情况下从创建连接的
@@ -310,10 +328,16 @@ def resolve_cron_model(
     try:
         from jiuwenswarm.common.auth.login_credentials import bare_model_name
         from jiuwenswarm.common.auth.model_catalog import get_models
+        from jiuwenswarm.common.config import configured_selection_names, get_default_models
+        from jiuwenswarm.common.login_model_name import is_qualified_login_model_name
 
         bare = bare_model_name(value)
         for login_model in get_models(allow_refresh=False):
             if value == login_model.model_name or bare == login_model.model_name:
+                # 与自配模型名或别名相同时必须保留 "#login"，裸名会在执行侧命中自配模型；
+                # 不同名时 models.list 只有裸名，Gateway 也只认裸名。
+                if is_qualified_login_model_name(value) and bare in configured_selection_names(get_default_models()):
+                    return value, CRON_MODEL_SOURCE_LOGIN
                 return login_model.model_name, CRON_MODEL_SOURCE_LOGIN
     except Exception as exc:  # noqa: BLE001 - optional catalog must not break cron
         logger.debug("[cron] login model lookup failed for %r: %s", value, exc)
@@ -368,7 +392,7 @@ def normalize_tenant_id(raw: Any) -> str:
 
 
 class CronTarget(_ProtocolCronTarget):
-    """Where to push cron results.（字段定义见 ``openjiuwen_protocol.cron_models``）"""
+    """Where to push cron results.（字段定义见 ``e2a.cron_models``）"""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -389,7 +413,7 @@ class CronTarget(_ProtocolCronTarget):
 
 
 class CronJob(_ProtocolCronJob):
-    """Cron job persisted in cron_jobs.json.（字段定义见 ``openjiuwen_protocol.cron_models``）"""
+    """Cron job persisted in cron_jobs.json.（字段定义见 ``e2a.cron_models``）"""
 
     def to_dict(self) -> dict[str, Any]:
         d: dict[str, Any] = {
@@ -507,7 +531,7 @@ class CronJob(_ProtocolCronJob):
             raise ValueError("cron_expr is required")
         if not timezone:
             raise ValueError("timezone is required")
-        validate_cron_expression(cron_expr, timezone=timezone)
+        validate_cron_expression(cron_expr, timezone=timezone, check_calendar=False)
         if not targets_str:
             raise ValueError("targets is required")
 

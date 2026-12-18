@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from jiuwenswarm.server.ipc.io_loop import ipc_io
 from jiuwenswarm.server.ipc.protocol import HEADER, IpcError, decode_frame
 from jiuwenswarm.server.ipc.session import FRONT_LOOPBACK
 from jiuwenswarm.server.ipc.stream import IpcConnection, StreamConnection
@@ -132,6 +133,7 @@ class FrontLoopbackListener:
         self._closed = False
         self._auth_limit_logged = False
 
+    @ipc_io
     async def start(self, *, code_identity: str, data_scope: str) -> None:
         if self._closed or self._accepted is not None:
             raise RuntimeError("runtime_ipc=front_loopback stage=listen listener already consumed")
@@ -175,7 +177,7 @@ class FrontLoopbackListener:
         return expected.matches_auth(frame)
 
     async def _authenticate(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        conn = StreamConnection(reader, writer)
+        conn = StreamConnection(reader, writer, start_reader=False)
         adopted = False
         try:
             timeout = max(0.001, min(_AUTH_TIMEOUT, self._deadline - time.monotonic()))
@@ -190,6 +192,7 @@ class FrontLoopbackListener:
                 if self._server is not None:
                     self._server.close()
                 await conn.send({"kind": _READY, "generation": self.generation})
+                await conn.start_reading()
                 self._accepted.set_result(conn)
                 adopted = True
                 logger.info("runtime_ipc=front_loopback stage=auth accepted generation=%s", self.generation)
@@ -199,6 +202,7 @@ class FrontLoopbackListener:
             if not adopted:
                 await conn.close()
 
+    @ipc_io
     async def accept(self) -> IpcConnection:
         if self._accepted is None:
             raise RuntimeError("runtime_ipc=front_loopback stage=accept listener not started")
@@ -210,6 +214,7 @@ class FrontLoopbackListener:
         self._delivered = True
         return conn
 
+    @ipc_io
     async def close(self) -> None:
         self._closed = True
         self._parameters = None
@@ -241,6 +246,7 @@ class FrontConnectSessionSource:
         self._parameters: LoopbackParameters | None = parameters
         self._conn: StreamConnection | None = None
 
+    @ipc_io
     async def start(self) -> None:
         parameters, self._parameters = self._parameters, None
         if parameters is None:
@@ -249,12 +255,13 @@ class FrontConnectSessionSource:
         try:
             async with asyncio.timeout(parameters.timeout):
                 reader, writer = await asyncio.open_connection(_HOST, parameters.port, family=socket.AF_INET)
-                self._conn = StreamConnection(reader, writer)
+                self._conn = StreamConnection(reader, writer, start_reader=False)
                 stage = "auth"
                 await self._conn.send(parameters.auth_frame())
                 ready = await _read_transport_frame(reader)
                 if ready.get("kind") != _READY or ready.get("generation") != self.generation:
                     raise IpcError("Invalid transport authentication acknowledgement")
+                await self._conn.start_reading()
         except BaseException as exc:
             await self.close()
             if isinstance(exc, (OSError, asyncio.IncompleteReadError, IpcError)):
@@ -263,12 +270,14 @@ class FrontConnectSessionSource:
             raise
         logger.info("runtime_ipc=front_loopback stage=connected generation=%s", self.generation)
 
+    @ipc_io
     async def accept(self) -> IpcConnection:
         conn, self._conn = self._conn, None
         if conn is None:
             raise ConnectionError("runtime_ipc=front_loopback stage=accept source already consumed")
         return conn
 
+    @ipc_io
     async def close(self) -> None:
         self._parameters = None
         if self._conn is not None:

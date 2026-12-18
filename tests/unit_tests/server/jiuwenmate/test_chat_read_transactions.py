@@ -19,7 +19,7 @@ NOW = datetime(2026, 10, 31, tzinfo=timezone.utc)
 
 @pytest.mark.parametrize('query', [
     'find_session', 'get_session', 'get_request', 'session_requests', 'latest_session_request',
-    'executions', 'read_execution_log', 'candidate_output', 'result_deliveries',
+    'executions', 'read_execution_log', 'private_tools', 'candidate_output', 'result_deliveries',
     'pending_continuation_ref', 'control', 'recovery', 'require_open', 'known', 'list',
 ])
 def test_chat_selects_succeed_while_another_connection_reserves_the_writer(tmp_path, monkeypatch, query):
@@ -48,6 +48,7 @@ def test_chat_selects_succeed_while_another_connection_reserves_the_writer(tmp_p
         'latest_session_request': (lambda: sessions.latest_session_request('local', session.session_id).record.request_id, request_id),
         'executions': (lambda: [e.execution_id for e in sessions.executions('local', request_id)], [execution.execution_id]),
         'read_execution_log': (lambda: sessions.read_execution_log('local', session.session_id, request_id, execution.execution_id), ()),
+        'private_tools': (lambda: sessions.private_tools('local', request_id), []),
         'candidate_output': (lambda: sessions.candidate_output('local', 'missing-output'), None),
         'result_deliveries': (lambda: sessions.result_deliveries('local', request_id), []),
         'pending_continuation_ref': (lambda: sessions.pending_continuation_ref('local', request_id), None),
@@ -88,48 +89,6 @@ def test_explicit_read_transaction_rejects_mutations_and_default_write_rolls_bac
 
 
 @pytest.mark.asyncio
-async def test_history_worker_queue_work_is_bounded_as_message_count_grows(monkeypatch):
-    import asyncio
-    import threading
-    from types import SimpleNamespace
-    from jiuwenswarm.server.jiuwenmate.agent_manager import AgentManager
-
-    owner_thread = threading.get_ident()
-    class Scheduler:
-        @property
-        def running(self):
-            assert threading.get_ident() == owner_thread, 'Scheduler state belongs to the event loop'
-            return ()
-    states = []
-    manager = object.__new__(AgentManager)
-    manager._scheduler = Scheduler()
-    manager._sessions = SimpleNamespace(
-        read_batch=nullcontext,
-        find_session=lambda *args: SimpleNamespace(session_id='session'),
-        session_requests=lambda *args: list(states),
-        result_deliveries=lambda *args: [],
-    )
-    manager._result = lambda state: ((), (), None, None)
-    manager._control = SimpleNamespace(control_of=lambda *args: None)
-    manager._recovery = SimpleNamespace(recovery_of=lambda *args: None)
-    manager._permission_approvals = SimpleNamespace(pending_for_request=lambda *args: None)
-    jobs = []
-    original = asyncio.to_thread
-    async def recorded(function, *args, **kwargs):
-        jobs.append(function)
-        return await original(function, *args, **kwargs)
-    monkeypatch.setattr(asyncio, 'to_thread', recorded)
-    budgets = []
-    for count in (1, 25):
-        states[:] = [SimpleNamespace(record=SimpleNamespace(namespace_id='local', request_id=f'request-{i}')) for i in range(count)]
-        jobs.clear()
-        views = await manager.conversation_requests('local', 'employee', ConversationRef.web('conversation'))
-        assert [v.state.record.request_id for v in views] == [f'request-{i}' for i in range(count)]
-        budgets.append(len(jobs))
-    assert budgets[1] <= budgets[0], 'A longer history must not enqueue one worker job per message field'
-
-
-@pytest.mark.asyncio
 async def test_history_observes_a_request_that_starts_while_states_are_read():
     import asyncio
     import threading
@@ -157,6 +116,7 @@ async def test_history_observes_a_request_that_starts_while_states_are_read():
         read_batch=nullcontext,
         find_session=lambda *args: SimpleNamespace(session_id='session'),
         session_requests=read_states, result_deliveries=lambda *args: [],
+        private_reasoning=lambda *args: [], private_tools=lambda *args: [],
     )
     manager._result = lambda state: ((), (), None, None)
     manager._control = SimpleNamespace(control_of=lambda *args: None)

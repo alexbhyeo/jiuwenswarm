@@ -144,13 +144,13 @@ def _rewrite_of(calls: list[list[str]], source: Path) -> list[str]:
 def test_uploaded_music_keeps_only_the_dialogue_clips_asked_for(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg_calls: list[list[str]]
 ) -> None:
-    _upload_audio(monkeypatch, tmp_path)
+    music = _upload_audio(monkeypatch, tmp_path)
     clip1, clip2 = _clips(tmp_path)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
 
     inputs = compose_mod._clips_for_supplied_music(
-        _ctx(_graph(), clip1, clip2), [clip1, clip2], scratch
+        _ctx(_graph(music_node=True), clip1, clip2, music=music), [clip1, clip2], scratch
     )
 
     assert [path.parent for path in inputs] == [scratch.resolve(), scratch.resolve()]
@@ -163,13 +163,13 @@ def test_uploaded_music_keeps_only_the_dialogue_clips_asked_for(
 def test_uploaded_music_leaves_wired_user_videos_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg_calls: list[list[str]]
 ) -> None:
-    _upload_audio(monkeypatch, tmp_path)
+    music = _upload_audio(monkeypatch, tmp_path)
     clip1, clip2 = _clips(tmp_path)
     upload = tmp_path / "user_video.mp4"
     upload.write_bytes(b"m" * 600)
 
     inputs = compose_mod._clips_for_supplied_music(
-        _ctx(_graph(), clip1, clip2), [clip1, clip2, upload.resolve()], tmp_path
+        _ctx(_graph(music_node=True), clip1, clip2, music=music), [clip1, clip2, upload.resolve()], tmp_path
     )
 
     assert inputs[2] == upload.resolve()
@@ -187,6 +187,24 @@ def test_without_supplied_music_clips_keep_their_audio(
 
     assert inputs == [clip1, clip2]
     assert not any("-an" in cmd for cmd in ffmpeg_calls)
+
+
+def test_unwired_uploaded_music_does_not_mix_into_film(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg_calls: list[list[str]]
+) -> None:
+    upload = _upload_audio(monkeypatch, tmp_path)
+    clip1, clip2 = _clips(tmp_path)
+    film = tmp_path / "film.mp4"
+    film.write_bytes(b"m" * 600)
+    dest = tmp_path / "film_bgm.mp4"
+
+    result = compose_mod.mix_compose_soundtrack(
+        film, dest, ctx=_ctx(_graph(), clip1, clip2)
+    )
+
+    assert Path(result).resolve() == film.resolve()
+    assert not dest.exists()
+    assert not any(str(upload.resolve()) in cmd for cmd in ffmpeg_calls)
 
 
 def test_silent_music_placeholder_is_not_supplied_music(
@@ -216,29 +234,85 @@ def test_music_node_output_is_supplied_music(
     )
 
 
-def test_overlay_leaves_the_film_audio_unfiltered(
+def test_music_node_output_labeled_with_canvas_name_is_supplied_music(
+    tmp_path: Path, ffmpeg_calls: list[list[str]]
+) -> None:
+    music = tmp_path / "designer_music_run_bgm01_n_music.mp3"
+    music.write_bytes(b"a" * 600)
+    clip1, clip2 = _clips(tmp_path)
+    ctx = _ctx(_graph(music_node=True), clip1, clip2, music=music)
+    ctx.run["node_states"]["n_music"]["output_ref"]["label"] = "BGM: 雨夜重逢"
+
+    assert compose_mod._film_has_supplied_music(ctx)
+    assert compose_mod._collect_role_audio_paths(ctx, {"music", NODE_TYPE_AUDIO}) == [music.resolve()]
+
+
+def test_labeled_silent_music_placeholder_is_not_supplied_music(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg_calls: list[list[str]]
 ) -> None:
     _upload_audio(monkeypatch, tmp_path)
+    placeholder = tmp_path / "designer_music_run_bgm01_n_music_placeholder_silent.m4a"
+    placeholder.write_bytes(b"a" * 600)
+    clip1, clip2 = _clips(tmp_path)
+    ctx = _ctx(_graph(music_node=True), clip1, clip2, music=placeholder)
+    ctx.run["node_states"]["n_music"]["output_ref"]["label"] = "BGM: 雨夜重逢"
+
+    inputs = compose_mod._clips_for_supplied_music(
+        ctx, [clip1, clip2], tmp_path
+    )
+
+    assert inputs == [clip1, clip2]
+
+
+def test_overlay_leaves_the_film_audio_unfiltered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg_calls: list[list[str]]
+) -> None:
+    music = _upload_audio(monkeypatch, tmp_path)
     clip1, clip2 = _clips(tmp_path)
     film = tmp_path / "film.mp4"
     film.write_bytes(b"m" * 600)
 
     compose_mod.mix_compose_soundtrack(
-        film, tmp_path / "film_bgm.mp4", ctx=_ctx(_graph(), clip1, clip2)
+        film, tmp_path / "film_bgm.mp4", ctx=_ctx(_graph(music_node=True), clip1, clip2, music=music)
     )
 
     overlay = next(cmd for cmd in ffmpeg_calls if "[aout]" in cmd)
     assert "highpass" not in overlay[overlay.index("-filter_complex") + 1]
 
 
+def test_edit_cue_sheet_pairs_each_emotion_with_its_own_clip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clip1, clip2 = _clips(tmp_path)
+    upload = tmp_path / "user_video.mp4"
+    upload.write_bytes(b"m" * 600)
+    graph = _graph()
+    graph["metadata"] = {
+        "script_analysis": {
+            "clips": [{"clip_index": 1, "emotion": "calm"}, {"clip_index": 2, "emotion": "climax"}]
+        }
+    }
+    lengths = {clip1: 4.0, clip2: 6.0, upload.resolve(): 3.0}
+    seen: list[tuple[list[float], list[str]]] = []
+    monkeypatch.setattr(compose_mod, "_media_duration_seconds", lambda _ffmpeg, path: lengths[path])
+    monkeypatch.setattr(
+        compose_mod,
+        "build_cue_sheet",
+        lambda durations, emotions, **_kw: seen.append((list(durations), list(emotions))),
+    )
+
+    compose_mod._edit_cue_sheet("ffmpeg", _ctx(graph, clip1, clip2), [clip2, clip1, upload.resolve()])
+
+    assert seen == [([6.0, 4.0, 3.0], ["climax", "calm", ""])]
+
+
 @pytest.mark.asyncio
 async def test_failed_score_falls_back_to_the_clips_own_audio(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ffmpeg_calls: list[list[str]]
 ) -> None:
-    _upload_audio(monkeypatch, tmp_path)
+    music = _upload_audio(monkeypatch, tmp_path)
     clip1, clip2 = _clips(tmp_path)
-    graph = _graph()
+    graph = _graph(music_node=True)
     joined: list[list[Path]] = []
 
     def fake_concat(paths: list[Path], dest: Path) -> Path:
@@ -249,7 +323,13 @@ async def test_failed_score_falls_back_to_the_clips_own_audio(
     monkeypatch.setattr(compose_mod, "concatenate_clip_videos", fake_concat)
     monkeypatch.setattr(compose_mod.handler_io, "canvas_output_dir", lambda graph: tmp_path)
 
-    def fake_mix(video: Path, dest: Path, ctx: object = None, brief: str = "") -> Path:
+    def fake_mix(
+        video: Path,
+        dest: Path,
+        ctx: object = None,
+        brief: str = "",
+        clip_paths: list[Path] | None = None,
+    ) -> Path:
         if len(joined) == 1:
             return video
         Path(dest).write_bytes(b"scored " + Path(video).read_bytes())
@@ -258,7 +338,7 @@ async def test_failed_score_falls_back_to_the_clips_own_audio(
     monkeypatch.setattr(compose_mod, "mix_compose_soundtrack", fake_mix)
 
     result = await compose_mod.ComposeNodeHandler().execute(
-        graph["nodes"][-1], _ctx(graph, clip1, clip2)
+        graph["nodes"][-1], _ctx(graph, clip1, clip2, music=music)
     )
 
     assert result.output_ref is not None

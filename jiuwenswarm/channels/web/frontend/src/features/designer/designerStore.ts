@@ -1,8 +1,5 @@
 import { create } from 'zustand';
-import {
-  graphForBootstrapThinking,
-  isDesignerPreviewGraph,
-} from './designerBootstrapGraph';
+import { isDesignerPreviewGraph } from './designerBootstrapGraph';
 import { designerGraphClient } from './designerGraphClient';
 import {
   rememberDesignerGraphId,
@@ -15,6 +12,7 @@ import {
   autoLayoutDesignerGraph,
   connectNodeToGraph,
   removeNodesFromGraph,
+  syncPredecessorInputs,
 } from './designerCanvasNodes';
 import { isDesignerConnectionAllowed } from './designerConnectionRules';
 import { useDesignerUiStore } from './designerUiStore';
@@ -29,17 +27,20 @@ import type {
 export type DesignerLoadStatus =
   | 'idle'
   | 'loading'
-  | 'bootstrapping'
   | 'ready'
   | 'empty'
   | 'error';
 
 const SAVE_DEBOUNCE_MS = 500;
 
+type DesignerSaveMode = 'full' | 'layout';
+
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saveSeq = 0;
 // The server applies concurrent saves in any order, so an older snapshot could overwrite a newer one.
 let pendingSave: Promise<void> | null = null;
+let queuedSaveMode: DesignerSaveMode | null = null;
+let lastSavedGraph: DesignerExecutionGraph | null = null;
 let loadSeq = 0;
 const deletedNodeIds = new Set<string>();
 
@@ -76,15 +77,12 @@ type DesignerStore = {
   domainGraph: DesignerExecutionGraph | null;
   loadStatus: DesignerLoadStatus;
   loadError: string | null;
-  /** True while Tasks→Design bootstrap owns the page load (blocks list/get race). */
-  bootstrapInProgress: boolean;
   selectedNodeId: string | null;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   setSelectedNodeId: (nodeId: string | null) => void;
   loadForProject: (projectId: string | undefined) => Promise<void>;
   loadGraph: (graphId: string) => Promise<void>;
-  beginBootstrapEntry: (prompt?: string) => void;
-  failBootstrapEntry: (message: string) => void;
+  failWorkspaceLoad: (message: string) => void;
   applyGraph: (graph: DesignerExecutionGraph) => void;
   updateNodeConfig: (
     nodeId: string,
@@ -106,14 +104,14 @@ type DesignerStore = {
     size: { width: number; height: number },
     options?: { userResized?: boolean },
   ) => void;
-  scheduleSave: () => void;
+  scheduleSave: (mode?: DesignerSaveMode) => void;
   flushSave: () => Promise<void>;
   /** Server-validated canvas video / image settings; rejects with the server message. */
   patchMediaSettings: (patch: DesignerMediaSettingsPatch) => Promise<void>;
   /** Stamp the chat model the design pipeline (leader + director chain) must
    * use. The canvas model switcher writes here so a mid-session change takes
    * effect on the next leader round (#5394). */
-  setChatModel: (modelName: string) => void;
+  setChatModel: (modelName: string, modelId?: string | null) => void;
   reset: () => void;
 };
 
@@ -122,7 +120,6 @@ const initialState = {
   domainGraph: null as DesignerExecutionGraph | null,
   loadStatus: 'idle' as DesignerLoadStatus,
   loadError: null as string | null,
-  bootstrapInProgress: false,
   selectedNodeId: null as string | null,
   saveStatus: 'idle' as DesignerStore['saveStatus'],
 };
@@ -139,30 +136,12 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
 
   setSelectedNodeId: (nodeId) => set({ selectedNodeId: nodeId }),
 
-  beginBootstrapEntry: (prompt) => {
-    clearSaveTimer();
-    loadSeq += 1;
-    saveSeq += 1;
-    const preview = graphForBootstrapThinking(prompt);
-    useDesignerUiStore.getState().reset();
-    set({
-      graphId: preview.graph_id,
-      domainGraph: preview,
-      loadStatus: 'ready',
-      loadError: null,
-      bootstrapInProgress: true,
-      selectedNodeId: null,
-      saveStatus: 'idle',
-    });
-  },
-
-  failBootstrapEntry: (message) => {
+  failWorkspaceLoad: (message) => {
     const graph = get().domainGraph;
     const keep = Boolean(graph) && !isDesignerPreviewGraph(graph);
     set({
       loadStatus: keep ? 'ready' : 'error',
       loadError: message,
-      bootstrapInProgress: false,
       ...(keep
         ? {}
         : {
@@ -181,7 +160,6 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
       domainGraph: stripRememberedDeletedNodes(graph),
       loadStatus: 'ready',
       loadError: null,
-      bootstrapInProgress: false,
     });
   },
 
@@ -207,7 +185,6 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
         domainGraph: stripRememberedDeletedNodes(graph),
         loadStatus: 'ready',
         loadError: null,
-        bootstrapInProgress: false,
       });
     } catch (error) {
       if (gen !== loadSeq) return;
@@ -457,10 +434,12 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
       target,
       ...(connection.label ? { label: connection.label } : {}),
     };
+    const edges = [...graph.edges, nextEdge];
     set({
       domainGraph: {
         ...graph,
-        edges: [...graph.edges, nextEdge],
+        nodes: syncPredecessorInputs(graph.nodes, edges, [target]),
+        edges,
         updated_at: Date.now(),
         metadata: appendUserCanvasEdit(graph.metadata, {
           op: 'connect',
@@ -490,6 +469,7 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
     set({
       domainGraph: {
         ...graph,
+        nodes: syncPredecessorInputs(graph.nodes, edges, dropped.map((edge) => edge.target)),
         edges,
         updated_at: Date.now(),
         metadata,
@@ -548,7 +528,7 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
 
   persistReactFlowLayout: (reactFlow) => {
     const graph = get().domainGraph;
-    if (!graph || get().bootstrapInProgress || isDesignerPreviewGraph(graph)) return;
+    if (!graph || isDesignerPreviewGraph(graph)) return;
     const rfById = new Map(reactFlow.nodes.map((node) => [node.id, node]));
     const nodes = graph.nodes.map((node) => {
       const rfNode = rfById.get(node.id);
@@ -572,12 +552,12 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
         updated_at: Date.now(),
       },
     });
-    get().scheduleSave();
+    get().scheduleSave('layout');
   },
 
   autoLayout: () => {
     const graph = get().domainGraph;
-    if (!graph || get().bootstrapInProgress || isDesignerPreviewGraph(graph)) return;
+    if (!graph || isDesignerPreviewGraph(graph)) return;
     if (graph.nodes.length === 0) return;
     const next = autoLayoutDesignerGraph(graph);
     if (next === graph) return;
@@ -587,7 +567,7 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
         updated_at: Date.now(),
       },
     });
-    get().scheduleSave();
+    get().scheduleSave('layout');
   },
 
   updateNodeLayoutSize: (nodeId, size, options) => {
@@ -631,21 +611,30 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
         updated_at: Date.now(),
       },
     });
-    get().scheduleSave();
+    get().scheduleSave('layout');
   },
 
-  scheduleSave: () => {
+  scheduleSave: (mode = 'full') => {
+    queuedSaveMode = queuedSaveMode === 'full' || mode === 'full' ? 'full' : 'layout';
     clearSaveTimer();
     saveTimer = setTimeout(() => {
       void get().flushSave();
     }, SAVE_DEBOUNCE_MS);
   },
 
-  setChatModel: (modelName) => {
+  setChatModel: (modelName, modelId) => {
     const graph = get().domainGraph;
     const name = String(modelName || '').trim();
-    if (!graph || !name || get().bootstrapInProgress || isDesignerPreviewGraph(graph)) return;
-    if (String((graph.metadata ?? {}).model_name || '').trim() === name) return;
+    if (!graph || !name || isDesignerPreviewGraph(graph)) return;
+    const metadata = { ...(graph.metadata ?? {}) };
+    const currentId = String(metadata.model_id || '').trim();
+    // Omit modelId to keep a stable id already stored on the graph. An explicit
+    // null clears it. A shared model_name must not skip writing a different id.
+    const nextId = modelId === undefined ? currentId : String(modelId || '').trim();
+    if (String(metadata.model_name || '').trim() === name && currentId === nextId) return;
+    if (nextId) metadata.model_id = nextId;
+    else delete metadata.model_id;
+    metadata.model_name = name;
     // A full-graph save already in flight carries the previous model name and
     // its response would clobber this pick. Drop that response and save again
     // once the new name is live, so the server does not keep the stale
@@ -656,7 +645,7 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
       domainGraph: {
         ...graph,
         updated_at: Date.now(),
-        metadata: { ...(graph.metadata ?? {}), model_name: name },
+        metadata,
       },
     });
     if (saveInFlight) {
@@ -668,18 +657,28 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
 
   flushSave: async () => {
     clearSaveTimer();
+    const waited = pendingSave;
     while (pendingSave) await pendingSave;
     const graph = get().domainGraph;
-    if (!graph || get().bootstrapInProgress || isDesignerPreviewGraph(graph)) return;
+    if (!graph || isDesignerPreviewGraph(graph)) return;
+    const mode: DesignerSaveMode = queuedSaveMode ?? 'full';
+    // Another flush already persisted this exact snapshot; don't follow a
+    // layout-only save with a default full save of the same stale config.
+    if (waited && queuedSaveMode == null && graph === lastSavedGraph) return;
+    queuedSaveMode = null;
     const seq = ++saveSeq;
     const savedGraphId = graph.graph_id;
     set({ saveStatus: 'saving' });
-    const request = designerGraphClient.save(graph);
+    const request = designerGraphClient.save(
+      graph,
+      mode === 'layout' ? { layoutOnly: true } : undefined,
+    );
     const tracked = request.then(
       () => undefined,
       () => undefined,
     );
     pendingSave = tracked;
+    lastSavedGraph = graph;
     try {
       const { graph: saved } = await request;
       if (seq !== saveSeq) return;
@@ -750,10 +749,6 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
   },
 
   loadForProject: async (projectId) => {
-    if (get().bootstrapInProgress) {
-      return;
-    }
-
     const normalizedProjectId = String(projectId ?? '').trim();
     const graphProjectId = String(get().domainGraph?.project_id ?? '').trim();
     const effectiveProjectId = normalizedProjectId || graphProjectId;
@@ -793,12 +788,12 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
 
     try {
       let listedIds = await listGraphIds(effectiveProjectId || undefined);
-      if (gen !== loadSeq || get().bootstrapInProgress) {
+      if (gen !== loadSeq) {
         return;
       }
       if (effectiveProjectId && listedIds.length === 0) {
         listedIds = await listGraphIds();
-        if (gen !== loadSeq || get().bootstrapInProgress) {
+        if (gen !== loadSeq) {
           return;
         }
       }
@@ -847,7 +842,7 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
           lastError = error;
         }
       }
-      if (gen !== loadSeq || get().bootstrapInProgress) {
+      if (gen !== loadSeq) {
         return;
       }
       if (!graph) {
@@ -861,7 +856,7 @@ export const useDesignerStore = create<DesignerStore>((set, get) => ({
         loadError: null,
       });
     } catch (error) {
-      if (gen !== loadSeq || get().bootstrapInProgress) {
+      if (gen !== loadSeq) {
         return;
       }
       if (previousStatus === 'ready' && previousGraph) {

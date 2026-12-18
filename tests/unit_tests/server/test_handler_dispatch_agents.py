@@ -271,36 +271,24 @@ class TestDispatchTable:
 
     def test_mcp_commands_are_registered(self) -> None:
         from jiuwenswarm.server.handlers.mcp import handle_command_mcp
-        from jiuwenswarm.server.handlers.mcp_hub import (
-            handle_mcp_cancel_connect,
-            handle_mcp_connect,
-            handle_mcp_delete_custom,
-            handle_mcp_disconnect,
-            handle_mcp_install,
-            handle_mcp_list,
-            handle_mcp_register_custom,
-            handle_mcp_save_credentials,
-            handle_mcp_show,
-            handle_mcp_uninstall,
-            handle_mcp_wait_auth,
-        )
+        from jiuwenswarm.server.handlers.mcp_hub import handle_mcp_request
 
-        registered = {
-            ReqMethod.COMMAND_MCP: handle_command_mcp,
-            ReqMethod.MCP_LIST: handle_mcp_list,
-            ReqMethod.MCP_SHOW: handle_mcp_show,
-            ReqMethod.MCP_INSTALL: handle_mcp_install,
-            ReqMethod.MCP_UNINSTALL: handle_mcp_uninstall,
-            ReqMethod.MCP_CONNECT: handle_mcp_connect,
-            ReqMethod.MCP_WAIT_AUTH: handle_mcp_wait_auth,
-            ReqMethod.MCP_CANCEL_CONNECT: handle_mcp_cancel_connect,
-            ReqMethod.MCP_DISCONNECT: handle_mcp_disconnect,
-            ReqMethod.MCP_REGISTER_CUSTOM: handle_mcp_register_custom,
-            ReqMethod.MCP_DELETE_CUSTOM: handle_mcp_delete_custom,
-            ReqMethod.MCP_SAVE_CREDENTIALS: handle_mcp_save_credentials,
-        }
-        for method, handler in registered.items():
-            assert HANDLERS[method] is handler
+        assert HANDLERS[ReqMethod.COMMAND_MCP] is handle_command_mcp
+        for method in (
+            ReqMethod.MCP_LIST,
+            ReqMethod.MCP_SHOW,
+            ReqMethod.MCP_INSTALL,
+            ReqMethod.MCP_SOURCES_PROVIDERS,
+            ReqMethod.MCP_UNINSTALL,
+            ReqMethod.MCP_CONNECT,
+            ReqMethod.MCP_WAIT_AUTH,
+            ReqMethod.MCP_CANCEL_CONNECT,
+            ReqMethod.MCP_DISCONNECT,
+            ReqMethod.MCP_REGISTER_CUSTOM,
+            ReqMethod.MCP_DELETE_CUSTOM,
+            ReqMethod.MCP_SAVE_CREDENTIALS,
+        ):
+            assert HANDLERS[method] is handle_mcp_request
 
     async def test_unknown_method_falls_through(self) -> None:
         ctx, _sink = _ctx(ReqMethod.CHAT_SEND)
@@ -314,20 +302,20 @@ class TestDispatchTable:
             def list_agents(self) -> list[_ListedAgent]:
                 return [_ListedAgent(name="helper")]
 
-        _install_fake_agent_config_service(_Service)
+        _install_fake_agent_config_service(monkeypatch, _Service)
         ctx, sink = _ctx(ReqMethod.AGENTS_LIST, {"workspace_dir": "/tmp/ws"})
         assert await try_dispatch(ctx) is True
         assert sink.responses[0].ok is True
         assert sink.responses[0].payload == {"agents": [{"name": "helper"}]}
 
 
-def _install_fake_agent_config_service(service_cls: type) -> None:
+def _install_fake_agent_config_service(monkeypatch: pytest.MonkeyPatch, service_cls: type) -> None:
     """挡住真实配置服务。它会连带拉起当前环境里缺的模块。"""
 
     name = "jiuwenswarm.server.runtime.agent_config_service"
     fake = types.ModuleType(name)
     fake.AgentConfigService = service_cls
-    sys.modules[name] = fake
+    monkeypatch.setitem(sys.modules, name, fake)
 
 
 class TestAgentsEnable:
@@ -351,7 +339,7 @@ class TestAgentsEnable:
             async def reload_agents_config(self, config: object, scope: object) -> None:
                 self.calls.append((config, scope))
 
-        _install_fake_agent_config_service(_Service)
+        _install_fake_agent_config_service(monkeypatch, _Service)
         monkeypatch.setattr(agents_handlers, "upsert_subagent_in_config", lambda name, enabled: None)
         monkeypatch.setattr(agents_handlers, "get_config", lambda: {"ok": True})
         manager = _Manager()
@@ -423,7 +411,7 @@ class TestWsDispatchStillKeepsUnmovedMethods:
     def test_unmoved_methods_stay_on_the_server(self) -> None:
         from pathlib import Path
 
-        source = Path("jiuwenswarm/server/agent_ws_server.py").read_text(encoding="utf-8")
+        source = Path("jiuwenswarm/server/worker/execution_requests.py").read_text(encoding="utf-8")
         start = source.index("async def dispatch_parsed_request")
         end = source.index("\n    async def ", start + 1)
         body = source[start:end]
@@ -477,7 +465,7 @@ class TestExtensionHandlers:
         assert extensions_handlers._harness_error_code(ValueError("native package")) == "BAD_REQUEST"
 
 
-def _install_fake_permissions_rpc(monkeypatch: pytest.MonkeyPatch, dispatch) -> None:
+def _install_fake_permissions_rpc(monkeypatch: pytest.MonkeyPatch, dispatch, serve=None) -> None:
     """挡住会拉起重依赖的权限包，只留这次测试要用的分发函数。"""
     rpc_name = "jiuwenswarm.agents.harness.common.rails.permissions.permissions_config_rpc"
     for name in (
@@ -488,8 +476,13 @@ def _install_fake_permissions_rpc(monkeypatch: pytest.MonkeyPatch, dispatch) -> 
             package = types.ModuleType(name)
             package.__path__ = []
             monkeypatch.setitem(sys.modules, name, package)
+
+    async def _serve(_request, _schedule_reload):
+        return None
+
     rpc = types.ModuleType(rpc_name)
     rpc.dispatch_permissions_config_request = dispatch
+    rpc.serve_permission_policy = serve or _serve
     monkeypatch.setitem(sys.modules, rpc_name, rpc)
 
 
@@ -539,20 +532,52 @@ class TestPermissionAndOpsHandlers:
         assert sink.responses[0].ok is True
         assert calls == [{"captured": True}]
 
+    async def test_policy_response_returns_without_dispatch(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls: list[object] = []
+        dispatched: list[object] = []
+
+        def _dispatch(request: AgentRequest) -> AgentResponse:
+            dispatched.append(request.req_method)
+            return AgentResponse(
+                request_id=request.request_id,
+                channel_id=request.channel_id,
+                ok=True,
+                payload={"updated": True},
+            )
+
+        async def _serve(request: AgentRequest, _schedule_reload) -> AgentResponse:
+            return AgentResponse(
+                request_id=request.request_id,
+                channel_id=request.channel_id,
+                ok=True,
+                payload={"rules": []},
+            )
+
+        _install_fake_permissions_rpc(monkeypatch, _dispatch, _serve)
+        services = SimpleNamespace(
+            agent_manager=SimpleNamespace(
+                schedule_permissions_reload=lambda config: calls.append(config)
+            )
+        )
+        ctx, sink = _ctx(ReqMethod.PERMISSIONS_POLICY_GET, services=services)
+        await permissions_handlers.handle_permissions_config(ctx)
+        assert sink.responses[0].ok is True
+        assert sink.responses[0].payload == {"rules": []}
+        assert dispatched == []
+        assert calls == []
+
     async def test_prewarm_rejects_a_missing_channel_list(self) -> None:
         ctx, sink = _ctx(ReqMethod.AGENT_PREWARM_SYNC, {})
         await ops_handlers.handle_agent_prewarm_sync(ctx)
         assert sink.responses[0].ok is False
         assert sink.responses[0].payload["code"] == "BAD_REQUEST"
 
-    async def test_proactive_tick_reports_missing_engine(self) -> None:
-        ctx, sink = _ctx(
-            ReqMethod.PROACTIVE_TICK,
-            services=SimpleNamespace(proactive_engine=None),
-        )
+    async def test_proactive_tick_is_soft_noop(self) -> None:
+        ctx, sink = _ctx(ReqMethod.PROACTIVE_TICK)
         await ops_handlers.handle_proactive_tick(ctx)
-        assert sink.responses[0].ok is False
-        assert "not initialized" in sink.responses[0].payload["error"]
+        assert sink.responses[0].ok is True
+        assert sink.responses[0].payload["status"] == "skipped"
+        assert sink.responses[0].payload["reason"] == "proactive_removed"
 
     async def test_resume_returns_the_requested_session(self) -> None:
         from jiuwenswarm.server.handlers import commands as command_handlers
@@ -565,10 +590,11 @@ class TestPermissionAndOpsHandlers:
 
 
 class TestSandboxHandler:
-    async def test_unknown_sub_is_a_bad_request(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    @pytest.mark.parametrize("platform", ["linux", "win32"])
+    async def test_unknown_sub_is_a_bad_request(self, monkeypatch: pytest.MonkeyPatch, platform: str) -> None:
         from jiuwenswarm.server.handlers import sandbox as sandbox_handlers
 
-        monkeypatch.setattr(sandbox_handlers, "_require_sandbox_supported", lambda: None)
+        monkeypatch.setattr(sandbox_handlers.sys, "platform", platform)
         monkeypatch.setattr(
             sandbox_handlers,
             "get_sandbox_endpoint",
@@ -582,11 +608,11 @@ class TestSandboxHandler:
         assert sink.responses[0].payload["code"] == "SANDBOX_BAD_REQUEST"
         assert "unknown sub" in sink.responses[0].payload["error"]
 
-    def test_non_linux_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_macos_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from jiuwenswarm.server.handlers import sandbox as sandbox_handlers
 
-        monkeypatch.setattr(sandbox_handlers.sys, "platform", "win32")
-        with pytest.raises(ValueError, match="only supported on Linux"):
+        monkeypatch.setattr(sandbox_handlers.sys, "platform", "darwin")
+        with pytest.raises(ValueError, match="requires Windows or Linux"):
             sandbox_handlers._require_sandbox_supported()
 
 

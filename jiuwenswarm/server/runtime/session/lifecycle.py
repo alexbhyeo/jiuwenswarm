@@ -19,15 +19,15 @@ from typing import Any, Iterator
 
 from agent_gateway.common.work_mode import SUPPORTED_WORK_MODES
 from jiuwenswarm.server.runtime.session.project_store import file_lock
+from jiuwenswarm.common import paths
 
 _HELD_LOCKS = threading.local()
 logger = logging.getLogger(__name__)
 
 
 def get_agent_sessions_dir() -> Path:
-    from jiuwenswarm.common import utils
 
-    return utils.get_agent_sessions_dir()
+    return paths.get_agent_sessions_dir()
 
 
 def get_agent_root_dir() -> Path:
@@ -120,7 +120,7 @@ def atomic_json(path: Path, value: dict) -> None:
 
 
 @contextmanager
-def resource_lock(kind: str, resource_id: str) -> Iterator[None]:
+def resource_lock(kind: str, resource_id: str, *, blocking: bool = True) -> Iterator[None]:
     path = resource_path(kind, resource_id)
     held = getattr(_HELD_LOCKS, "paths", None)
     if held is None:
@@ -128,7 +128,7 @@ def resource_lock(kind: str, resource_id: str) -> Iterator[None]:
     if path in held:
         yield
         return
-    with file_lock(path):
+    with file_lock(path, blocking=blocking):
         held.add(path)
         try:
             yield
@@ -164,6 +164,10 @@ def save_locked(kind: str, resource_id: str, value: dict) -> None:
             / f"{operation['operation_id']}.json",
             operation,
         )
+    if kind == "session":
+        from jiuwenswarm.server.runtime.session.project_index import mark_dirty
+
+        mark_dirty(resource_id)
     atomic_json(resource_path(kind, resource_id), value)
 
 
@@ -255,6 +259,7 @@ def renew_operation(
 
 
 def update(kind: str, resource_id: str, **changes: Any) -> dict:
+    """Update and return the lifecycle state's operation record."""
     with resource_lock(kind, resource_id):
         value = state(kind, resource_id)
         operation = value["operation"]
@@ -399,9 +404,11 @@ def session_paths(
     root = get_agent_sessions_dir() if sessions_root is None else sessions_root
     active, archived = root / session_id, root.parent / "sessions_archived" / session_id
     for path in (active, archived):
+        from jiuwenswarm.runtime.kernel import canonical_path
+
         # Junctions and symlinks must never widen physical deletion scope.
         if path.is_symlink() or (
-            path.exists() and path.resolve().parent != path.parent.resolve()
+            path.exists() and Path(canonical_path(path)).parent != Path(canonical_path(path.parent))
         ):
             raise LifecycleError("BAD_REQUEST", "session path escapes managed storage")
     if active.exists() and archived.exists():
@@ -627,11 +634,52 @@ def write_guard(session_id: str, generation: int | None = None) -> None:
         raise LifecycleError("OPERATION_IN_PROGRESS", "project writes are isolated")
 
 
-def current_runtime_owner() -> dict:
-    """Return a PID and process start time, distinguishing PID reuse after restart."""
+def _proc_start_ticks(pid: int, *, proc_root: Path = Path("/proc")) -> int | None:
+    """Keep runtime-owner records compatible with the shared process reader."""
+    from jiuwenswarm.common.process_identity import proc_start_ticks
+
+    return proc_start_ticks(pid, proc_root=proc_root)
+
+
+def _runtime_owner_record(pid: int) -> dict[str, Any]:
+    """Build a runtime-owner record without requiring ``/proc/stat``."""
     import psutil
 
-    return dict(pid=os.getpid(), started_at=psutil.Process().create_time())
+    owner: dict[str, Any] = {"pid": pid}
+    try:
+        owner["started_at"] = psutil.Process(pid).create_time()
+    except (psutil.Error, OSError) as exc:
+        start_ticks = _proc_start_ticks(pid)
+        if start_ticks is not None:
+            owner["start_ticks"] = start_ticks
+            logger.warning(
+                "runtime owner pid=%s uses /proc/%s/stat fallback; "
+                "psutil create_time unavailable: %s",
+                pid,
+                pid,
+                exc,
+            )
+        else:
+            # The first request may proceed, but later checks fail closed.
+            owner["identity"] = "pid"
+            logger.warning(
+                "runtime owner pid=%s is pid-only; process identity cannot "
+                "be verified in this sandbox: %s",
+                pid,
+                exc,
+            )
+    else:
+        # Keep the kernel counter so a record remains verifiable on a
+        # restrictive HarmonyOS build after being created on a permissive OS.
+        start_ticks = _proc_start_ticks(pid)
+        if start_ticks is not None:
+            owner["start_ticks"] = start_ticks
+    return owner
+
+
+def current_runtime_owner() -> dict:
+    """Return a PID and a PID-reuse-safe process identity."""
+    return _runtime_owner_record(os.getpid())
 
 
 def runtime_owner_alive(owner: dict) -> bool:
@@ -640,10 +688,38 @@ def runtime_owner_alive(owner: dict) -> bool:
 
     try:
         process = psutil.Process(owner["pid"])
-        return abs(process.create_time() - owner["started_at"]) < 0.01
+        owner_start_ticks = owner.get("start_ticks")
+        owner_started_at = owner.get("started_at")
+        if owner_start_ticks is not None:
+            current_start_ticks = _proc_start_ticks(owner["pid"])
+            if current_start_ticks is None:
+                raise LifecycleError(
+                    "OPERATION_IN_PROGRESS",
+                    "cannot verify the previous runtime owner",
+                )
+            if int(current_start_ticks) != int(owner_start_ticks):
+                return False
+        if owner_started_at is not None:
+            try:
+                if abs(process.create_time() - owner_started_at) >= 0.01:
+                    return False
+            except psutil.NoSuchProcess:
+                raise
+            except (psutil.Error, OSError):
+                if owner_start_ticks is None:
+                    raise
+        if owner_start_ticks is not None or owner_started_at is not None:
+            status = process.status()
+            if status == psutil.STATUS_ZOMBIE:
+                # A zombie group leader may still have threads owning writers.
+                return process.num_threads() > 1
+            return status != psutil.STATUS_DEAD
+        raise LifecycleError(
+            "OPERATION_IN_PROGRESS", "cannot verify the previous runtime owner"
+        )
     except psutil.NoSuchProcess:
         return False
-    except psutil.AccessDenied as exc:
+    except (psutil.Error, OSError) as exc:
         raise LifecycleError("OPERATION_IN_PROGRESS", "cannot verify the previous runtime owner") from exc
 
 
@@ -760,7 +836,9 @@ def page(items: list[dict], params: dict, key: str, maximum: int) -> dict:
 
 def event_snapshots() -> list[dict]:
     """Internal Gateway refresh feed. Resource revisions survive restarts."""
-    directory = get_agent_root_dir() / "lifecycle" / "resources"
+    from jiuwenswarm.common.paths import get_lifecycle_dir
+
+    directory = get_lifecycle_dir() / "resources"
     result = []
     # Sessions share few projects: cache each project state once per poll and
     # hand every entry its own already-loaded value instead of letting
@@ -807,3 +885,39 @@ def event_snapshots() -> list[dict]:
             )
         )
     return result
+
+
+def events_feed() -> dict:
+    """Gateway 后台轮询：全量 lifecycle 事件（不需要 project_id）。"""
+    return {"events": event_snapshots()}
+
+
+def inventory_feed() -> dict:
+    """Gateway/运维：项目名单 + 未完成的 lifecycle 残片。"""
+    from jiuwenswarm.server.runtime.session.project_store import list_projects
+
+    payload = {
+        "projects": [
+            dict(
+                project_id=p.project_id,
+                operation=state("project", p.project_id).get("operation"),
+            )
+            for p in list_projects(include_hidden=True, cache_bust=True)
+        ]
+    }
+    known = {item["project_id"] for item in payload["projects"]}
+    from jiuwenswarm.common.paths import get_lifecycle_dir
+
+    directory = get_lifecycle_dir() / "resources"
+    for path in directory.glob("project_*.json") if directory.exists() else ():
+        operation = read_json(path).get("operation") or {}
+        project_id = operation.get("resource_id")
+        if (
+            project_id
+            and project_id not in known
+            and operation.get("status") != "completed"
+        ):
+            payload["projects"].append(
+                dict(project_id=project_id, operation=operation)
+            )
+    return payload

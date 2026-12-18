@@ -17,6 +17,11 @@ from jiuwenswarm.server.runtime.mcp import registry as registry_mod
 from jiuwenswarm.common.schema.agent import AgentRequest
 from jiuwenswarm.common.schema.message import ReqMethod
 
+from jiuwenswarm.server.management import authorization as owner_authorization
+from jiuwenswarm.server.management import commands as owner_commands
+from jiuwenswarm.server.handlers import mcp as owner_mcp
+from jiuwenswarm.server.worker import execution_host as owner_execution_host
+
 
 class FakeWebSocket:
     def __init__(self):
@@ -124,8 +129,75 @@ def patch_wire_encoder(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("setup_exit", [0, 1])
+async def test_windows_sandbox_enable_prepares_environment_before_serving(
+    server, fake_ws, monkeypatch, tmp_path, setup_exit,
+):
+    from jiuwenswarm.common import config as config_module
+    from jiuwenswarm.server.sandbox import jiuwenbox_runner as runner_module
+
+    policy = tmp_path / "Windows policy.yaml"
+    policy.write_text("version: 1\n", encoding="utf-8")
+    config_path = config_module.get_config_file()
+    config_path.write_text(json.dumps({"sandbox": {
+        "enabled": False,
+        "startup_mode": "internal",
+        "type": "jiuwenbox",
+        "policy_file": str(policy),
+        "use_random_token": True,
+    }}), encoding="utf-8")
+    monkeypatch.setattr(runner_module.sys, "platform", "win32")
+    monkeypatch.setattr(runner_module.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(runner_module.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200, raising=False)
+    monkeypatch.setenv(config_module.JIUWENBOX_API_TOKEN_ENV, "previous-test-token")
+    monkeypatch.setattr(server, "_allocate_internal_jiuwenbox_port", lambda *_args: 8431)
+    recreate_agent = AsyncMock()
+    monkeypatch.setattr(server._agent_manager, "recreate_agent", recreate_agent)
+    runner = runner_module.JiuwenBoxRunner()
+    server._jiuwenbox_runner = runner
+    monkeypatch.setattr(runner, "_register_atexit_once", lambda: None)
+    monkeypatch.setattr(runner, "_wait_until_ready", AsyncMock(return_value=True))
+    monkeypatch.setattr(runner, "fetch_health", AsyncMock(return_value={}))
+    setup = SimpleNamespace(
+        returncode=setup_exit,
+        communicate=AsyncMock(return_value=(b"Windows setup diagnostic", None)),
+    )
+    service = SimpleNamespace(returncode=None, stdout=None, stderr=None)
+    spawn = AsyncMock(side_effect=[setup, service])
+    monkeypatch.setattr(runner_module.asyncio, "create_subprocess_exec", spawn)
+
+    request = AgentRequest(
+        request_id="req-sandbox-enable",
+        channel_id="tui",
+        req_method=ReqMethod.COMMAND_SANDBOX,
+        params={"sub": "enable"},
+    )
+    await server._handle_command_sandbox(fake_ws, request, asyncio.Lock())
+
+    setup_call = spawn.await_args_list[0]
+    assert setup_call.args[1:] == (
+        "-I", "-X", "utf8", "-m", "jiuwenbox.supervisor.win_setup", "ensure", "--policy-path", str(policy),
+    )
+    assert config_module.JIUWENBOX_API_TOKEN_ENV not in setup_call.kwargs["env"]
+    assert fake_ws.sent[0]["ok"] is (setup_exit == 0)
+    assert config_module.load_yaml_round_trip(config_path)["sandbox"]["enabled"] is (setup_exit == 0)
+    if setup_exit:
+        assert spawn.await_count == 1
+        assert "Windows setup diagnostic" in fake_ws.sent[0]["payload"]["error"]
+        recreate_agent.assert_not_awaited()
+    else:
+        assert spawn.await_count == 2
+        service_call = spawn.await_args_list[1]
+        assert "jiuwenswarm.server.sandbox.jiuwenbox_server" in service_call.args
+        assert service_call.kwargs["env"]["JIUWENBOX_POLICY_PATH"] == str(policy)
+        assert fake_ws.sent[0]["payload"]["jiuwenbox"]["host"] == "127.0.0.1"
+        assert fake_ws.sent[0]["payload"]["jiuwenbox"]["port"] == 8431
+        recreate_agent.assert_awaited_once_with("tui", immediate=True)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [False, True, None])
-@pytest.mark.parametrize("outcome", ["started", "start_failed", "write_failed", "external", "darwin"])
+@pytest.mark.parametrize("outcome", ["started", "windows", "start_failed", "write_failed", "external", "darwin"])
 async def test_internal_jiuwenbox_bootstrap_persists_enabled(
     server,
     monkeypatch,
@@ -133,14 +205,18 @@ async def test_internal_jiuwenbox_bootstrap_persists_enabled(
     enabled,
     outcome,
 ):
-    from jiuwenswarm.common.config import resolve_sandbox_enabled
+    from jiuwenswarm.common import config as config_module
     from jiuwenswarm.server.runtime.agent_adapter import interface_deep
 
     policy_path = tmp_path / "policy.yaml"
     policy_path.write_text("version: 1\n", encoding="utf-8")
     endpoint_updates = []
     runtime_updates = []
-    sandbox = {"type": "jiuwenbox", "url": "http://sandbox.invalid:8321"}
+    sandbox = {
+        "type": "jiuwenbox",
+        "url": "http://sandbox.invalid:8321",
+        "startup_mode": "external" if outcome == "external" else "internal",
+    }
     if enabled is not None:
         sandbox["enabled"] = enabled
 
@@ -151,20 +227,24 @@ async def test_internal_jiuwenbox_bootstrap_persists_enabled(
         sandbox.update(patch)
 
     class Runner:
+        def is_owned_listener(self, _host, _port):
+            return False
+
         async def ensure_running(self, **_kwargs):
             return outcome != "start_failed"
 
         def get_stderr_tail(self, _lines):
             return "test startup failure"
 
-    monkeypatch.setattr(agent_ws_server_module.sys, "platform", "darwin" if outcome == "darwin" else "linux")
+    platform = {"darwin": "darwin", "windows": "win32"}.get(outcome, "linux")
+    monkeypatch.setattr(agent_ws_server_module.sys, "platform", platform)
     monkeypatch.setattr(
-        agent_ws_server_module,
-        "get_sandbox_startup_mode_explicit",
-        lambda: "external" if outcome == "external" else "internal",
+        config_module,
+        "get_config",
+        lambda: {"sandbox": sandbox},
     )
     monkeypatch.setattr(
-        agent_ws_server_module,
+        owner_execution_host,
         "get_sandbox_endpoint",
         lambda: {
             "url": "http://sandbox.invalid:8321",
@@ -173,17 +253,17 @@ async def test_internal_jiuwenbox_bootstrap_persists_enabled(
         },
     )
     monkeypatch.setattr(
-        agent_ws_server_module,
+        owner_execution_host,
         "resolve_sandbox_policy_path",
         lambda _path: policy_path,
     )
     monkeypatch.setattr(
-        agent_ws_server_module,
+        owner_execution_host,
         "update_sandbox_endpoint",
         lambda *args, **kwargs: endpoint_updates.append((args, kwargs)),
     )
     monkeypatch.setattr(
-        agent_ws_server_module,
+        owner_execution_host,
         "update_sandbox_runtime",
         persist_runtime,
     )
@@ -192,16 +272,18 @@ async def test_internal_jiuwenbox_bootstrap_persists_enabled(
         "_parse_sandbox_host_port",
         lambda _url: ("127.0.0.1", 8321),
     )
-    monkeypatch.setattr(
-        server,
-        "_allocate_internal_jiuwenbox_port",
-        lambda _host, port: port,
-    )
+    bindable = MagicMock(return_value=True)
+    monkeypatch.setattr(server, "_is_tcp_port_bindable", bindable)
     server._jiuwenbox_runner = Runner()
 
     await server._bootstrap_internal_jiuwenbox()
 
-    started = outcome in {"started", "write_failed"}
+    should_attempt = enabled is not False and outcome not in {"external", "darwin"}
+    started = should_attempt and outcome != "start_failed"
+    if should_attempt:
+        bindable.assert_called_once_with("127.0.0.1", 8321)
+    else:
+        bindable.assert_not_called()
     assert runtime_updates == ([{"enabled": True}] if started else [])
     assert endpoint_updates == ([
         (
@@ -216,7 +298,7 @@ async def test_internal_jiuwenbox_bootstrap_persists_enabled(
     # Verify the production provider-selection branch without registering tools
     # or opening a connection to the reserved test endpoint.
     monkeypatch.setattr(interface_deep, "get_sandbox_endpoint", lambda: sandbox)
-    monkeypatch.setattr(interface_deep, "get_sandbox_runtime", lambda: {"enabled": resolve_sandbox_enabled(sandbox)})
+    monkeypatch.setattr(interface_deep, "get_sandbox_runtime", config_module.get_sandbox_runtime)
     local = MagicMock(return_value=None)
     monkeypatch.setattr(interface_deep, "create_local_sysop_card", local)
     for smart in (False, True):
@@ -227,7 +309,7 @@ async def test_internal_jiuwenbox_bootstrap_persists_enabled(
         monkeypatch.setattr(adapter, "_resolve_project_dir_for_sandbox", lambda: None)
         local.reset_mock()
         adapter._resolve_sys_operation()
-        expected_remote = outcome == "started" or enabled is True
+        expected_remote = enabled is True or (started and outcome != "write_failed")
         assert remote.called is expected_remote
         assert local.called is not expected_remote
 
@@ -462,7 +544,7 @@ async def test_handle_command_add_dir_sends_no_target_dirty_signal_without_waiti
 
 
 @pytest.mark.asyncio
-async def test_handle_command_compact_returns_custom_instructions(server, fake_ws, monkeypatch):
+async def test_handle_command_compact_keeps_original_path_while_extension_is_deferred(server, fake_ws, monkeypatch):
     request = AgentRequest(
         request_id="req-compact",
         channel_id="tui",
@@ -578,6 +660,58 @@ async def test_handle_command_compact_pushes_current_compression_state_event(ser
     assert len(compression_state_pushes) == 1
     assert compression_state_pushes[0]["session_id"] == "session-1"
     assert compression_state_pushes[0]["payload"]["compact_summary"] == "manual compact summary"
+
+
+@pytest.mark.parametrize("use_dispatch_handler", [True, False])
+@pytest.mark.parametrize("has_core_stats", [False, True])
+@pytest.mark.asyncio
+async def test_handle_command_compact_records_success_without_token_stats(
+    server, fake_ws, monkeypatch, use_dispatch_handler, has_core_stats,
+):
+    from jiuwenswarm.server.runtime.session import session_history
+
+    session_id = f"compact-no-stats-{use_dispatch_handler}-{has_core_stats}"
+    request = AgentRequest(
+        request_id="compact-without-stats", channel_id="web", session_id=session_id,
+        req_method=ReqMethod.COMMAND_COMPACT, params={"mode": "agent"},
+    )
+    core_stats = {"before": {"tokens": 1000}, "after": {"tokens": 300}, "saved": {"tokens": 700}}
+    agent = SimpleNamespace(
+        ensure_instance=AsyncMock(),
+        compress_context=AsyncMock(return_value={
+            "result": "compressed",
+            "stats": None,
+            "summary": "saved summary",
+            "state": core_stats if has_core_stats else {},
+        }),
+    )
+    monkeypatch.setattr(server.get_agent_manager_for_test(), "get_agent_for_session_nowait", lambda **_: agent)
+    pushed = AsyncMock()
+    monkeypatch.setattr(server, "send_push", pushed)
+    handler = server.handle_command_compact_for_test if use_dispatch_handler else server._handle_command_compact
+
+    await handler(fake_ws, request, asyncio.Lock())
+
+    assert fake_ws.sent[-1]["ok"] is True
+    assert fake_ws.sent[-1]["payload"] == {
+        "result": "compressed", "stats": None, "summary": "saved summary", "compact_summary": "saved summary",
+    }
+    session_history.flush_history_writes()
+    assert session_history.get_read_history_path(session_id).is_file()
+    records = session_history.read_session_history_records(session_id)
+    assert [record["event_type"] for record in records] == [
+        "context.compact_boundary", "context.compact_summary",
+    ]
+    assert records[1]["content"] == "saved summary"
+    assert records[1]["compact_metadata"] == {"trigger": "manual"}
+    pushed.assert_awaited_once()
+    payload = pushed.await_args.args[0]["payload"]
+    assert payload["status"] == "completed"
+    assert payload["compact_summary"] == "saved summary"
+    assert payload["summary"] == "✓ Context compacted"
+    assert {name: payload[name] for name in core_stats if name in payload} == (
+        core_stats if has_core_stats else {}
+    )
 
 
 @pytest.mark.asyncio
@@ -975,7 +1109,8 @@ async def test_handle_command_model_add_model(server, fake_ws):
 @pytest.mark.asyncio
 async def test_handle_command_mcp_list(server, fake_ws, monkeypatch):
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.get_mcp_servers",
+        owner_mcp,
+        "get_mcp_servers",
         lambda: [{"name": "demo", "transport": "stdio", "enabled": True, "env": {"TOKEN": "abc"}}],
     )
     request = AgentRequest(
@@ -1002,10 +1137,11 @@ async def test_handle_command_mcp_list(server, fake_ws, monkeypatch):
 @pytest.mark.asyncio
 async def test_handle_command_mcp_add_triggers_reload(server, fake_ws, monkeypatch):
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (payload, True),
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     # Mock pre-check so it does not attempt a real MCP connection.
     async def _pre_check_ok(_payload):
@@ -1064,10 +1200,11 @@ async def test_handle_command_mcp_add_probe_fails_rolls_back(server, fake_ws, mo
     """add with a failing live-probe must roll back to "registered" and NOT
     reload — an unreachable MCP must never be persisted as "connected"."""
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (payload, True),
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     async def _pre_check_ok(_payload):
         return True, "pre-check ok"
@@ -1081,7 +1218,7 @@ async def test_handle_command_mcp_add_probe_fails_rolls_back(server, fake_ws, mo
 
     rolled_back = {"name": None}
 
-    def _rollback(name):
+    def _rollback(name, **_kwargs):
         rolled_back["name"] = name
 
     monkeypatch.setattr(registry_mod, "rollback_failed_connect", _rollback)
@@ -1114,8 +1251,8 @@ async def test_handle_command_mcp_add_probe_fails_rolls_back(server, fake_ws, mo
             "payload": {
                 "type": "add_failed",
                 "name": "demo",
-                "error": "stdio spawn failed: handshake timeout",
-                "code": "MCP_UNREACHABLE",
+                "error": "Connect timed out; check the server",
+                "code": "MCP_CONNECT_TIMEOUT",
             },
             "ok": False,
         }
@@ -1128,7 +1265,8 @@ async def test_handle_command_mcp_add_unchanged_skips_probe(server, fake_ws, mon
     "connecting" or run the live probe — the record keeps "connected" and no
     reload/probe runs."""
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.get_mcp_server_config",
+        owner_mcp,
+        "get_mcp_server_config",
         # old_item carries internal fields (server_id_scope) that
         # _normalize_mcp_payload never emits — the diff must strip them,
         # else a state.json MCP always looks "changed" and gets probed.
@@ -1144,8 +1282,8 @@ async def test_handle_command_mcp_add_unchanged_skips_probe(server, fake_ws, mon
         upsert_calls.append((payload.get("name"), state))
         return payload, False
 
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.upsert_mcp_server", _upsert)
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "upsert_mcp_server", _upsert)
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     # Bypass the real HTTP pre-check so the unchanged-re-add path is reached.
     async def _pre_check_ok(_payload):
@@ -1194,19 +1332,22 @@ async def test_handle_command_mcp_update_config_yaml_skips_probe(server, fake_ws
     (and its state.json-only rollback) must be skipped — else a probe failure
     rolls back to nothing and leaves the broken config.yaml entry in place."""
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.get_mcp_server_config",
+        owner_mcp,
+        "get_mcp_server_config",
         lambda name: {"name": name, "enabled": True, "transport": "sse", "url": "http://old:9000/sse"},
     )
     # Pretend the MCP is legacy stock living in config.yaml.
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.get_config_yaml_mcp_servers",
+        owner_mcp,
+        "get_config_yaml_mcp_servers",
         lambda: [{"name": "demo", "enabled": True, "transport": "sse", "url": "http://old:9000/sse"}],
     )
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (payload, False),
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     async def _pre_check_ok(_payload):
         return True, "pre-check ok"
@@ -1253,7 +1394,7 @@ async def test_handle_command_mcp_enable_not_found(server, fake_ws, monkeypatch)
     def _raise_not_found(_name, _enabled):
         raise KeyError("MCP server 'demo' not found")
 
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.set_mcp_server_enabled", _raise_not_found)
+    monkeypatch.setattr(owner_mcp, "set_mcp_server_enabled", _raise_not_found)
     request = AgentRequest(
         request_id="req-mcp-enable",
         channel_id="tui",
@@ -1274,10 +1415,11 @@ async def test_handle_command_mcp_enable_not_found(server, fake_ws, monkeypatch)
 @pytest.mark.asyncio
 async def test_handle_command_mcp_remove(server, fake_ws, monkeypatch):
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.remove_mcp_server",
+        owner_mcp,
+        "remove_mcp_server",
         lambda name: {"name": name, "enabled": True, "transport": "sse", "url": "http://127.0.0.1:9000/sse"},
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     async def _reload(_config, _env):
         return None
@@ -1308,14 +1450,16 @@ async def test_handle_command_mcp_remove(server, fake_ws, monkeypatch):
 @pytest.mark.asyncio
 async def test_handle_command_mcp_update(server, fake_ws, monkeypatch):
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.get_mcp_server_config",
+        owner_mcp,
+        "get_mcp_server_config",
         lambda name: {"name": name, "enabled": True, "transport": "sse", "url": "http://127.0.0.1:9000/sse"},
     )
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (payload, False),
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     # update branch also runs the live-connect probe before flipping to
     # connected — mock it as success so reload runs and "updated" is returned.
@@ -1361,10 +1505,11 @@ async def test_handle_command_mcp_add_http_auth_rejected(server, fake_ws, monkey
     """HTTP add with rejected auth (401) must not persist config.yaml."""
     upsert_calls = []
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (upsert_calls.append(payload), (payload, True))[1],
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     async def _pre_check_fail(_payload):
         return False, "github (streamable-http) pre-check failed: auth rejected (HTTP 401)"
@@ -1412,10 +1557,11 @@ async def test_handle_command_mcp_add_http_timeout(server, fake_ws, monkeypatch)
     """HTTP add against a non-responding server must not persist config.yaml."""
     upsert_calls = []
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (upsert_calls.append(payload), (payload, True))[1],
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     async def _pre_check_timeout(_payload):
         return False, "stuck (streamable-http) pre-check failed: timed out after 10s (server not responding): TimeoutException"
@@ -1448,10 +1594,11 @@ async def test_handle_command_mcp_add_http_passed(server, fake_ws, monkeypatch):
     """HTTP add that passes pre-check persists config and triggers reload."""
     upsert_calls = []
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (upsert_calls.append(payload), (payload, True))[1],
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     async def _pre_check_ok(_payload):
         return True, "github (streamable-http) pre-check passed (http 200)"
@@ -1502,10 +1649,11 @@ async def test_handle_command_mcp_add_stdio_command_not_found(server, fake_ws, m
     """stdio add with a non-existent command must be rejected at config time."""
     upsert_calls = []
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (upsert_calls.append(payload), (payload, True))[1],
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     # Do NOT mock _pre_check_mcp_server — exercise the real static check
     # (shutil.which returns None for a clearly-bogus command).
@@ -1536,7 +1684,8 @@ async def test_handle_command_mcp_add_stdio_command_not_found(server, fake_ws, m
 async def test_handle_command_mcp_update_http_auth_rejected(server, fake_ws, monkeypatch):
     """HTTP update with rejected auth (401) must not overwrite config.yaml."""
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.get_mcp_server_config",
+        owner_mcp,
+        "get_mcp_server_config",
         lambda name: {
             "name": name,
             "enabled": True,
@@ -1547,10 +1696,11 @@ async def test_handle_command_mcp_update_http_auth_rejected(server, fake_ws, mon
     )
     upsert_calls = []
     monkeypatch.setattr(
-        "jiuwenswarm.server.handlers.mcp.upsert_mcp_server",
+        owner_mcp,
+        "upsert_mcp_server",
         lambda payload, **kw: (upsert_calls.append(payload), (payload, False))[1],
     )
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": []}})
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": []}})
 
     async def _pre_check_fail(_payload):
         return False, "github (streamable-http) pre-check failed: auth rejected (HTTP 401)"
@@ -1605,10 +1755,10 @@ async def test_handle_command_mcp_minimal_flow_add_list_disable(server, fake_ws,
                 return dict(item)
         raise KeyError(f"MCP server '{name}' not found")
 
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.upsert_mcp_server", _upsert)
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_mcp_servers", _get_servers)
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.set_mcp_server_enabled", _set_enabled)
-    monkeypatch.setattr("jiuwenswarm.server.handlers.mcp.get_config", lambda: {"mcp": {"servers": _get_servers()}})
+    monkeypatch.setattr(owner_mcp, "upsert_mcp_server", _upsert)
+    monkeypatch.setattr(owner_mcp, "get_mcp_servers", _get_servers)
+    monkeypatch.setattr(owner_mcp, "set_mcp_server_enabled", _set_enabled)
+    monkeypatch.setattr(owner_mcp, "get_config", lambda: {"mcp": {"servers": _get_servers()}})
 
     # This flow test exercises add→list→disable, not real connectivity. Mock
     # the HTTP pre-check to pass so a mock SSE endpoint (502) doesn't abort add.
@@ -1800,3 +1950,7 @@ async def test_handle_permissions_config_reports_reload_schedule_failure(
     with pytest.raises(RuntimeError, match="scheduler unavailable"):
         await server.handle_permissions_config_for_test(fake_ws, request, asyncio.Lock())
     assert fake_ws.sent == []
+
+
+
+

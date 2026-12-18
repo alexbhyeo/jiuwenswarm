@@ -1,10 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { groupMemberCandidates, groupMessageContent, executionResult, isBackgroundRefreshTimeout, mergeMessages, mergeExecutions, newMember, selectedMentions, safeAttachmentUrl, updateAttachments, formatFileSize } from '../node_modules/.cache/group-chat/features/groupChat/state.js';
+import { filterGroupMembers, matchesMemberQuery, groupTimeline, groupMemberCandidates, groupMessageContent, executionResult, isBackgroundRefreshTimeout, mergeMessages, mergeExecutions, newMember, selectedMentions, safeAttachmentUrl, updateAttachments, formatFileSize } from '../node_modules/.cache/group-chat/features/groupChat/state.js';
 import { parseChatRoute, chatRoutePath } from '../node_modules/.cache/group-chat/multi-session/routing/route.js';
 
 const message = (id, timestamp, content = id) => ({ message_id: id, timestamp, content });
 const execution = (id, revision, status = 'running') => ({ execution_id: id, revision, status, created_at: 10 });
+
+test('early organization cards follow their own prompt across acceptance and history refresh', () => {
+  const card = { ...execution('a-card', 1), execution_kind: 'organization', organization_plan_id: 'request' };
+  const pending = { ...message('optimistic', 9000), pending: true, client_message_id: 'request' };
+  const accepted = { ...message('z-prompt', 11000), client_message_id: 'request' };
+  assert.deepEqual(groupTimeline([pending], [card]).map((item) => item.id), ['optimistic', 'a-card']);
+  const messages = mergeMessages([pending], [accepted, message('later', 12000)]);
+  assert.deepEqual(groupTimeline(messages, [card]).map((item) => item.id), ['z-prompt', 'a-card', 'later']);
+  assert.deepEqual(groupTimeline([accepted], [{ ...card, revision: 2, updated_at: 20 }]).map((item) => item.id),
+    ['z-prompt', 'a-card']);
+  assert.deepEqual(groupTimeline([], [card]).map((item) => item.id), ['a-card']);
+  for (const execution_kind of ['agent', 'team', 'organization']) {
+    const ordinary = { ...card, execution_kind, organization_plan_id: execution_kind === 'organization' ? null : 'request' };
+    assert.deepEqual(groupTimeline([accepted], [ordinary]).map((item) => item.id), ['a-card', 'z-prompt']);
+  }
+  const otherCard = { ...card, execution_id: 'other-card', organization_plan_id: 'other' };
+  assert.deepEqual(groupTimeline([accepted], [otherCard, card]).map((item) => item.id),
+    ['other-card', 'z-prompt', 'a-card']);
+});
 
 test('background refresh retries timeouts without masking initial load or other failures', () => {
   const timeout = Object.assign(new Error('Request timed out'), { code: 'REQUEST_TIMEOUT' });
@@ -57,12 +76,30 @@ test('display names are never used as core member identities', () => {
   assert.deepEqual(selectedMentions('@小九，请分析', [a.member_name], [a]), [a.member_name]);
 });
 
+test('group member search never matches internal member ids', () => {
+  const members = [
+    { kind: 'agent_group', id: 'team-ad', member_name: 'member-3ad9f1c2-77b4-4d0e-9f5a-1c2b3d4e5f60', display_name: '商业策划专家团' },
+    { kind: 'agent_group', id: 'team-ad-2', member_name: 'member-8b7fad21-5c6d-4e3f-a0b1-c2d3e4f5a6b7', display_name: '小红书爆款打造专家团' },
+    { kind: 'agent_template', id: 'expert-grace', member_name: 'member-11c3d5e7-9f20-4a6b-8c1d-2e3f4a5b6c7d', display_name: 'Grace' },
+  ];
+  // Regression for #6318: a query that only occurs inside member_name must not return any row.
+  assert.deepEqual(filterGroupMembers(members, 'ad'), []);
+  assert.deepEqual(filterGroupMembers(members, 'GRACE').map((member) => member.display_name), ['Grace']);
+  assert.deepEqual(filterGroupMembers(members, '专家团').map((member) => member.display_name),
+    ['商业策划专家团', '小红书爆款打造专家团']);
+  assert.deepEqual(filterGroupMembers(members, '   '), members);
+  assert.equal(matchesMemberQuery('Me', 'me'), true);
+  assert.equal(matchesMemberQuery('我', '  '), true);
+  assert.equal(matchesMemberQuery('Me', 'ad'), false);
+});
+
 test('group routes support refresh, IDs and existing chat routes', () => {
   assert.deepEqual(parseChatRoute('/groups'), { kind: 'group-chat' });
   const route = { kind: 'group-chat', groupId: 'group/中文' };
   assert.deepEqual(parseChatRoute(chatRoutePath(route)), route);
   assert.deepEqual(parseChatRoute('/chat/new'), { kind: 'chat-new' });
   assert.deepEqual(parseChatRoute('/chat/session'), { kind: 'chat-session', sessionId: 'session' });
+  assert.deepEqual(parseChatRoute('/system-plugin-recovery'), { kind: 'chat-new' });
 });
 
 test('attachment links reject executable and protocol-relative URLs', () => {
@@ -172,6 +209,9 @@ test('management uses group APIs and keeps pagination and member request IDs', a
   const member = { kind: 'agent_group', id: 'review-team', member_name: 'review' };
   const added = await groupChatClient.addMember('group-one', member, 'stable-add');
   assert.deepEqual(added.params, { group_id: 'group-one', member, client_request_id: 'stable-add' });
+  const memberRemoved = await groupChatClient.removeMember('group-one', 'review', 'stable-remove');
+  assert.equal(memberRemoved.method, 'group.member.remove');
+  assert.deepEqual(memberRemoved.params, { group_id: 'group-one', member_name: 'review', client_request_id: 'stable-remove' });
 });
 
 test('task results match exact execution or message IDs and the actual member', () => {
@@ -253,8 +293,11 @@ test('file rename and delete call the group file APIs with the attachment path',
 test('confirmed file changes update loaded messages and keep untouched records identical', () => {
   const kept = { id: 'kept', attachments: [{ name: 'b.md', path: '/b.md' }] };
   const records = [{ id: 'one', attachments: [{ name: 'a.md', path: '/a.md' }, { name: 'b.md', path: '/b.md' }] }, kept];
-  const renamed = updateAttachments(records, '/a.md', 'final.md');
+  records[0].attachments[0].download_url = '/old-download';
+  const renamed = updateAttachments(records, '/a.md', 'final.md', '/final.md');
   assert.deepEqual(renamed[0].attachments.map((file) => file.name), ['final.md', 'b.md']);
+  assert.equal(renamed[0].attachments[0].path, '/final.md');
+  assert.equal(renamed[0].attachments[0].download_url, undefined);
   assert.equal(renamed[1], kept);
   const removed = updateAttachments(records, '/b.md', null);
   assert.deepEqual(removed.map((record) => record.attachments.length), [1, 0]);
@@ -265,6 +308,9 @@ test('file sizes use compact units', () => {
   assert.equal(formatFileSize(512), '512B');
   assert.equal(formatFileSize(231546), '226.12K');
   assert.equal(formatFileSize(5 * 1024 * 1024), '5M');
+  // 边界前 1 字节取整后必须进位，不能显示成 1024K / 1024M
+  assert.equal(formatFileSize(1024 * 1024 - 1), '1M');
+  assert.equal(formatFileSize(1024 * 1024 * 1024 - 1), '1G');
 });
 
 test('question answers resume through the owning group without exposing private sessions', async () => {
@@ -276,9 +322,8 @@ test('question answers resume through the owning group without exposing private 
   });
 });
 
-const executionBundlePath = 'node_modules/.cache/group-chat/ExecutionCard.mjs';
-await build({
-  entryPoints: ['src/features/groupChat/ExecutionCard.tsx'], outfile: executionBundlePath,
+const executionBuild = {
+  entryPoints: ['src/features/groupChat/ExecutionCard.tsx'],
   bundle: true, platform: 'node', format: 'esm', jsx: 'automatic', external: ['react', 'react/jsx-runtime', 'lucide-react'],
   plugins: [{ name: 'execution-translations', setup(plugin) {
     plugin.onResolve({ filter: /^react-i18next$/ }, () => ({ path: 'translations', namespace: 'execution-test' }));
@@ -286,8 +331,50 @@ await build({
       contents: 'export const useTranslation = () => ({ t: (key) => key });', loader: 'js',
     }));
   } }],
+};
+
+async function loadExecutionCard(taskControls) {
+  const outfile = `node_modules/.cache/group-chat/ExecutionCard-${taskControls}.mjs`;
+  await build({
+    ...executionBuild,
+    outfile,
+    plugins: [...executionBuild.plugins, {
+      name: 'task-controls',
+      setup(plugin) {
+        plugin.onLoad({ filter: /featureFlags\.ts$/ }, () => ({
+          contents: `export const FEATURE_GROUP_CHAT_TASK_CONTROLS_UI = ${taskControls};`,
+        }));
+      },
+    }],
+  });
+  return (await import(pathToFileURL(resolve(outfile)).href)).ExecutionCard;
+}
+
+const ExecutionCard = await loadExecutionCard(false);
+
+test('organization stages are isolated from ordinary cards and terminal states', () => {
+  const render = (record) => renderToStaticMarkup(createElement(ExecutionCard, { execution: record }));
+  for (const stage of ['starting', 'processing', 'executing', 'summarizing']) {
+    for (const tasks of [{}, { child: 'in_progress' }, { child: 'completed' }]) {
+      const record = { ...execution('org', 1), execution_kind: 'organization', tasks, organization_stage: stage };
+      if (Object.keys(tasks).length > 0) {
+        assert.doesNotMatch(render(record), /groupChat.organizationStage|group-chat-organization-status|group-chat-organization-stage/);
+        assert.match(render(record), /group-chat-subtask-status/);
+      } else {
+        assert.match(render(record), new RegExp(`groupChat.organizationStage.${stage}`));
+      }
+      for (const status of ['completed', 'failed', 'cancelled', 'queued']) {
+        assert.doesNotMatch(render({ ...record, status }), /groupChat.organizationStage/);
+      }
+      for (const execution_kind of ['agent', 'team']) {
+        const ordinary = { ...record, execution_kind };
+        assert.equal(render(ordinary), render({ ...ordinary, organization_stage: undefined }));
+      }
+      assert.equal(render({ ...record, organization_stage: 'unknown' }),
+        render({ ...record, organization_stage: undefined }));
+    }
+  }
 });
-const { ExecutionCard } = await import(pathToFileURL(resolve(executionBundlePath)).href);
 
 test('execution cards show compact titles, real child names and state counts without internal instructions', () => {
   const html = renderToStaticMarkup(createElement(ExecutionCard, { execution: {
@@ -310,8 +397,9 @@ test('no child data does not create fake subtasks or show raw task text', () => 
   const html = renderToStaticMarkup(createElement(ExecutionCard, { execution: {
     ...execution('one', 1), task: '简短标题。PRIVATE_TASK_CONTENT', tasks: {},
   } }));
-  assert.match(html, /groupChat.noSubtasks/);
-  assert.doesNotMatch(html, /PRIVATE_TASK_CONTENT|data-testid="group-chat-subtask"/);
+  assert.match(html, /data-testid="group-chat-execution-summary"/);
+  assert.match(html, /data-testid="group-chat-execution-task" title="简短标题">简短标题</);
+  assert.doesNotMatch(html, /PRIVATE_TASK_CONTENT|data-testid="group-chat-subtask"|groupChat.noSubtasks/);
 });
 
 
@@ -347,18 +435,41 @@ test('single expert cards show execution status without subtask statistics', () 
   }
 });
 
-test('team and organization cards preserve subtask statistics and empty state', () => {
-  for (const execution_kind of ['team', 'organization']) {
-    const record = { ...execution('team', 1), execution_kind };
-    const empty = renderToStaticMarkup(createElement(ExecutionCard, { execution: record }));
-    assert.match(empty, /group-chat-task-counts/);
-    assert.match(empty, /groupChat.noSubtasks/);
-    const populated = renderToStaticMarkup(createElement(ExecutionCard, {
-      execution: { ...record, tasks: { research: 'completed' }, task_details: { research: { title: 'Research' } } },
-    }));
-    assert.match(populated, /data-testid="group-chat-subtask" data-variant="research"/);
-    assert.doesNotMatch(populated, /groupChat.noSubtasks/);
+test('a team without subtasks uses the single-row layout until its first subtask arrives', () => {
+  const brief = '杭州有哪些合适年轻人玩的地方。这是一个简单问答场景，不需要完整旅行规划链路';
+  const render = (status, tasks = {}) => renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: { ...execution('team', 1, status), execution_kind: 'team', display_name: '旅行规划专家团',
+      task: brief, tasks, task_details: { research: { title: 'Research' } } },
+    result: status === 'completed' ? { message_id: 'final' } : undefined,
+  }));
+  for (const status of ['queued', 'running', 'completed', 'failed', 'cancelled']) {
+    const empty = render(status);
+    assert.match(empty, /data-testid="group-chat-execution-summary"/);
+    assert.match(empty, /旅行规划专家团/);
+    assert.match(empty, new RegExp(`data-testid="group-chat-execution-status" data-variant="${status}"`));
+    assert.doesNotMatch(empty, /group-chat-task-counts|group-chat-no-subtasks|groupChat.noSubtasks|groupChat.generatingTasks/);
+    // The delegation brief after the first sentence stays hidden, including on hover.
+    assert.doesNotMatch(empty, /简单问答场景/);
   }
+  assert.match(render('completed'), /href="#group-chat-message-final"/);
+  const populated = render('running', { research: 'in_progress' });
+  assert.match(populated, /group-chat-task-counts/);
+  assert.match(populated, /data-testid="group-chat-subtask" data-variant="research"/);
+  assert.doesNotMatch(populated, /group-chat-execution-summary|groupChat.noSubtasks/);
+});
+
+test('organization cards keep subtask statistics and their empty state', () => {
+  const record = { ...execution('org', 1), execution_kind: 'organization' };
+  const empty = renderToStaticMarkup(createElement(ExecutionCard, { execution: record }));
+  assert.match(empty, /group-chat-task-counts/);
+  assert.match(empty, /groupChat.noSubtasks/);
+  assert.match(empty, /groupChat.generatingTasks/);
+  assert.doesNotMatch(empty, /group-chat-execution-summary/);
+  const populated = renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: { ...record, tasks: { research: 'completed' }, task_details: { research: { title: 'Research' } } },
+  }));
+  assert.match(populated, /data-testid="group-chat-subtask" data-variant="research"/);
+  assert.doesNotMatch(populated, /groupChat.noSubtasks/);
 });
 
 
@@ -375,16 +486,17 @@ test('pasted mentions resolve unique experts and teams without a picker selectio
 });
 
 
-test('new team cards show task generation and expose the full parent task name on hover', () => {
+test('new team cards expose the full parent task name on hover while waiting for subtasks', () => {
   const title = '按照已冻结的需求开发完整的房屋搭建装修小游戏';
   const render = (status, tasks = {}) => renderToStaticMarkup(createElement(ExecutionCard, {
     execution: { ...execution('new-team', 1, status), execution_kind: 'team', title, tasks },
   }));
   const initial = render('running');
-  assert.match(initial, /groupChat.generatingTasks/);
   assert.ok(initial.includes(`data-testid="group-chat-execution-title" title="${title}"`));
-  assert.doesNotMatch(render('completed'), /groupChat.generatingTasks/);
-  assert.doesNotMatch(render('failed'), /groupChat.generatingTasks/);
+  assert.match(initial, /data-testid="group-chat-execution-status" data-variant="running"/);
+  for (const status of ['running', 'completed', 'failed']) {
+    assert.doesNotMatch(render(status), /groupChat.generatingTasks/);
+  }
   assert.doesNotMatch(render('running', { child: 'in_progress' }), /groupChat.generatingTasks/);
 });
 
@@ -429,20 +541,394 @@ test('pending mention bubbles recover from unfinished executions after a refresh
   assert.deepEqual(waiting(pendingMentionReplies(
     [ask('m1', 1000, ['alice', 'bob'])], [run('e1', 'alice', 2, 'running')], members, fresh,
   )), { m1: ['alice:e1'] });
-  // A finished execution or a member reply clears it; an old ask with no execution never reappears.
+  // A finished execution clears it; an old ask with no execution never reappears.
   assert.deepEqual(waiting(pendingMentionReplies(
     [ask('m1', 1000, ['alice'])], [run('e1', 'alice', 2, 'completed')], members, fresh,
   )), {});
+  // The bubble follows the execution: a message the member posts while it runs does not clear it.
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000, ['alice']), { ...ask('r1', 3000, []), sender: 'alice' }],
+    [run('e1', 'alice', 2, 'running')], members, new Set(['client-m1']),
+  )), { m1: ['alice:e1'] });
   assert.deepEqual(waiting(pendingMentionReplies(
     [ask('m1', 1000, ['alice']), { ...ask('r1', 3000, []), sender: 'alice' }],
     [run('e1', 'alice', 2, 'running')], members, fresh,
+  )), { m1: ['alice:e1'] });
+  // Without an execution the member answered directly, so its reply clears the bubble.
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000, ['alice']), { ...ask('r1', 3000, []), sender: 'alice' }], [], members, new Set(['client-m1']),
   )), {});
   // One execution belongs only to the latest ask before it, so older asks do not duplicate the bubble.
   assert.deepEqual(waiting(pendingMentionReplies(
     [ask('m1', 1000, ['alice']), ask('m2', 5000, ['alice'])], [run('e1', 'alice', 6, 'running')], members, fresh,
   )), { m2: ['alice:e1'] });
+  // A newer execution must not revive an answered ask sent from the same page.
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000, ['alice']), { ...ask('r1', 3000, []), sender: 'alice' }, ask('m2', 5000, ['alice'])],
+    [run('e1', 'alice', 6, 'running')], members, new Set(['client-m1', 'client-m2']),
+  )), { m2: ['alice:e1'] });
   // A message sent from this page waits even before its execution exists.
   assert.deepEqual(waiting(pendingMentionReplies(
     [ask('m1', 1000, ['alice'])], [], members, new Set(['client-m1']),
   )), { m1: ['alice:-'] });
+});
+
+test('an organization execution settles every member mentioned in its triggering ask', async () => {
+  const { pendingMentionReplies } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  const members = ['alice', 'bob', 'carol'].map((name) => ({ member_name: name, display_name: name }));
+  const ask = (id, at, mentions) => ({
+    message_id: id, client_message_id: `client-${id}`, sender: 'user', content: 'question', timestamp: at, mentions,
+  });
+  const org = (id, owner, createdAt, status) => ({
+    execution_id: id, execution_kind: 'organization', member_name: null, owner_member: owner, created_at: createdAt, status,
+  });
+  const waiting = (pending) => Object.fromEntries([...pending].map(([id, items]) =>
+    [id, items.map((item) => `${item.memberName}:${item.execution?.execution_id ?? '-'}`)]));
+  const sent = new Set(['client-m1', 'client-m2']);
+
+  // Non-owner participants follow the organization card instead of waiting forever as "dispatching".
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000, ['alice', 'bob'])], [org('o1', 'alice', 2, 'running')], members, sent,
+  )), { m1: ['alice:o1', 'bob:o1'] });
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000, ['alice', 'bob'])], [org('o1', 'alice', 2, 'completed')], members, sent,
+  )), {});
+  // The organization belongs only to its triggering ask; a member asked separately keeps its own bubble.
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000, ['alice', 'bob']), ask('m2', 1500, ['carol'])],
+    [org('o1', 'alice', 2, 'completed')], members, sent,
+  )), { m2: ['carol:-'] });
+});
+
+test('the group chat model is selectable only before the chat starts', async () => {
+  const { groupModelLocked } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  assert.equal(groupModelLocked([], [], false), false);
+  assert.equal(groupModelLocked([{ message_id: 'm1', sender: 'user', timestamp: 1 }], [], false), true);
+  assert.equal(groupModelLocked([], [{ execution_id: 'e1', status: 'running', created_at: 1 }], false), true);
+  // Older pages not loaded yet still mean the chat has already run.
+  assert.equal(groupModelLocked([], [], true), true);
+});
+
+test('organization mentions show only their owner and follow the exact request through completion', async () => {
+  const { pendingMentionReplies, mentionExecutionPhase } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  const members = ['finance', 'ppt', 'ops'].map((member_name) => ({ member_name, kind: 'agent_group' }));
+  const ask = (id) => ({ message_id: id, client_message_id: id, sender: 'user', timestamp: 1000,
+    content: 'prepare report', mentions: ['finance', 'ppt', 'ops'] });
+  const run = { execution_id: 'org-run', execution_kind: 'organization', organization_plan_id: 'ask',
+    owner_member: 'finance', created_at: 0.5, status: 'running', tasks: {}, organization_stage: 'starting' };
+  const sent = new Set(['ask', 'next']);
+  const pending = (messages, executions, ids = sent) => pendingMentionReplies(messages, executions, members, ids);
+  const initial = pending([ask('ask')], []).get('ask');
+  assert.equal(initial.length, 1);
+  assert.equal(initial[0].memberName, 'finance');
+  assert.equal(initial[0].organization, true);
+  assert.equal(mentionExecutionPhase(undefined, true).key, 'organizationPending');
+  assert.equal(pending([{ ...ask('ask'), pending: true }], []).size, 0);
+  const refreshed = pending([ask('ask')], [run], new Set()).get('ask');
+  assert.equal(refreshed.length, 1);
+  assert.equal(refreshed[0].execution, run);
+  for (const organization_stage of ['starting', 'processing', 'executing', undefined]) {
+    assert.equal(mentionExecutionPhase({ ...run, organization_stage, progress: { completed: 0, total: 0 } }, true).key,
+      'organizationReceived');
+  }
+  assert.deepEqual(mentionExecutionPhase({ ...run, progress: { completed: 0, total: 3 } }, true),
+    { key: 'executing', completed: 0, total: 3 });
+  assert.deepEqual(mentionExecutionPhase({ ...run, progress: { completed: 1, total: 3 } }, true),
+    { key: 'executing', completed: 1, total: 3 });
+  assert.equal(mentionExecutionPhase({ ...run, organization_stage: 'summarizing' }, true).key, 'organizationSummarizing');
+  const next = pending([ask('ask'), ask('next')], [run]);
+  assert.equal(next.get('ask')[0].execution, run);
+  assert.equal(next.get('next')[0].execution, undefined);
+  for (const sender of ['finance', 'ppt']) {
+    assert.equal(pending([ask('ask'), { ...ask('reply'), sender, timestamp: 2000 }], [run]).get('ask').length, 1);
+  }
+  const result = { ...ask('result'), sender: 'finance', execution_id: run.execution_id, timestamp: 2000 };
+  assert.equal(pending([ask('ask'), result], [run]).size, 0);
+  for (const status of ['completed', 'failed', 'cancelled', 'interrupted', 'timed_out', 'stopped']) {
+    assert.equal(pending([ask('ask')], [{ ...run, status }]).size, 0);
+  }
+  assert.equal(pending([ask('ask')], [{ ...run, owner_member: 'ppt' }]).get('ask')[0].memberName, 'ppt');
+});
+
+test('single experts, single teams and mixed mentions keep their existing per-member bubbles', async () => {
+  const { pendingMentionReplies, mentionExecutionPhase } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  const members = [{ member_name: 'expert', kind: 'agent_template' },
+    { member_name: 'finance', kind: 'agent_group' }, { member_name: 'ppt', kind: 'agent_group' }];
+  for (const mentions of [['expert'], ['finance'], ['expert', 'finance', 'ppt']]) {
+    const ask = { message_id: 'ask', client_message_id: 'ask', sender: 'user', timestamp: 1000, content: '', mentions };
+    const pending = pendingMentionReplies([ask], [], members, new Set(['ask'])).get('ask');
+    assert.deepEqual(pending.map((item) => item.memberName), mentions);
+    assert.ok(pending.every((item) => !item.organization));
+  }
+  assert.equal(mentionExecutionPhase(undefined).key, 'dispatching');
+  assert.equal(mentionExecutionPhase({ status: 'planning' }).key, 'planning');
+});
+
+test('owner routing restores pending chat and closes only its exact request after reply', async () => {
+  const { pendingMentionReplies, mentionExecutionPhase } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  const members = ['owner', 'other'].map((member_name) => ({ member_name, kind: 'agent_group' }));
+  const ask = (id) => ({ ...message(id, 1000), client_message_id: id, sender: 'user', mentions: ['owner', 'other'] });
+  const routes = ['one', 'two'].map((plan_id) => ({ plan_id, owner_member: 'owner', members: ['owner', 'other'], status: 'pending' }));
+  const ownerReply = { ...message('reply', 2000), sender: 'owner' };
+  const pending = (rs) => pendingMentionReplies([ask('one'), ask('two'), ownerReply], [], members, new Set(), rs);
+  assert.equal(pending(routes).size, 2);
+  assert.equal(pending(routes).get('one')[0].memberName, 'owner');
+  assert.equal(mentionExecutionPhase(undefined, true, routes[0]).key, 'organizationPending');
+  assert.equal(mentionExecutionPhase(undefined, true, { ...routes[0], status: 'clarification' }).key, 'organizationClarification');
+  assert.equal(mentionExecutionPhase(undefined, true, { ...routes[0], status: 'task' }).key, 'organizationReceived');
+  assert.equal(mentionExecutionPhase(undefined, true, { ...routes[0], status: 'failed' }).key, 'organizationFailed');
+  const finished = [{ ...routes[0], status: 'completed', reply_message_id: 'reply' }, routes[1]];
+  assert.deepEqual([...pending(finished).keys()], ['two']);
+  assert.equal(pending([{ ...routes[0], status: 'failed' }]).get('one')[0].route.status, 'failed');
+});
+
+
+test('organization expert boards are collapsed and keep top-level counts unchanged', () => {
+  const details = { chapter: { title: '商业评估', member_id: '商业策划专家团', expert_tasks: [
+    { task_id: 'research', title: '市场调研', assignee: 'market_analyst', status: 'in_progress' },
+    { task_id: 'risk', title: '风险评估', assignee: 'risk_expert', status: 'completed' },
+  ] } };
+  const record = { ...execution('nested', 1), execution_kind: 'organization',
+    tasks: { chapter: 'in_progress' }, task_details: details };
+  const html = renderToStaticMarkup(createElement(ExecutionCard, { execution: record }));
+  assert.match(html, /<details[^>]*data-testid="group-chat-expert-tasks"/);
+  assert.doesNotMatch(html, /<details[^>]*\bopen(?:=|\s|>)/);
+  assert.match(html, /<summary[^>]*data-testid="group-chat-expert-tasks-toggle"/);
+  assert.match(html, /市场调研/);
+  assert.match(html, /market_analyst/);
+  assert.match(html, /group-chat-expert-task-status[^>]*data-variant="in_progress"/);
+  assert.match(html, /group-chat-expert-task-status[^>]*data-variant="completed"/);
+  assert.match(html, /data-variant="total">groupChat.counts.total <b>1/);
+  for (const kind of ['agent', 'team']) {
+    const render = (task_details) => renderToStaticMarkup(createElement(ExecutionCard, {
+      execution: { ...record, execution_kind: kind, task_details },
+    }));
+    assert.equal(render(details), render({ chapter: { title: '商业评估', member_id: '商业策划专家团' } }));
+  }
+});
+
+
+test('empty and unavailable expert boards have distinct messages', () => {
+  const render = (detail) => renderToStaticMarkup(createElement(ExecutionCard, { execution: {
+    ...execution('nested', 1), execution_kind: 'organization', tasks: { chapter: 'in_progress' },
+    task_details: { chapter: detail },
+  } }));
+  assert.match(render({ expert_tasks: [] }), /group-chat-expert-tasks-empty/);
+  const unavailable = render({ expert_tasks: [], expert_tasks_unavailable: true });
+  assert.match(unavailable, /group-chat-expert-tasks-unavailable/);
+  assert.doesNotMatch(unavailable, /group-chat-expert-tasks-empty/);
+  assert.doesNotMatch(render({ title: 'Historical card' }), /group-chat-expert-tasks-toggle/);
+});
+
+test('only interrupted organization cards explain runtime loss', () => {
+  const render = (kind, status) => renderToStaticMarkup(createElement(ExecutionCard, { execution: {
+    execution_id: 'lost', execution_kind: kind, member_name: null, title: 'Task', task: 'Task',
+    status, error_code: 'ORGANIZATION_RUNTIME_LOST', tasks: { child: 'interrupted' },
+    task_details: { child: { title: 'Child', status: 'interrupted' } },
+  } }));
+  assert.match(render('organization', 'interrupted'), /group-chat-organization-interrupted/);
+  assert.doesNotMatch(render('organization', 'running'), /group-chat-organization-interrupted/);
+  for (const kind of ['team', 'agent']) {
+    assert.doesNotMatch(render(kind, 'interrupted'), /group-chat-organization-interrupted/);
+  }
+});
+
+test('members notified by the auto-reply judgement wait like mentioned ones, each on its own', async () => {
+  const { pendingMentionReplies } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  const members = [
+    { member_name: 'lab', display_name: 'Lab', kind: 'agent_group' },
+    { member_name: 'studio', display_name: 'Studio', kind: 'agent_group' },
+    { member_name: 'mate', display_name: 'Mate', kind: 'colleague' },
+  ];
+  const ask = (id, at, mentions = []) => ({
+    message_id: id, client_message_id: `client-${id}`, sender: 'user', content: 'question', timestamp: at, mentions,
+  });
+  const waiting = (pending) => Object.fromEntries([...pending].map(([id, items]) =>
+    [id, items.map((item) => `${item.memberName}${item.organization ? ':org' : ''}`)]));
+  const sent = new Set(['client-m1']);
+  const decided = (status, notified) => ({ m1: { status, notified } });
+
+  // Two notified expert teams answer separately; only explicit mentions form an organization.
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000)], [], members, sent, [], decided('notified', ['lab', 'studio', 'mate']), 5000,
+  )), { m1: ['lab', 'studio', 'mate'] });
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000, ['lab', 'studio'])], [], members, sent, [], decided('notified', ['mate']), 5000,
+  )), { m1: ['lab:org'] });
+  // A reply clears that member only; undecided or empty judgements leave nothing waiting.
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000), { ...ask('r1', 2000), sender: 'lab' }], [], members, sent, [],
+    decided('notified', ['lab', 'mate']), 5000,
+  )), { m1: ['mate'] });
+  for (const status of ['pending', 'none', 'failed']) {
+    assert.deepEqual(waiting(pendingMentionReplies([ask('m1', 1000)], [], members, sent, [], decided(status, []))), {});
+  }
+  assert.deepEqual(waiting(pendingMentionReplies([ask('m1', 1000)], [], members, sent)), {});
+  // A notified member may stay silent; its bubble ends after the wait, while a mentioned member keeps waiting.
+  const late = 1000 + 3 * 60 * 1000 + 1;
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000)], [], members, sent, [], decided('notified', ['mate']), late - 2,
+  )), { m1: ['mate'] });
+  assert.deepEqual(waiting(pendingMentionReplies(
+    [ask('m1', 1000)], [], members, sent, [], decided('notified', ['mate']), late,
+  )), {});
+  assert.deepEqual(waiting(pendingMentionReplies([ask('m1', 1000, ['mate'])], [], members, sent, [], {}, late)),
+    { m1: ['mate'] });
+});
+
+test('a joint auto-reply decision shows only its owner before and after the candidate arrives', async () => {
+  const { pendingMentionReplies, autoReplyNotice, AUTO_REPLY_WAIT_MS } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  const members = [{ member_name: 'finance', kind: 'agent_group', display_name: 'Finance' },
+    { member_name: 'ppt', kind: 'agent_group' }, { member_name: 'expert', kind: 'agent_template' }];
+  const ask = { message_id: 'm1', client_message_id: 'ask', sender: 'user', timestamp: 1000, content: 'report', mentions: [] };
+  const joint = { m1: { status: 'notified', notified: ['finance'], organization: { owner: 'finance', members: ['finance', 'ppt'] } } };
+  const pending = (replies, routes = [], now = 2000, sent = new Set()) =>
+    pendingMentionReplies([ask], [], members, sent, routes, replies, now).get('m1');
+
+  // The candidate event may arrive after the decision; other teams never get a bubble of their own.
+  const early = pending(joint);
+  assert.deepEqual(early.map((item) => [item.memberName, item.organization]), [['finance', true]]);
+  const route = { plan_id: 'ask', owner_member: 'finance', members: ['finance', 'ppt'], status: 'pending' };
+  assert.deepEqual(pending(joint, [route]).map((item) => [item.memberName, item.route]), [['finance', route]]);
+  // A decision whose candidate never appears stops waiting like any other auto reply.
+  assert.equal(pending(joint, [], 1000 + AUTO_REPLY_WAIT_MS + 1), undefined);
+
+  // Separate notifications keep one independent bubble per member.
+  const separate = pending({ m1: { status: 'notified', notified: ['finance', 'ppt'] } }, [], 2000, new Set(['ask']));
+  assert.deepEqual(separate.map((item) => [item.memberName, Boolean(item.organization)]), [['finance', false], ['ppt', false]]);
+
+  assert.deepEqual(autoReplyNotice(joint.m1, members, ', '),
+    { key: 'groupChat.autoReply.coordinated', values: { owner: 'Finance', names: 'Finance, ppt' } });
+  assert.deepEqual(autoReplyNotice({ status: 'notified', notified: ['finance', 'expert'] }, members, ', '),
+    { key: 'groupChat.autoReply.notified', values: { names: 'Finance, expert' } });
+  assert.deepEqual(autoReplyNotice({ status: 'none', notified: [] }, members, ', '), { key: 'groupChat.autoReply.none' });
+});
+
+test('removed member stops pending mention placeholders and detects active work accurately', async () => {
+  const { pendingMentionReplies, memberHasActiveWork, autoReplyNotice } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  const activeMembers = [{ member_name: 'writer', kind: 'agent_template', display_name: 'Writer' }];
+  const formerMembers = [{ member_name: 'xiaojiu', kind: 'colleague', display_name: '小九' }];
+  const ask = { message_id: 'm1', client_message_id: 'ask-1', sender: 'user', timestamp: 1000, content: '@小九 帮我看看', mentions: ['xiaojiu'] };
+
+  // Departed member with no running execution no longer stays pending.
+  assert.equal(pendingMentionReplies([ask], [], activeMembers, new Set(['ask-1'])).get('m1'), undefined);
+
+  // History auto-reply notice preserves departed member display_name when former_members is included.
+  assert.deepEqual(
+    autoReplyNotice({ status: 'notified', notified: ['xiaojiu'] }, [...activeMembers, ...formerMembers], '、'),
+    { key: 'groupChat.autoReply.notified', values: { names: '小九' } },
+  );
+
+  // Active work detection covers running executions and non-terminal organization routes.
+  assert.equal(memberHasActiveWork('writer', [{ execution_id: 'e1', member_name: 'writer', status: 'running' }], []), true);
+  assert.equal(memberHasActiveWork('writer', [{ execution_id: 'e1', member_name: 'writer', status: 'completed' }], []), false);
+  assert.equal(memberHasActiveWork('lab', [], [{ plan_id: 'p1', owner_member: 'studio', members: ['studio', 'lab'], status: 'pending' }]), true);
+  assert.equal(memberHasActiveWork('lab', [], [{ plan_id: 'p1', owner_member: 'studio', members: ['studio', 'lab'], status: 'completed' }]), false);
+});
+
+test('group chat workspace enables model groups in selector and forwards model_group selection on send', async () => {
+  const { readFileSync } = await import('node:fs');
+  const workspaceSource = readFileSync('src/features/groupChat/GroupChatWorkspace.tsx', 'utf8');
+  assert.match(workspaceSource, /<ChatModelSelector\s+sessionId=\{groupId\}\s+includeModelGroups=\{true\}/);
+  assert.doesNotMatch(workspaceSource, /<ChatModelSelector[^>]*includeModelGroups=\{false\}/);
+});
+
+test('disabling task controls hides actions without hiding execution status or results', () => {
+  for (const kind of ['agent', 'team']) {
+    for (const status of ['running', 'pausing', 'paused', 'failed', 'completed']) {
+      const html = renderToStaticMarkup(createElement(ExecutionCard, {
+        execution: { ...execution('card', 1, status), execution_kind: kind },
+        result: status === 'completed' ? { message_id: 'result' } : undefined,
+        onControlTask: () => {},
+        pendingControls: status === 'paused' ? new Map([['card', 'resume']]) : undefined,
+      }));
+      assert.doesNotMatch(html, /data-testid="group-chat-task-action"/);
+      assert.match(html, /data-testid="group-chat-execution-status"/);
+      if (status === 'completed') assert.match(html, /href="#group-chat-message-result"/);
+    }
+  }
+});
+
+test('enabled task controls render one action and exclude organization and uncontrollable cards', async () => {
+  const ExecutionCard = await loadExecutionCard(true);
+  const { executionTaskAction, taskCounts } = await import('../node_modules/.cache/group-chat/features/groupChat/state.js');
+  assert.equal(executionTaskAction('in_progress'), 'stop');
+  assert.equal(executionTaskAction('running'), 'stop');
+  assert.equal(executionTaskAction('pending'), 'stop');
+  assert.equal(executionTaskAction('paused'), 'resume');
+  assert.equal(executionTaskAction('stopped'), 'resume');
+  assert.equal(executionTaskAction('failed'), 'retry');
+  assert.equal(executionTaskAction('timed_out'), 'retry');
+  assert.equal(executionTaskAction('interrupted'), 'retry');
+  assert.equal(executionTaskAction('completed'), null);
+  assert.equal(executionTaskAction('cancelled'), null);
+  assert.equal(executionTaskAction('blocked'), null);
+  assert.equal(executionTaskAction('running', false), null);
+  assert.deepEqual(taskCounts({ a: 'paused', b: 'in_progress', c: 'completed' }), {
+    total: 3, running: 1, completed: 1, stopped: 1, failed: 0,
+  });
+
+  const noop = () => {};
+  // Expanded team card shows exactly one card-level button in the header, none on subtask rows.
+  const teamCard = {
+    ...execution('team-ctrl', 2, 'running'),
+    execution_kind: 'team',
+    display_name: '策划专家团',
+    tasks: { t1: 'in_progress', t2: 'completed' },
+    task_details: {
+      t1: { title: '调研', member_id: 'm1' },
+      t2: { title: '归档', member_id: 'm2' },
+    },
+  };
+  const html = renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: teamCard,
+    onControlTask: noop,
+  }));
+  assert.equal((html.match(/data-testid="group-chat-task-action"/g) || []).length, 1);
+  assert.match(html, /class="group-chat-execution-heading"[\s\S]*?data-testid="group-chat-task-action" data-action="stop"[\s\S]*?class="group-chat-subtasks"/);
+
+  // Pausing team card shows disabled "stopping" button (not a premature "resume" button).
+  const pausingHtml = renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: { ...teamCard, status: 'pausing', tasks: { t1: 'paused', t2: 'completed' } },
+    onControlTask: noop,
+  }));
+  assert.equal((pausingHtml.match(/data-testid="group-chat-task-action"/g) || []).length, 1);
+  assert.match(pausingHtml, /disabled=""[^>]*data-testid="group-chat-task-action" data-action="stop"/);
+  assert.match(pausingHtml, /groupChat\.taskActions\.stopping/);
+
+  // Paused team card shows disabled resuming button while resume request is in flight.
+  const pausedHtml = renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: { ...teamCard, status: 'paused', tasks: { t1: 'paused', t2: 'completed' } },
+    onControlTask: noop,
+    pendingControls: new Map([['team-ctrl', 'resume']]),
+  }));
+  assert.equal((pausedHtml.match(/data-testid="group-chat-task-action"/g) || []).length, 1);
+  assert.match(pausedHtml, /disabled=""[^>]*data-testid="group-chat-task-action" data-action="resume"/);
+  assert.match(pausedHtml, /groupChat\.taskActions\.resuming/);
+
+  // Single expert card shows one action button matching its status.
+  const agentHtml = renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: { ...execution('agent-ctrl', 1, 'failed'), execution_kind: 'agent', display_name: '文案专家', title: '写稿' },
+    onControlTask: noop,
+  }));
+  assert.equal((agentHtml.match(/data-testid="group-chat-task-action"/g) || []).length, 1);
+  assert.match(agentHtml, /data-testid="group-chat-task-action" data-action="retry"/);
+
+  // Organization card and uncontrollable cards render no action buttons.
+  const orgHtml = renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: {
+      ...execution('org-ctrl', 1, 'running'),
+      execution_kind: 'organization',
+      tasks: { o1: 'in_progress' },
+      task_details: { o1: { title: '子任务', member_id: 'studio' } },
+    },
+    onControlTask: noop,
+  }));
+  assert.doesNotMatch(orgHtml, /data-testid="group-chat-task-action"/);
+
+  const uncontrollableHtml = renderToStaticMarkup(createElement(ExecutionCard, {
+    execution: { ...teamCard, controllable: false },
+    onControlTask: noop,
+  }));
+  assert.doesNotMatch(uncontrollableHtml, /data-testid="group-chat-task-action"/);
 });

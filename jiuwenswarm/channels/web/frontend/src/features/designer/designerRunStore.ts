@@ -1,14 +1,12 @@
 import { create } from 'zustand';
 import { webClient } from '../../services/webClient';
-import { useSessionStore } from '../../stores/sessionStore';
 import { isDesignerPreviewGraph } from './designerBootstrapGraph';
 import { designerGraphClient } from './designerGraphClient';
 import { useDesignerStore } from './designerStore';
 import { derivePrimaryAction, type DesignerRunPrimaryAction } from './designerLayerRun';
-import { findDesignRunProblem, loadedDesignChatAnthropicProblem } from './designModelsReadiness';
+import { findDesignRunProblem } from './designModelsReadiness';
 import { isActiveDesignerRun, designerRunFailureMessage } from './designerRunView';
 import {
-  DESIGNER_LEADER_NODE_ID,
   DESIGNER_NODE_STATUS_COMPLETED,
   DESIGNER_NODE_STATUS_FAILED,
   DESIGNER_NODE_STATUS_PENDING,
@@ -16,17 +14,15 @@ import {
   type AssetRef,
   type DesignerExecutionGraph,
   type DesignerExecutionRun,
-  type DesignerNodeActivity,
   type DesignerNodeState,
 } from './executionGraphTypes';
 
-function designChatProtocolBlock(graph: DesignerExecutionGraph): string | null {
-  const sessionId = String(graph.metadata?.session_id ?? '').trim();
-  const runtimeSelected = sessionId
-    ? useSessionStore.getState().runtimes[sessionId]?.selectedModelName ?? null
-    : null;
-  const metadataModel = String(graph.metadata?.model_name ?? '').trim();
-  return loadedDesignChatAnthropicProblem(sessionId || null, runtimeSelected || metadataModel || null);
+/** Session that owns the graph; run triggers must name it so run pushes land
+ * in the same session as the canvas (regenerate issue #5326). */
+function graphSessionId(graph: DesignerExecutionGraph | null | undefined): string | undefined {
+  const raw = graph?.metadata?.session_id;
+  const id = typeof raw === 'string' ? raw.trim() : '';
+  return id || undefined;
 }
 
 type DesignerRunStore = {
@@ -38,10 +34,7 @@ type DesignerRunStore = {
   boundGraphId: string | null;
   runError: string | null;
   runWarning: string | null;
-  leaderActivity: DesignerNodeActivity | null;
-  leaderActivityTail: string[];
   applyRun: (run: DesignerExecutionRun | null) => void;
-  applyLeaderActivity: (activity: DesignerNodeActivity | null) => void;
   resetForGraph: (graph: DesignerExecutionGraph | null) => void;
   getPrimaryAction: (graph: DesignerExecutionGraph | null) => DesignerRunPrimaryAction;
   advance: (graph: DesignerExecutionGraph) => Promise<void>;
@@ -53,6 +46,12 @@ type DesignerRunStore = {
   applyUploadedOutput: (nodeId: string, outputRef: AssetRef) => void;
   /** Clear upload-produced preview on a node. */
   clearUploadedOutput: (nodeId: string) => void;
+  /**
+   * Re-read the run from the server. Events sent while the page was hidden or
+   * the socket was reconnecting are lost, which used to leave the canvas stuck
+   * on "Running…" until a full reload (#31).
+   */
+  reconcile: (graph: DesignerExecutionGraph | null) => Promise<void>;
 };
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -117,8 +116,6 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
   boundGraphId: null,
   runError: null,
   runWarning: null,
-  leaderActivity: null,
-  leaderActivityTail: [],
 
   applyRun: (run) => {
     const graph = useDesignerStore.getState().domainGraph;
@@ -126,19 +123,12 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
       return;
     }
     const prior = get().run;
-    const leader = run?.node_states?.[DESIGNER_LEADER_NODE_ID];
     const failureMessage = designerRunFailureMessage(run);
     set({
       ...applySnapshot(run, graph),
       // Async LLM/API failures arrive via designer.run.updated after start
       // succeeds — lift them into runError so DesignerPage can toast.
       runError: failureMessage,
-      ...(leader?.activity
-        ? {
-            leaderActivity: leader.activity,
-            leaderActivityTail: leader.activity_tail || [],
-          }
-        : {}),
     });
     clearPoll();
     if (run && isActiveDesignerRun(run.status)) {
@@ -173,22 +163,6 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
     }
   },
 
-  applyLeaderActivity: (activity) => {
-    if (!activity) {
-      set({ leaderActivity: null, leaderActivityTail: [] });
-      return;
-    }
-    const line = [activity.tool, activity.text].filter(Boolean).join(' · ') || activity.text;
-    set((state) => {
-      const tail = [...state.leaderActivityTail];
-      if (line && tail[tail.length - 1] !== line) tail.push(line);
-      return {
-        leaderActivity: activity,
-        leaderActivityTail: tail.slice(-8),
-      };
-    });
-  },
-
   resetForGraph: (graph) => {
     clearPoll();
     if (!graph || graph.nodes.length === 0 || isDesignerPreviewGraph(graph)) {
@@ -197,8 +171,6 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
         boundGraphId: graph?.graph_id ?? null,
         runError: null,
         runWarning: null,
-        leaderActivity: null,
-        leaderActivityTail: [],
       });
       return;
     }
@@ -211,8 +183,6 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
       boundGraphId: graph.graph_id,
       runError: null,
       runWarning: null,
-      leaderActivity: null,
-      leaderActivityTail: [],
     });
     void designerGraphClient
       .getRun({ graphId: graph.graph_id })
@@ -233,11 +203,6 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
   advance: async (graph) => {
     const state = get();
     if (state.isRunning || graph.nodes.length === 0) return;
-    const protocolBlock = designChatProtocolBlock(graph);
-    if (protocolBlock) {
-      set({ runError: protocolBlock, runWarning: null });
-      return;
-    }
     const run = state.run?.graph_id === graph.graph_id ? state.run : null;
     const nodeStates = run ? state.nodeStates : {};
     const currentLayerNodeIds = run ? state.currentLayerNodeIds : [];
@@ -269,12 +234,22 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
               graphId: graph.graph_id,
               runId: run?.run_id,
               nodeId: failedId,
+              sessionId: graphSessionId(graph),
             })
-          : await designerGraphClient.startRun({ graphId: graph.graph_id });
+          : await designerGraphClient.startRun({
+              graphId: graph.graph_id,
+              sessionId: graphSessionId(graph),
+            });
       } else if (run?.run_id && primary === 'continue') {
-        result = await designerGraphClient.startRun({ runId: run.run_id });
+        result = await designerGraphClient.startRun({
+          runId: run.run_id,
+          sessionId: graphSessionId(graph),
+        });
       } else {
-        result = await designerGraphClient.startRun({ graphId: graph.graph_id });
+        result = await designerGraphClient.startRun({
+          graphId: graph.graph_id,
+          sessionId: graphSessionId(graph),
+        });
       }
       const warning = String(result.warning || result.run?.warning || result.warnings?.[0] || '').trim() || null;
       get().applyRun(result.run);
@@ -288,16 +263,11 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
 
   rerunNode: async (graph, nodeId) => {
     if (get().isRunning || !nodeId) return;
-    // No model, no run: regenerating an image / video node with its Settings
-    // slot off or incomplete can only fail, so report the same reason the
-    // landing page uses instead of dispatching a doomed job (#5266).
-    const protocolBlock = designChatProtocolBlock(graph);
-    if (protocolBlock) {
-      set({ runError: protocolBlock, runWarning: null });
-      return;
-    }
+    // Same kind-scoped gate as the node send button: only this node's
+    // modality is required. A catalogue deleted after the canvas was
+    // created fails here instead of dispatching a doomed job (#5266).
     const node = graph.nodes.find((item) => item.id === nodeId);
-    const problem = await findDesignRunProblem([node], graph);
+    const problem = await findDesignRunProblem(node ? [node] : [], graph);
     if (problem) {
       set({ runError: problem, runWarning: null });
       return;
@@ -310,6 +280,7 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
         graphId: graph.graph_id,
         runId: run?.run_id,
         nodeId,
+        sessionId: graphSessionId(graph),
       });
       const warning = String(result.warning || result.run?.warning || result.warnings?.[0] || '').trim() || null;
       get().applyRun(result.run);
@@ -325,11 +296,6 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
     if (get().isRunning || graph.nodes.length === 0) return;
     // Rerun workflow starts over from the first node, so it needs the same
     // models a fresh run does (#5266).
-    const protocolBlock = designChatProtocolBlock(graph);
-    if (protocolBlock) {
-      set({ runError: protocolBlock, runWarning: null });
-      return;
-    }
     const problem = await findDesignRunProblem(graph.nodes, graph);
     if (problem) {
       set({ runError: problem, runWarning: null });
@@ -338,7 +304,10 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
     await persistBeforeRun();
     set({ runError: null, runWarning: null });
     try {
-      const result = await designerGraphClient.startRun({ graphId: graph.graph_id });
+      const result = await designerGraphClient.startRun({
+        graphId: graph.graph_id,
+        sessionId: graphSessionId(graph),
+      });
       const warning = String(result.warning || result.run?.warning || result.warnings?.[0] || '').trim() || null;
       get().applyRun(result.run);
       if (warning) {
@@ -365,6 +334,28 @@ export const useDesignerRunStore = create<DesignerRunStore>((set, get) => ({
 
   patchNodeOutput: (nodeId, outputRef) => {
     get().applyUploadedOutput(nodeId, outputRef);
+  },
+
+  reconcile: async (graph) => {
+    const current = get().run;
+    const graphId = graph?.graph_id;
+    if (!graphId) return;
+    const runId = current?.run_id;
+    try {
+      const result = await designerGraphClient.getRun(
+        runId ? { runId } : { graphId },
+      );
+      const fresh = result.run;
+      if (!fresh) return;
+      if (fresh.graph_id !== graphId) return;
+      // Nothing changed: keep the current snapshot so polling is untouched.
+      if (current && fresh.run_id === current.run_id && fresh.status === current.status) {
+        return;
+      }
+      get().applyRun(fresh);
+    } catch {
+      // A failed reconcile must never surface as a run error to the user.
+    }
   },
 
   applyUploadedOutput: (nodeId, outputRef) => {
@@ -430,6 +421,12 @@ export function bindDesignerRuntime(): () => void {
     const graphId = useDesignerStore.getState().domainGraph?.graph_id;
     return Boolean(run?.run_id && (run.run_id === current?.run_id || (graphId && run.graph_id === graphId)));
   };
+  const onVisible = () => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    void useDesignerRunStore
+      .getState()
+      .reconcile(useDesignerStore.getState().domainGraph);
+  };
   const offRun = webClient.on('designer.run.updated', ({ payload }) => {
     const run = (payload as { run?: DesignerExecutionRun }).run ?? (payload as DesignerExecutionRun);
     if (matches(run)) useDesignerRunStore.getState().applyRun(run);
@@ -437,17 +434,6 @@ export function bindDesignerRuntime(): () => void {
   const offNode = webClient.on('designer.node.updated', ({ payload }) => {
     const run = (payload as { run?: DesignerExecutionRun }).run;
     if (matches(run)) useDesignerRunStore.getState().applyRun(run as DesignerExecutionRun);
-  });
-  const offLeader = webClient.on('designer.leader.activity', ({ payload }) => {
-    const activity = (payload as { activity?: DesignerNodeActivity }).activity ?? (payload as DesignerNodeActivity);
-    if (activity && typeof activity === 'object') {
-      useDesignerRunStore.getState().applyLeaderActivity({
-        kind: String(activity.kind || 'stage'),
-        text: String(activity.text || ''),
-        tool: activity.tool ? String(activity.tool) : undefined,
-        at: typeof activity.at === 'number' ? activity.at : Date.now(),
-      });
-    }
   });
   const offGraph = webClient.on('designer.graph.updated', ({ payload }) => {
     const graph = (payload as { graph?: DesignerExecutionGraph }).graph;
@@ -458,26 +444,21 @@ export function bindDesignerRuntime(): () => void {
   unbindRuntime = () => {
     offRun();
     offNode();
-    offLeader();
     offGraph();
     clearPoll();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', onVisible);
+    }
     runtimeBound = false;
     unbindRuntime = null;
   };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisible);
+  }
+  // A reload repairs a missed terminal event, so the same read on bind repairs
+  // a page that was restored from bfcache or reconnected silently.
+  void useDesignerRunStore
+    .getState()
+    .reconcile(useDesignerStore.getState().domainGraph);
   return unbindRuntime;
-}
-
-export function selectLeaderPeek(state: {
-  nodeStates: Record<string, DesignerNodeState>;
-  leaderActivity: DesignerNodeActivity | null;
-  leaderActivityTail: string[];
-}): Pick<DesignerNodeState, 'activity' | 'activity_tail'> | null {
-  const fromRun = state.nodeStates[DESIGNER_LEADER_NODE_ID];
-  if (fromRun?.activity || (fromRun?.activity_tail && fromRun.activity_tail.length > 0)) {
-    return { activity: fromRun.activity, activity_tail: fromRun.activity_tail };
-  }
-  if (state.leaderActivity || state.leaderActivityTail.length > 0) {
-    return { activity: state.leaderActivity || undefined, activity_tail: state.leaderActivityTail };
-  }
-  return null;
 }

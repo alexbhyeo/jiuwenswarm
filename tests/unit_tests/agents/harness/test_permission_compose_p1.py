@@ -8,14 +8,19 @@ whole-tool ask; deny still wins.
 
 from __future__ import annotations
 
+from agent_shield.tool_permission import get_permission_manager
 from openjiuwen.harness.security import PermissionLevel
-from openjiuwen.harness.security.permission_engine.toolguard.tool_policy import (
-    evaluate_tiered_policy,
-)
 
 from jiuwenswarm.agents.harness.common.rails.permissions.permission_compose import (
     compose_host_effective_permissions,
 )
+
+
+async def _tiered(effective: dict, tool: str, args: dict):
+    """Tiered-layer raw verdict via the shield manager; ``config`` is a one-off engine."""
+    return await get_permission_manager().evaluate_tiered_policy_directly(
+        tool, args, config=effective,
+    )
 
 
 def test_missing_user_and_session_are_empty() -> None:
@@ -130,7 +135,13 @@ def test_session_allow_relaxes_unlisted_tool() -> None:
     assert effective["tools"]["bash"] == "allow"
 
 
-def test_user_severity_only_rule_gets_product_action() -> None:
+async def test_user_severity_only_rule_still_judged_ask() -> None:
+    """Severity-only rules keep their tiered judgment: HIGH maps to ASK.
+
+    P3 d2 后 compose 不再注入 severity→action（旧引擎 severity_to_action 随
+    引擎退场）；HIGH/MEDIUM/LOW 的动作映射由 shield tiered 组件按
+    permission_mode 在判定时完成。
+    """
     effective = compose_host_effective_permissions(
         global_permissions={
             "enabled": True,
@@ -148,12 +159,96 @@ def test_user_severity_only_rule_gets_product_action() -> None:
         }
     )
     user = next(r for r in effective["rules"] if r.get("id") == "user_rm_severity_only")
-    assert user["action"] == "ask"
-    level, matched = evaluate_tiered_policy(
+    assert user["severity"] == "HIGH"
+    level, matched = await _tiered(
         effective, "bash", {"command": "echo compose-p1-severity-marker"},
     )
     assert level == PermissionLevel.ASK
     assert "user_rm_severity_only" in matched
+
+
+async def test_strict_mode_maps_medium_rules_to_ask() -> None:
+    """Issue #45: strict + bash allow + MEDIUM pwd/ls rules → ask card."""
+    effective = compose_host_effective_permissions(
+        global_permissions={
+            "enabled": True,
+            "permission_mode": "strict",
+            "package_builtin_rules": False,
+            "tools": {"bash": "allow"},
+            "defaults": {"*": "allow"},
+            "rules": [
+                {
+                    "id": "pwd_medium",
+                    "tools": ["bash"],
+                    "pattern": "pwd *",
+                    "severity": "MEDIUM",
+                },
+                {
+                    "id": "ls_medium",
+                    "tools": ["bash"],
+                    "pattern": "ls *",
+                    "severity": "MEDIUM",
+                },
+            ],
+        }
+    )
+    by_id = {r["id"]: r for r in effective["rules"]}
+    assert by_id["pwd_medium"]["severity"] == "MEDIUM"
+    for command, rule_id in (("pwd", "pwd_medium"), ("ls", "ls_medium")):
+        level, matched = await _tiered(
+            effective, "bash", {"command": command},
+        )
+        assert level == PermissionLevel.ASK
+        assert rule_id in matched
+
+
+async def test_normal_mode_maps_medium_rules_to_allow() -> None:
+    effective = compose_host_effective_permissions(
+        global_permissions={
+            "enabled": True,
+            "permission_mode": "normal",
+            "package_builtin_rules": False,
+            "tools": {"bash": "allow"},
+            "defaults": {"*": "allow"},
+            "rules": [
+                {
+                    "id": "pwd_medium",
+                    "tools": ["bash"],
+                    "pattern": "pwd *",
+                    "severity": "MEDIUM",
+                },
+            ],
+        }
+    )
+    assert effective["rules"][0]["severity"] == "MEDIUM"
+    level, matched = await _tiered(
+        effective, "bash", {"command": "pwd"},
+    )
+    assert level == PermissionLevel.ALLOW
+    assert "pwd_medium" in matched
+
+
+async def test_explicit_action_ignores_permission_mode() -> None:
+    effective = compose_host_effective_permissions(
+        global_permissions={
+            "enabled": True,
+            "permission_mode": "strict",
+            "package_builtin_rules": False,
+            "tools": {"bash": "allow"},
+            "rules": [
+                {
+                    "id": "explicit_allow",
+                    "tools": ["bash"],
+                    "pattern": "pwd *",
+                    "severity": "MEDIUM",
+                    "action": "allow",
+                },
+            ],
+        }
+    )
+    assert effective["rules"][0]["action"] == "allow"
+    level, _ = await _tiered(effective, "bash", {"command": "pwd"})
+    assert level == PermissionLevel.ALLOW
 
 
 def test_compose_drops_session_net_guard() -> None:

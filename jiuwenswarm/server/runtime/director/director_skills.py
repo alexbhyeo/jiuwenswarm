@@ -31,7 +31,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from jiuwenswarm.common.utils import (
+from jiuwenswarm.common.paths import (
     get_agent_root_dir,
     get_agent_skills_dir,
     get_builtin_skills_dir,

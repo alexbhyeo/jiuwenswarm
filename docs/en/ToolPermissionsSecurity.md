@@ -15,6 +15,8 @@ The main configuration file is typically `~/.jiuwenswarm/config/config.yaml`; yo
 | **Policy mode** | When `permissions.schema: tiered_policy` (and compatible aliases), **tiered policy** is enabled; otherwise, legacy tool-level matching is used. |
 | **Channels subject to checks** | Only when `channel_id` belongs to the engine's约定 set (`web` / `acp` / `cli`, etc.) are tool permission checks performed; others may skip. |
 
+In a Web chat with manual approval enabled, a general-purpose subagent sends tool approval requests to the active parent chat. The subagent waits for each answer and checks the current permissions before executing an approved call. If the parent cannot display the request or the approval times out, the tool call is declined. When the parent turn ends, it withdraws its outstanding approval cards and cancels its queued approval requests.
+
 In digital persona and group chat scenarios, `ask` may be downgraded to `deny` — see [Channels](Channels.md) for `owner_scopes` details.
 
 ---
@@ -108,9 +110,28 @@ When a tool call involves **paths outside the agent workspace**, `ExternalDirect
   - **Shell**: `bash`, `mcp_exec_command`, `create_terminal` (path extraction from command strings per rules).
   - **Path tools**: same set as in tiered path-tool matching (`read_file`, `write_file`, `list_dir`, `grep`, etc. — paths collected from arguments).
 
+With a Core version that provides POSIX path analysis, Smart approval can show explicit
+path candidates for a local shell, including targets reachable only after a prior
+directory change fails. Native FileGuard checks confirmed candidates. When structured
+analysis is unavailable, Smart approval marks the compatibility evidence incomplete.
+
+
 Configuring `approval_overrides` without `external_directory` may still result in `ask` on the external-directory dimension; they are commonly used together.
 
+**FileGuard template defaults.** When no more specific path rule applies, reads and execution default to `allow`, and writes default to `ask`. This reduces fallback path prompts for installed programs such as Git Bash and their dependencies. The defaults apply to each execution mode that uses the main template. Migration preserves existing explicit values. Workspace execution still uses `workspace.exec: ask`, and command and sensitive-path rules still apply.
+
+**Two accesses the path guard does not ask about.** A read of a file under a folder of the agent's loaded skills (the folders the skill rail lists), and a write to `/dev/null` (such as `ls 2>/dev/null`). Each is exempt only when the path guard would ask because no path rule matched it and it fell back to `file_guard.defaults`. A rule in `file_guard.paths` (such as `**/.env*` or `**/.ssh/**`) and every `deny` keep their answer, and so do writes and executions under a skill folder. Paths are resolved first, so `..` and a symbolic link that leaves a skill folder are not exempt. Manual and Smart (auto) modes behave the same.
+
 ---
+
+### 4.3 Windows DLL Guard and soft deletion
+
+In the user directory's `config/config.yaml`, set `sandbox.enabled: true`, `sandbox.startup_mode: dll`, and `permissions.enabled: true` to enable local DLL interception and permission checks on Windows x64. Restart Swarm to apply the sandbox mode.
+
+- `permissions.always_on_components` defaults to `[host_guard]` in the shipped template, so the host_guard always-on check is on by default; set it to an empty list to keep no always-on component. When `permissions.enabled` is off, explicitly listed components continue to check tool calls and DLL runtime operations. Supported entries are `host_guard`, `file_guard`, `deletion_guard`, and `high_risk_command`. Each component still follows its own settings.
+- `permissions.host_guard.enabled` defaults to enabled. Use `protected_patterns` to replace the built-in process-name rules.
+- `permissions.net_guard` defaults to enabled. Unmatched requests use `defaults: allow`. Configure domain or URL rules under `urls`.
+- `permissions.soft_delete.enabled` defaults to disabled. When enabled, file deletions by DLL-guarded commands still go through permission checks. After approval, the DLL tries the Recycle Bin first. If the Recycle Bin is unavailable, it tries an archive on the same volume. Set `archive_dir` to choose the archive or leave it empty to use `.trash` in the session workspace. If both recovery methods fail, the source is kept. `batch_delete_threshold` defaults to `100`. Set it to `0` to disable count-based approval.
 
 ## 5. `approval_overrides` (User "Always Allow" Persistence)
 
@@ -252,6 +273,12 @@ When a tool needs human confirmation, JiuwenMate sends an approval notice to the
 - Approval replies bypass the business queue. Other business messages remain queued with a reminder to resolve the pending approval.
 - Redelivery of an approval message cannot execute the operation twice or approve a later interruption.
 
+In Feishu and DingTalk groups, you may mention the employee before the command, for example `@employee approve APPROVAL_ID`. For a single call, `APPROVAL_ID` alone also approves that exact operation. `APPROVAL_ID TOOL_CALL_ID`, `approve TOOL_CALL_ID` or `TOOL_CALL_ID` select one call; a tool-only reference requires one unambiguous pending approval. If several employees have pending approvals, mention the intended employee or include the approval ID. Other employees do not send a “no pending approval” reply to an unaddressed group command. These shortcuts retain all initiator, application, conversation and expiry checks; cross-group disclosure still needs the owner's Web approval.
+
+Reference-only shortcuts are recognized only when the current initiator and route have a pending approval, the message matches a saved approval-reply record, or the platform confirms a mention of the receiving employee. Otherwise, text such as `123456abcdef` or `call-me-later` follows the normal business-message path, including group archiving.
+
+Group messages older than the employee's current readable-history boundary are ignored before they become tasks or approval decisions. If access is lost while an accepted request waits or resumes, the request ends with a specific permission/history notice, retained in its WorkSwarm request view even if delivery to the original channel fails. Ordinary group traffic refreshing membership verification does not itself revoke access.
+
 Publishing a permission profile affects new requests only. Switching to full access does not approve an existing paused operation. Explicit approval or rejection resumes the original request with its original configuration. Tool execution confirmation is separate from Feishu or DingTalk application permissions and user OAuth authorization.
 
 ## 10. JiuwenMate cross-group sharing approval
@@ -265,6 +292,8 @@ Searching another group's messages creates a private approval in the **Agent own
 Approval resumes the original request. Source access changes, message edits or recalls and revoked grants are rechecked before reading and delivery; blocked content and files are not sent. Full tool access and ordinary tool approvals do not replace owner consent.
 
 This gate protects group search and the associated request's delivery. It does not erase previously disclosed history or turn unrestricted Bash into an OS sandbox.
+
+For Feishu and DingTalk, a confirmed platform delivery stays delivered when consent later expires. Local archive reconciliation preserves an existing bot message with the same platform, group and receipt ID, including platform edits; it does not resend or overwrite that message. If consent is no longer valid and no platform record is available, the archive keeps a restricted-content notice stating that the message was previously delivered. A notice actually sent instead of blocked content remains unchanged. New reads, sharing and handoffs still require valid authorization.
 
 ## 11. See Also
 

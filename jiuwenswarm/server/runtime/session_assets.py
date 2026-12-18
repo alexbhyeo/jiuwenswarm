@@ -42,7 +42,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from openjiuwen_protocol.session_assets import (
+from e2a.session_assets import (
     ASSET_ID_PREFIX,
     ASSET_KIND_AUDIO,
     ASSET_KIND_DOCUMENT,
@@ -52,7 +52,7 @@ from openjiuwen_protocol.session_assets import (
     ASSET_SOURCES,
     ASSET_SOURCE_UPLOAD,
 )
-from jiuwenswarm.common.utils import get_agent_sessions_dir
+from jiuwenswarm.common.paths import get_agent_sessions_dir
 
 logger = logging.getLogger(__name__)
 
