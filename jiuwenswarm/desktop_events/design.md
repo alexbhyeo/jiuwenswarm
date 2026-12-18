@@ -10,7 +10,7 @@ author: alexbhyeo
 author_email: alexbhyeo@users.noreply.github.com
 reviewers: [alexbhyeo]
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-18
 domain: messaging
 modules:
   - jiuwenswarm/desktop_events
@@ -193,7 +193,7 @@ Solid lines are the preferred path and dashed lines the fallbacks. Arrows show t
 #### D-04 Permissions: auto-approve an allow-list, reject everything else
 
 - **Choice and reasons:** through the Gateway, commands no longer go through `process_cli` admission. Instead the Gateway sends permission cards, and nobody is there to click them, so the client answers by rule:
-  - Approve (this time only, never saved) when the command parses as `<current interpreter> -m jiuwenswarm.desktop_events <subcommand>` and the subcommand is one of `{brightness, stop-apps, optimise, notify}`.
+  - Approve (this time only, never saved) when the command parses as `<current interpreter> -m jiuwenswarm.desktop_events <subcommand>` and the subcommand is one of `{brightness, stop-apps, optimise, notify}`. The stock watch later added `stock-report` (5.5.3).
   - Reject any other command.
   - Reject non-permission questions (`ask_user`) and let the agent continue.
 - **Cost:** the allow-list must be kept in step with the event prompts. If the agent runs the same operation a different way, it is rejected. Failing closed is acceptable.
@@ -310,7 +310,7 @@ Timeout: reuse `AGENT_TIMEOUT_SECONDS`. On timeout, send `chat.interrupt` (best 
 
 ### 5.5 Normal flow
 
-Two examples follow. In both, the Gateway is online and the agent's command is on the allow-list.
+Three examples follow. In each, the Gateway is online and the agent's commands are on the allow-list.
 
 #### 5.5.1 Power saving (unplug popup)
 
@@ -386,6 +386,73 @@ Notes:
 - The agent never uses `kill` directly. The prompt forbids it, and the allow-list would reject it anyway (INV-01).
 - The `stop-apps` and `notify` commands are run by the AgentServer's shell tool, as the current user, on this machine. Today the desktop agent runs them the same way. If the AgentServer runs shell commands in a sandbox, they may not be able to dim the screen, stop apps or show the popup; see the risks in 9.1.
 - If the Gateway is offline when Stop is clicked, the same prompt runs in a new `jiuwenswarm-process` (D-05). The result is the same but slower.
+
+#### 5.5.3 同花顺 stock watch (app opened → summary → alerts → app quit)
+
+This is an app event (macOS only). The listener, not the agent, does the watching: it reads the 同花顺 window with local OCR (`stock_ocr`) and fetches quotes and headlines from Tencent's public service (`stocks.py`). Only the summaries go through the Gateway: `stock-summary` when the app opens, `stock-details` when 详情 is clicked, and `stock-alert` when 分析 is clicked. The agent answers with `stock-report` or `notify`, which are both on the allow-list. Its prompts tell it not to search the web, because the headlines are passed in with the quotes. The full design is in [design-stock-watch.md](design-stock-watch.md).
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant L as Listener (macos.Listener)
+    participant W as StockWatcher (thread)
+    participant O as stock_ocr (Swift + Vision)
+    participant Q as Tencent quotes / news
+    participant M as Bee popup
+    participant E as events.run_agent (child process)
+    participant G as Gateway /tui
+    participant A as AgentServer
+    L->>L: 5 s poll: 同花顺 process appears
+    L->>W: start (nothing fired yet)
+    loop until past the login screen
+        W->>O: capture the 同花顺 window → text
+        alt screen recording not allowed
+            W->>M: permission popup (打开设置 / 重新检查)
+            Note over W: stop; no events for this app
+        end
+    end
+    W->>L: logged_in → fire stock-app-opened
+    W->>O: read the window → watchlist (else saved list, else key-in dialog)
+    W->>Q: quotes + latest headlines
+    W->>E: fire stock-summary "lang {quotes, headlines}"
+    E->>G: chat.send (session desktop-events-stock-summary-…)
+    G->>A: forward
+    A-->>G: chat.tool_call (bash: … desktop_events stock-report)
+    G-->>E: permission card → approve (stock-report is allow-listed)
+    A->>M: summary popup: one entry per stock + 详情
+    A-->>G: chat.final / processing_status(false)
+    E->>E: write answer log (gateway), close connection
+    opt user clicks 详情
+        U->>M: 详情
+        M->>E: run:stock-details → fresh quotes + headlines → fire stock-details
+        E->>A: via Gateway, same as above
+        A->>M: details popup (stock-report --kind details)
+    end
+    loop while 同花顺 is open
+        W->>O: every rescan_seconds (default 30): read the window again
+        W->>M: stock added / removed → change popup
+        W->>Q: every interval_minutes (default 5): quotes
+        W->>M: |change| reaches a new multiple of X% → alert popup + 分析
+    end
+    opt user clicks 分析
+        U->>M: 分析
+        M->>E: fire stock-alert "lang {quotes, headlines}"
+        E->>A: via Gateway
+        A->>M: notify: why it moved
+    end
+    L->>L: 5 s poll: 同花顺 process gone
+    L->>W: stop; fire stock-app-closed
+    L->>M: closing popup with each stock's latest price
+```
+
+Notes:
+
+- **Opened only after login:** `stock-app-opened` fires when the window is past 同花顺's login screen, not when the process starts. Quitting before logging in fires nothing, and shows no closing popup.
+- **No screen recording, no events:** the watcher asks once with the permission popup and stops. It doesn't fall back to the saved list. 重新检查 (`stock-recheck`) restarts the listener, which macOS needs before a new grant applies.
+- **No agent between summaries:** OCR, quotes, change detection and the alert, change and closing popups all run locally with no model calls. Only the 详情 and 分析 buttons and the opening summary use the agent.
+- **Alerts:** an alert fires once per level per day, where the levels are multiples of the threshold. Levels are stored with their threshold and start over when it changes. The opening summary already covers today's moves, so alerts count from there.
+- **Settings:** in `settings.json` under `stock_watch`: `threshold_percent` (default 3), `interval_minutes` (default 5), `rescan_seconds` (default 30, at least 10), and the saved `stocks`. All of them can be changed with `jiuwenswarm-events stocks …`.
+- **Route:** as for the other events. If the Gateway is offline, the three agent events run in a new `jiuwenswarm-process` (D-05). The 系统监控 switch turns off the whole listener, and the stock watch with it.
 
 ### 5.6 Errors and fallback
 
@@ -476,6 +543,7 @@ Existing callers checked:
 | 2026-12-17 | alexbhyeo (user) | Open questions Q-01 to Q-03 | Q-01: retire the desktop agent. Q-02: event sessions don't need to be in the web sidebar. Q-03: desktop_events doesn't start the Gateway. | Added D-07 and R-06. Changed D-05 to Gateway → new process. Updated 2.2, 2.3, 3, 4.1, 4.3, 5.1, 5.6, 6.1, 7, 8 and 9.2. The design itself is not yet approved. |
 | 2026-12-17 | alexbhyeo (user) | Add the CPU over-usage flow to Normal flow | Added | New 5.5.2 sequence diagram (cpu-high popup → Optimise form → Stop → `cpu-optimise` through the Gateway); V-02 now follows that flow. |
 | 2026-12-17 | alexbhyeo (user) | Whole design (D-01 to D-07) | Approved ("The design is good. implement it.") | Status approved, then in-development; moved to `active/`. Implementation, deviations and verification are recorded in the F record, not here. |
+| 2026-12-18 | alexbhyeo (user) | Add the 同花顺 stock watch to Normal flow | Added | New 5.5.3 sequence diagram (login wait and permission → `stock-app-opened` → watchlist → `stock-summary` through the Gateway → 详情 / rescan / alerts / 分析 → `stock-app-closed`); D-04 notes `stock-report` on the allow-list. Details in [design-stock-watch.md](design-stock-watch.md). |
 
 ## 11. References and handover
 
