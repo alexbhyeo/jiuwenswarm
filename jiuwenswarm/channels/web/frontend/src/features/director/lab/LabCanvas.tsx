@@ -30,6 +30,7 @@ import { DEFAULT_AUDIO_STYLE } from '../audioStyles';
 import { pickSwitchTargets } from './rebuildSwitch';
 import { swappedEntryName } from './swapAssets';
 import { transcribeErrorKey } from './transcript';
+import { upscaleErrorKey } from './upscale';
 import { getShowCardDetail, setShowCardDetail, stripDetailOverrides, useShowCardDetail } from './cardDetailPrefs';
 import { resolveDepths } from './rebuildLayout';
 import type { GenerationEntry, ImageNodeData, ProcessKind, ProcessMode, ProcessNodeData } from './labTypes';
@@ -62,6 +63,7 @@ const VIDEO_PROCESS_KINDS: ProcessKind[] = [
   'imageAudio2video',
   'video2video',
   'videoBridge',
+  'videoUpscale',
 ];
 const AUDIO_PROCESS_KINDS: ProcessKind[] = ['text2audio', 'video2audio', 'audio2transcript'];
 
@@ -695,9 +697,11 @@ function LabCanvasInner() {
                   ? 'video2video'
                   : data.kind === 'videoBridge'
                     ? 'video_bridge'
-                    : mode === 'transcript'
-                      ? 'audio2transcript'
-                      : mode,
+                    : data.kind === 'videoUpscale'
+                      ? 'video_upscale'
+                      : mode === 'transcript'
+                        ? 'audio2transcript'
+                        : mode,
           prompt,
           aspectRatio: data.aspectRatio,
           aspectRatioAuto:
@@ -715,6 +719,8 @@ function LabCanvasInner() {
           // 与改造前的行为逐字节一致（不能传空串，那会变成一个显式的空风格）。
           const style = (data.style ?? '').trim();
           if (style) params.style = style;
+          if (resolved.video1?.assetId) params.inputVideoAssetId = resolved.video1.assetId;
+        } else if (data.kind === 'videoUpscale') {
           if (resolved.video1?.assetId) params.inputVideoAssetId = resolved.video1.assetId;
         } else if (data.kind === 'imageAudio2video') {
           // 图音生视频：参考图 + 参考音频都是"多模态参考"，后端一次
@@ -780,7 +786,7 @@ function LabCanvasInner() {
           return 'ok';
         }
         const message = e instanceof Error ? e.message : String(e);
-        const errorKey = e instanceof DirectorApiError ? transcribeErrorKey(e.code) : null;
+        const errorKey = e instanceof DirectorApiError ? (transcribeErrorKey(e.code) ?? upscaleErrorKey(e.code)) : null;
         setProcessNodeState(nodeId, { status: 'error', error: errorKey ? t(errorKey, { detail: message }) : message });
         return 'failed';
       }
@@ -1180,7 +1186,9 @@ function LabCanvasInner() {
           ? bridgeClip1Path && bridgeClip2Path
             ? 'videoBridge'
             : inputVideoPath
-              ? 'video2video'
+              ? params.upscaled === true
+                ? 'videoUpscale'
+                : 'video2video'
               : inputAudioPath
                 ? 'imageAudio2video'
                 : firstFramePath || lastFramePath

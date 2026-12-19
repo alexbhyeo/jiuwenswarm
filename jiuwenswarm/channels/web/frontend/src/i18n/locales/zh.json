@@ -574,6 +574,13 @@
       "transcriptLoadFailed": "歌词文件读取失败",
       "transcriptDownloadSrt": "下载 SRT",
       "transcriptDownloadJson": "下载 JSON",
+      "upscaleHint": "把 MiniMax 生成的 768P 片段升级到 2K，画面内容和动作保持不变。只支持最近 7 天内生成的片段，按秒计费。",
+      "upscaleError": {
+        "UPSCALE_NOT_SUPPORTED": "当前的视频生成服务不支持升级到 2K，请在设置里改用 MiniMax。",
+        "UPSCALE_NO_INPUT": "请先连接一个已就绪的视频素材。",
+        "UPSCALE_ALREADY_2K": "这段视频已经是 2K，无需升级。",
+        "UPSCALE_NOT_GENERATED": "只能升级由 MiniMax 生成的片段，上传或剪辑合成的视频不支持。"
+      },
       "transcribeError": {
         "TRANSCRIBE_NOT_CONFIGURED": "语音转写未配置，请先在「设置 · 智能体 · 语音转写」中填写并开启。",
         "TRANSCRIBE_NO_INPUT": "请先连接一段已就绪的音频素材。",
@@ -611,6 +618,7 @@
         "imageAudio2video": "图音生视频",
         "video2video": "视频生视频",
         "videoBridge": "视频连视频",
+        "videoUpscale": "视频升级 2K",
         "audio2transcript": "音频转歌词"
       },
       "audioOutputFromRefHint": "成片是否带上连进来的参考音频；关掉就只保留画面。",

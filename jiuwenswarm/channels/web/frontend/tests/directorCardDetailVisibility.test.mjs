@@ -66,7 +66,7 @@ test('改全局会通知订阅者（所有"跟随全局"的卡片一起变）', 
 
 test('参数区只在显示详情时渲染', () => {
   assert.match(PROCESS_NODE, /const detailVisible = resolveDetailVisible\(data\.detailVisible, showCardDetail\)/);
-  assert.match(PROCESS_NODE, /\{detailVisible && (?:!isTranscript && )?\(\s*<div className="lab-node-params"/);
+  assert.match(PROCESS_NODE, /\{detailVisible && (?:!isTranscript && )?(?:!isUpscale && )?\(\s*<div className="lab-node-params"/);
 });
 
 test('收起后所有输入端口叠成左边缘的同一个点', () => {

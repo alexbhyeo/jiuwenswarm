@@ -29,7 +29,8 @@ test('the option is offered for exactly the video-producing kinds', () => {
   const videoKinds = Object.keys(PROCESS_KIND_MODE).filter((k) => PROCESS_KIND_MODE[k] === 'video');
   // 从 kind 表推导而不是写死清单：之前写死三项，后来新增视频生视频/视频连视频
   // 两张视频卡片时这里就悄悄过期了。
-  assert.deepEqual(withOption.sort(), videoKinds.sort());
+  // 视频升级 2K 沿用源片的音轨，没有这个选项。
+  assert.deepEqual(withOption.sort(), videoKinds.filter((k) => k !== 'videoUpscale').sort());
   assert.ok(videoKinds.length >= 3, '至少要覆盖文生视频/图生视频/图音生视频');
 });
 

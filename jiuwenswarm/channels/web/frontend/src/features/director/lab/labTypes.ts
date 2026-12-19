@@ -13,6 +13,7 @@ export type ProcessKind =
   | 'imageAudio2video'
   | 'video2video'
   | 'videoBridge'
+  | 'videoUpscale'
   | 'audio2transcript';
 
 /** 处理节点的产物类型。audio 走 generate_audio（文生音频）：与 image/video
@@ -33,6 +34,7 @@ export const PROCESS_KIND_MODE: Record<ProcessKind, ProcessMode> = {
   video2video: 'video',
   // 视频连视频（FLF2V 桥接）的产物也是视频。
   videoBridge: 'video',
+  videoUpscale: 'video',
   // Timestamped lyrics (JSON), not media; read later by the song-MV step.
   audio2transcript: 'transcript',
 };
@@ -59,6 +61,7 @@ export const PROCESS_KIND_MAX_IMAGES: Record<ProcessKind, number> = {
   // 视频连视频的首尾帧是从两段视频素材自动抓出来的，不接图片端口，见
   // PROCESS_KIND_MAX_VIDEOS。
   videoBridge: 0,
+  videoUpscale: 0,
   audio2transcript: 0,
 };
 
@@ -77,6 +80,7 @@ export const PROCESS_KIND_MAX_AUDIOS: Record<ProcessKind, number> = {
   video2video: 0,
   // 桥接片没有参考音频——两段源片各自的音轨与过渡片无关。
   videoBridge: 0,
+  videoUpscale: 0,
   audio2transcript: 1,
 };
 
@@ -87,7 +91,8 @@ export const PROCESS_KIND_MAX_AUDIOS: Record<ProcessKind, number> = {
  *  会产出带音轨的视频，所以都要能选；文生图/参考图合成产的是静态图，
  *  视频生音频产的是音频，都没有"成片音轨"这回事。 */
 export function supportsAudioOutput(kind: ProcessKind): boolean {
-  return PROCESS_KIND_MODE[kind] === 'video';
+  // 升级到 2K inherits the soundtrack of its source clip.
+  return PROCESS_KIND_MODE[kind] === 'video' && kind !== 'videoUpscale';
 }
 
 /** 新建卡片时"有声音/无声音"的初始值。
@@ -119,6 +124,8 @@ export const PROCESS_KIND_MAX_VIDEOS: Record<ProcessKind, number> = {
   video2video: 1,
   // 视频连视频需要两路源视频：片段一（取最后一帧）+ 片段二（取第一帧）。
   videoBridge: 2,
+  // One clip this app generated; the provider keeps everything else.
+  videoUpscale: 1,
   audio2transcript: 0,
 };
 

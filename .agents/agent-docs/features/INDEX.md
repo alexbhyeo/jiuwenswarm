@@ -168,6 +168,7 @@ generated: true
 | [F_20261217_1148_project-session-index](F_20261217_1148_project-session-index.md) | F | 项目会话索引首次构建与查询回退 | kdgmpw | [D-20261217-1148-project-session-index](../designs/active/D_20261217_1148_project-session-index/design.md) |
 | [F_20261219_1120_director-audio-to-lyrics](F_20261219_1120_director-audio-to-lyrics.md) | F | 导演模式「音频转歌词」处理卡片（带时间戳的转写） | alexbhyeo | 无独立 D：用户直接提出的单卡片需求，无独立设计文档。 |
 | [F_20261219_1602_director-lip-sync-multi-reference](F_20261219_1602_director-lip-sync-multi-reference.md) | F | 导演模式「图音生视频」支持 MiniMax 对口型与多张参考图 | alexbhyeo | 无独立 D：制作歌曲 MV 时发现的能力缺口，无独立设计文档。 |
+| [F_20261219_1725_director-video-upscale-2k](F_20261219_1725_director-video-upscale-2k.md) | F | 导演模式「视频升级 2K」处理卡片（768P 再生成） | alexbhyeo | 无独立 D：用户直接提出的单卡片需求，无独立设计文档。 |
 
 <a id="module-agent_gateway-channel_manager-web"></a>
 
@@ -1079,3 +1080,4 @@ generated: true
 | [F_20261217_1148_project-session-index](F_20261217_1148_project-session-index.md) | F | 项目会话索引首次构建与查询回退 | kdgmpw | [D-20261217-1148-project-session-index](../designs/active/D_20261217_1148_project-session-index/design.md) |
 | [F_20261219_1120_director-audio-to-lyrics](F_20261219_1120_director-audio-to-lyrics.md) | F | 导演模式「音频转歌词」处理卡片（带时间戳的转写） | alexbhyeo | 无独立 D：用户直接提出的单卡片需求，无独立设计文档。 |
 | [F_20261219_1602_director-lip-sync-multi-reference](F_20261219_1602_director-lip-sync-multi-reference.md) | F | 导演模式「图音生视频」支持 MiniMax 对口型与多张参考图 | alexbhyeo | 无独立 D：制作歌曲 MV 时发现的能力缺口，无独立设计文档。 |
+| [F_20261219_1725_director-video-upscale-2k](F_20261219_1725_director-video-upscale-2k.md) | F | 导演模式「视频升级 2K」处理卡片（768P 再生成） | alexbhyeo | 无独立 D：用户直接提出的单卡片需求，无独立设计文档。 |

@@ -385,6 +385,13 @@ async def submit_video(target: GenerationTarget, request: VideoRequest, save_dir
     return f"[ERROR]: unknown generation backend: {target.backend!r}"
 
 
+async def upscale_video(target: GenerationTarget, source_task_id: str, save_dir: str | None) -> str:
+    """Regenerate a finished 768P job in 2K. Only MiniMax offers this."""
+    if target.backend != MINIMAX:
+        return f"[ERROR]: upgrading a video to 2K is only supported by MiniMax, not {target.backend!r}."
+    return await _minimax_upscale_video(target, source_task_id, save_dir)
+
+
 async def check_video(target: GenerationTarget, task_id: str, save_dir: str | None) -> str:
     if target.backend == MINIMAX:
         return await _minimax_check_video(target, task_id, save_dir)
@@ -725,6 +732,9 @@ async def _minimax_generate_image(
     return await _minimax_save_image_items(payload, save_dir)
 
 
+# The only model the 768P -> 2K endpoint accepts (video-generation-v2-regeneration).
+_MINIMAX_REGENERATION_MODEL = "MiniMax-H3"
+
 # Official V2 video resolutions (video-generation-v2-create):
 # MiniMax-H3: 768P / 2K; MiniMax-H3-Highspeed / Lite / Max: 480P / 768P (no 2K).
 _MINIMAX_H3_VIDEO_RESOLUTIONS = ("768P", "2K")
@@ -757,7 +767,7 @@ def _minimax_video_resolution(resolution: str, model: str = "") -> str:
 
 
 async def _minimax_submit_video(target: GenerationTarget, request: VideoRequest, save_dir: str | None) -> str:
-    api_key, api_base, model = target.api_key, target.api_base, target.model
+    model = target.model
     prompt, aspect_ratio, resolution = request.prompt, request.aspect_ratio, request.resolution
     duration_seconds = request.duration_seconds
     audio = request.reference_audio_data_uri
@@ -796,6 +806,21 @@ async def _minimax_submit_video(target: GenerationTarget, request: VideoRequest,
             aspect_ratio if aspect_ratio in _MINIMAX_VIDEO_RATIOS else "16:9"
         ),
     }
+    return await _minimax_run_video_job(target, "/v2/video_generation", body, save_dir)
+
+
+async def _minimax_upscale_video(target: GenerationTarget, source_task_id: str, save_dir: str | None) -> str:
+    # Regeneration by task id: the provider still holds the prompt and the
+    # references of the source task, and the soundtrack setting is inherited.
+    body = {"model": _MINIMAX_REGENERATION_MODEL, "source_task_id": source_task_id, "resolution": "2K"}
+    return await _minimax_run_video_job(target, "/v2/video_regeneration", body, save_dir)
+
+
+async def _minimax_run_video_job(
+    target: GenerationTarget, path: str, body: dict[str, Any], save_dir: str | None
+) -> str:
+    """Submit one task to a v2 video endpoint, then poll it within the budget."""
+    api_key, api_base = target.api_key, target.api_base
     roots = _minimax_candidate_roots(api_base)
     root = roots[0]
     headers = {"Authorization": f"Bearer {api_key}"}
@@ -805,9 +830,9 @@ async def _minimax_submit_video(target: GenerationTarget, request: VideoRequest,
                 root = candidate
                 logger.info(
                     "[generate_video] MiniMax model: %s (root: %s, body: %s)",
-                    model, root, {k: v for k, v in body.items() if k != "content"},
+                    body["model"], root, {k: v for k, v in body.items() if k != "content"},
                 )
-                submit = await client.post(f"{root}/v2/video_generation", headers=headers, json=body)
+                submit = await client.post(f"{root}{path}", headers=headers, json=body)
                 try:
                     payload = submit.json()
                 except ValueError:

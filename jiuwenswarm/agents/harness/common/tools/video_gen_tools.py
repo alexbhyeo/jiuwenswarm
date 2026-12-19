@@ -888,6 +888,29 @@ async def generate_video(  # pylint: disable=huawei-too-many-arguments
             await submit_client.aclose()
 
 
+def video_upscale_supported() -> bool:
+    """Whether the configured video provider can upgrade a finished clip to 2K."""
+    api_base = _get_video_gen_api_credentials()[1]
+    return gen_toolkits.detect_backend("VIDEO_GEN_PROTOCOL", api_base) == gen_toolkits.MINIMAX
+
+
+async def upscale_video(source_task_id: str, save_dir: str | None = None) -> str:
+    """Upgrade a finished 768P clip to 2K, keeping its content and motion.
+
+    Args:
+        source_task_id: The provider's job id of the clip.
+        save_dir: Optional directory to save the new video.
+
+    Returns:
+        The same result strings as ``generate_video``.
+    """
+    api_key, api_base, model = _get_video_gen_api_credentials()
+    target = gen_toolkits.GenerationTarget(
+        gen_toolkits.detect_backend("VIDEO_GEN_PROTOCOL", api_base) or "", api_key, api_base, model,
+    )
+    return await gen_toolkits.upscale_video(target, source_task_id, save_dir)
+
+
 async def _check_video_status_impl(job_id: str, save_dir: str | None = None) -> str:
     api_key, api_base, model = _get_video_gen_api_credentials()
     backend = gen_toolkits.detect_backend("VIDEO_GEN_PROTOCOL", api_base)

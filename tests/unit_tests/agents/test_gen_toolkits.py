@@ -1199,3 +1199,30 @@ async def test_openai_image_guards_non_string_b64_and_warns_on_skipped_ref(monke
     assert _saved_path(partial).read_bytes() == _PNG
     assert "skipped unreadable reference" in caplog.text
 
+
+
+@pytest.mark.asyncio
+async def test_minimax_upscale_regenerates_the_source_task(monkeypatch, tmp_path):
+    poll = _mm_video_handler(["running", "succeeded"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v2/video_regeneration":
+            if request.url.host == "api.minimaxi.com":  # a global key is refused here
+                return httpx.Response(200, json=_MM_BAD_KEY)
+            return httpx.Response(200, json={"task_id": "T1"})
+        return poll(request)
+
+    seen = _patch_client(monkeypatch, handler)
+    target = gt.GenerationTarget("minimax", "k", _MM_CHINA, "MiniMax-H3")
+    result = await gt.upscale_video(target, "475", str(tmp_path))
+    assert result.startswith("Video generated successfully!")
+    assert (tmp_path / "video_T1.mp4").read_bytes() == _MP4
+    assert _body(seen[1]) == {"model": "MiniMax-H3", "source_task_id": "475", "resolution": "2K"}
+
+
+@pytest.mark.asyncio
+async def test_upscale_is_refused_by_other_backends(monkeypatch, tmp_path):
+    seen = _patch_client(monkeypatch, lambda request: httpx.Response(500))
+    target = gt.GenerationTarget("modelark", "k", "https://example.com", "m")
+    assert (await gt.upscale_video(target, "475", str(tmp_path))).startswith("[ERROR]")
+    assert seen == []

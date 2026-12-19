@@ -267,11 +267,13 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   // 音频转歌词 takes one audio asset and, optionally, the song's lyrics, which
   // reuse the text input. It has no audio URL and no generation parameters.
   const isTranscript = mode === 'transcript';
+  // 升级到 2K takes one generated clip and nothing else: no prompt, no parameters.
+  const isUpscale = data.kind === 'videoUpscale';
   const canGenerate =
     data.status !== 'generating' &&
     (!requiresImage || hasAnyImage) &&
     (!requiresVideo ||
-      (isVideoBridge ? !!video1 && !!video2 : !!video1 || (hasVideoUrlOption && hasVideoUrl))) &&
+      (isUpscale ? !!video1?.assetId : isVideoBridge ? !!video1 && !!video2 : !!video1 || (hasVideoUrlOption && hasVideoUrl))) &&
     (!requiresAudio || (isTranscript ? !!audio1?.assetId : audioConnected || hasAudioUrl)) &&
     (!requiresPrompt || text.trim().length > 0) &&
     (text.trim().length > 0 || hasAnyImage || !!video1 || !!video2 || audioConnected || hasAudioUrl);
@@ -551,6 +553,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
       </div>
 
       <div className={`lab-node-ports${detailVisible ? '' : ' lab-node-ports--compact'}`}>
+        {!isUpscale && (
         <div
           className="lab-node-input-row lab-node-input-row--clickable nodrag"
           role="button"
@@ -574,6 +577,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
             </span>
           )}
         </div>
+        )}
 
         {maxImages >= 1 && (
           <div className="lab-node-input-row">
@@ -633,7 +637,12 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
         )}
       </div>
 
-      {detailVisible && !isTranscript && (
+      {detailVisible && isUpscale && (
+        <div className="lab-node-params">
+          <div className="lab-node-params-popover-hint">{t('director.lab.upscaleHint')}</div>
+        </div>
+      )}
+      {detailVisible && !isTranscript && !isUpscale && (
       <div className="lab-node-params" ref={paramsRef}>
         <div className="lab-node-param-row">
           <span>{t('director.lab.model')}</span>

@@ -88,6 +88,7 @@ export interface GenerateParams {
     | 'image_audio2video'
     | 'video2video'
     | 'video_bridge'
+    | 'video_upscale'
     | 'audio2transcript';
   prompt: string;
   aspectRatio: string;
@@ -103,7 +104,7 @@ export interface GenerateParams {
    *  服务商把它作为 style / speech_metadata.style 发给模型；空串等于不指定，
    *  与改造前的请求完全一致（不发 instructions 字段）。 */
   style?: string;
-  /** 仅 video2audio（视频生音频）使用：用作解说素材的输入视频素材 id。 */
+  /** 用作解说素材（video2audio）或要升级到 2K（video_upscale）的输入视频素材 id。 */
   inputVideoAssetId?: string;
   /** 仅 image_audio2video（图音生视频）使用：作为口型同步依据的参考音频
    *  素材 id（参考图走 referenceAssetIds）。与 inputAudioUrl 二选一，两者
