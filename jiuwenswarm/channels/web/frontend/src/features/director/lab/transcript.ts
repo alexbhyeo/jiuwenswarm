@@ -4,9 +4,13 @@ export interface TranscriptLine {
   start: number;
   end: number;
   text: string;
+  /** The time was guessed: nothing was recognized at this lyric line. */
+  estimated?: boolean;
 }
 
 export interface Transcript {
+  /** Words and line breaks come from the lyrics the user provided. */
+  corrected: boolean;
   language: string;
   duration: number;
   text: string;
@@ -19,6 +23,7 @@ export function parseTranscript(raw: unknown): Transcript | null {
   const data = raw as Partial<Transcript> | null;
   if (!data || typeof data !== 'object' || !Array.isArray(data.lines)) return null;
   return {
+    corrected: data.corrected === true,
     language: data.language ?? '',
     duration: data.duration ?? 0,
     text: data.text ?? '',
@@ -59,6 +64,8 @@ const ERROR_CODES = new Set([
   'TRANSCRIBE_NO_SPEECH',
   'TRANSCRIBE_NO_TIMESTAMPS',
   'TRANSCRIBE_FAILED',
+  'TRANSCRIBE_LYRICS_MISMATCH',
+  'TRANSCRIBE_LYRICS_TOO_LONG',
 ]);
 
 /** i18n key for a transcription error code; null for any other error. */

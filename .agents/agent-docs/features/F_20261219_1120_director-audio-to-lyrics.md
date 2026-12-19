@@ -5,7 +5,7 @@ type: F
 author: alexbhyeo
 author_email: alexbhyeo@users.noreply.github.com
 created: 2026-12-19 11:20
-updated: 2026-12-19 11:20
+updated: 2026-12-19
 designs: []
 design_note: 用户直接提出的单卡片需求，无独立设计文档。
 modules:
@@ -13,6 +13,7 @@ modules:
   - web-ui
 files:
   - jiuwenswarm/server/runtime/director/director_transcribe.py
+  - jiuwenswarm/server/runtime/director/director_lyrics.py
   - jiuwenswarm/server/runtime/director/director_manager.py
   - jiuwenswarm/channels/web/frontend/src/features/director/lab/transcript.ts
   - jiuwenswarm/channels/web/frontend/src/features/director/lab/nodes/TranscriptView.tsx
@@ -34,6 +35,8 @@ files:
 - **统一转成 16 kHz 单声道 16 位 FLAC 再上传**：模型只收 FLAC/MP3/OGG/WAV，而素材库允许 m4a/aac/opus 等；无损编码不会引入时间偏移。必须指定 `s16`，否则 MP3 源会被编成 24 位，体积变大。
 - **中文/日文需要指定语言再请求一次**：实测不带 `language` 时，模型按空格切分计时，整首中文歌只得到一个“词”和一个时间；带上 `zh` / `ja` 后逐字计时。先自动识别，发现多个汉字或假名共用一个时间时才带语言重发。
 - **歌词以 `text` 为准**：逐字列表会漏掉部分字（如“亮挂”“梦”），只用它提供时间；漏掉的字并入前一个词，保证歌词完整。较长的分句在逗号处换行。
+- **可选歌词输入（同日追加）**：用户粘贴歌词后，文字和换行以歌词为准，时间取自识别结果。两侧按字/词做带仿射空位的全局对齐，漏唱或漏识别的整段会落成一个空位，不会打散相邻歌词行。听错的一段沿用该处的时间；完全没识别到的行给估算时间并标记 `estimated`；歌词里没写、但确实唱了的较长段落（如重复副歌）保留识别结果；匹配单位不足三成时判定为另一首歌并报错。
+- 有歌词时可直接得知语言，中文歌只需请求一次。
 - **独立配置槽 `TRANSCRIBE_*`**：与语音生成、音频理解互不影响；设置页与「语音生成」共用 `AudioSlotSettings`。
 - **错误用 `TRANSCRIBE_*` 码**，前端按码显示中英文文案。
 - 素材栏暂不列出文字稿：当前只有这张卡片产出和展示它。
@@ -46,6 +49,7 @@ files:
 | 2026-12-19 浏览器端到端 | 本机真实服务 + 本地模拟转写接口 | 设置、上传、连线、生成、下载、刷新 | 通过 | 真实模型 |
 | 2026-12-19 真实 `cohere/transcribe-2` | 用户提供的密钥；本机合成语音加合成伴奏，行起点已知 | `transcribe_audio` 直接调用 | 8 行中文全部完整，行起点误差约 0.1 秒；英文、中英混合可用；250 秒音频用时约 10 秒 | 真人演唱的歌曲 |
 | 2026-12-19 浏览器端到端（真实模型） | 本机真实服务 | 设置、上传、连线、生成、下载、刷新 | 通过 | 真人演唱的歌曲 |
+| 2026-12-19 歌词校正 | 真实 `cohere/transcribe-2` + 合成语音 | `transcribe_audio` 与浏览器端到端 | 错字、换行、漏句、繁体歌词均按歌词校正；另一首歌被拒绝；800 字对齐约 0.2 秒 | 真人演唱的歌曲 |
 
 ## 已知遗留
 

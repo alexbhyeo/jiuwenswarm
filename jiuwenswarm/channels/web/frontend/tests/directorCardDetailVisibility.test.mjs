@@ -131,7 +131,7 @@ test('收起时绝不删掉 <Handle>：六个端口一个都不能少', () => {
 
 test('裸圆点有 tooltip 说明是哪一路端口', () => {
   const block = portsBlock();
-  const titled = (block.match(/<Handle[^>]*title=\{(?:t\(|audioPortLabel)/g) ?? []).length;
+  const titled = (block.match(/<Handle[^>]*title=\{(?:t\(|audioPortLabel|textPortLabel)/g) ?? []).length;
   assert.equal(titled, 6, '有端口圆点没有 title，收起后用户无从分辨');
 });
 

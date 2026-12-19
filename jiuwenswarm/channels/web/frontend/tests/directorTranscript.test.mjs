@@ -28,6 +28,11 @@ test('anything that is not a transcript is rejected', () => {
   for (const raw of [null, 'x', {}, { lines: 'x' }]) assert.equal(parseTranscript(raw), null);
 });
 
+test('only an explicit flag marks a transcript as corrected', () => {
+  assert.equal(parseTranscript({ lines: [] }).corrected, false);
+  assert.equal(parseTranscript({ lines: [], corrected: true }).corrected, true);
+});
+
 test('the card takes one audio input and produces a transcript', () => {
   assert.equal(PROCESS_KIND_MODE.audio2transcript, 'transcript');
   assert.equal(PROCESS_KIND_MAX_AUDIOS.audio2transcript, 1);
@@ -37,9 +42,10 @@ test('the card takes one audio input and produces a transcript', () => {
 
 test('every server error code has text in both languages', () => {
   const server = read('../../../../server/runtime/director/director_transcribe.py') +
-    read('../../../../server/runtime/director/director_manager.py');
-  const codes = [...new Set([...server.matchAll(/"(TRANSCRIBE_(?:NO|BAD|TOO|AUTH|FAILED)\w*)"/g)].map((m) => m[1]))];
-  assert.ok(codes.length >= 8, codes.join());
+    read('../../../../server/runtime/director/director_manager.py') +
+    read('../../../../server/runtime/director/director_lyrics.py');
+  const codes = [...new Set([...server.matchAll(/"(TRANSCRIBE_(?:NO|BAD|TOO|AUTH|FAILED|LYRICS)\w*)"/g)].map((m) => m[1]))];
+  assert.ok(codes.length >= 10, codes.join());
   for (const lang of ['zh', 'en']) {
     const texts = JSON.parse(read(`../src/i18n/locales/${lang}.json`)).director.lab;
     assert.ok(texts.process.audio2transcript);

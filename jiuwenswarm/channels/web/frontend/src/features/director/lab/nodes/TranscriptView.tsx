@@ -51,10 +51,21 @@ export function TranscriptView({ src, name }: TranscriptViewProps) {
   }
   return (
     <div className="lab-transcript nodrag">
+      {transcript.corrected && (
+        <div className="lab-transcript-note" data-testid="lab-transcript-corrected">
+          {t('director.lab.transcriptCorrected')}
+        </div>
+      )}
       <div className="lab-transcript-lines nowheel" data-testid="lab-transcript-lines">
         {transcript.lines.map((line, i) => (
           <div className="lab-transcript-line" key={i}>
-            <span className="lab-transcript-time">{formatLineTime(line.start)}</span>
+            <span
+              className="lab-transcript-time"
+              title={line.estimated ? t('director.lab.transcriptEstimated') : undefined}
+            >
+              {line.estimated ? '~' : ''}
+              {formatLineTime(line.start)}
+            </span>
             <span>{line.text}</span>
           </div>
         ))}

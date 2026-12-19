@@ -264,8 +264,8 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   // 「文字提示」弹窗（见 LabCanvas.handleAddProcessNode 的 data.prompt），
   // 正常情况下这条校验不会被卡到；用户清空提示词后才会。
   const requiresPrompt = data.kind === 'video2video' || isVideoBridge;
-  // 音频转歌词 takes one audio asset and nothing else: no prompt, no URL, no
-  // generation parameters. The model has no use for them.
+  // 音频转歌词 takes one audio asset and, optionally, the song's lyrics, which
+  // reuse the text input. It has no audio URL and no generation parameters.
   const isTranscript = mode === 'transcript';
   const canGenerate =
     data.status !== 'generating' &&
@@ -394,6 +394,8 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   // 才有意义——文生视频/图生视频没有参考音频，给一个填了也没人读的输入框只会
   // 误导用户。所以它单独判据，跟上面的声音选项不是一回事。
   const hasAudioUrlOption = maxAudios >= 1;
+  const textPortLabel = t(isTranscript ? 'director.lab.lyrics' : 'director.lab.textPrompt');
+  const textPlaceholder = t(isTranscript ? 'director.lab.lyricsPlaceholder' : 'director.lab.samplePrompt');
   const audioPortLabel = t(isTranscript ? 'director.lab.sourceAudio' : 'director.lab.inputAudio');
   const audioOutput = data.generateAudio !== false;
   const audioOutputLabel = t(audioOutput ? 'director.lab.audioOn' : 'director.lab.audioOff');
@@ -549,12 +551,11 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
       </div>
 
       <div className={`lab-node-ports${detailVisible ? '' : ' lab-node-ports--compact'}`}>
-        {!isTranscript && (
         <div
           className="lab-node-input-row lab-node-input-row--clickable nodrag"
           role="button"
           tabIndex={0}
-          title={t('director.lab.textPromptEditHint')}
+          title={t(isTranscript ? 'director.lab.lyricsHint' : 'director.lab.textPromptEditHint')}
           onClick={() => setPromptOpen(true)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -564,16 +565,15 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
           }}
           data-testid="lab-process-node-prompt-row"
         >
-          <Handle type="target" position={Position.Left} id="text" title={t('director.lab.textPrompt')} className={portClass('text')} />
+          <Handle type="target" position={Position.Left} id="text" title={textPortLabel} className={portClass('text')} />
           <span className="lab-node-input-dot" />
-          {t('director.lab.textPrompt')}
+          {textPortLabel}
           {text && (
             <span className="lab-node-input-filled" title={promptFromPort ? undefined : text}>
               ✓
             </span>
           )}
         </div>
-        )}
 
         {maxImages >= 1 && (
           <div className="lab-node-input-row">
@@ -976,7 +976,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
               data-testid="lab-process-node-prompt-dialog"
             >
               <div className="director-prompt-dialog-title">
-                {t('director.lab.textPrompt')}
+                {textPortLabel}
                 <button
                   type="button"
                   className="director-prompt-dialog-close"
@@ -987,6 +987,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
                   {closeIcon}
                 </button>
               </div>
+              {isTranscript && <div className="director-prompt-dialog-hint">{t('director.lab.lyricsHint')}</div>}
               {promptFromPort && (
                 <div className="director-prompt-dialog-hint">{t('director.lab.textPromptPortHint')}</div>
               )}
@@ -996,7 +997,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
                   onChange={(value) => actions.patchProcessNode(id, { prompt: value })}
                   namedImageAssets={namedImageAssets}
                   textareaClassName="director-prompt-dialog-textarea"
-                  placeholder={t('director.lab.samplePrompt')}
+                  placeholder={textPlaceholder}
                   autoFocus
                   onBlur={() => setPromptEditing(false)}
                   data-testid="lab-process-node-prompt-dialog-textarea"
@@ -1010,7 +1011,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
                   {data.prompt ? (
                     renderWithImageChips(data.prompt, namedImageAssets)
                   ) : (
-                    <span className="lab-node-text-placeholder">{t('director.lab.samplePrompt')}</span>
+                    <span className="lab-node-text-placeholder">{textPlaceholder}</span>
                   )}
                 </div>
               )}

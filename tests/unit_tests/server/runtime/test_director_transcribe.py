@@ -270,6 +270,27 @@ async def test_chinese_song_is_requested_again_with_its_language(
     assert [word["word"] for word in transcript["words"]] == list(text)
 
 
+async def test_card_lyrics_correct_the_result_and_name_the_language(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, song: Path
+) -> None:
+    heard = "今天天气真号我们去散步"
+    words = [_word(char, i, i + 0.5) for i, char in enumerate(heard)]
+    requests = _mock_provider(
+        monkeypatch, lambda _r: httpx.Response(200, json={"text": heard, "language": "zh", "words": words})
+    )
+    manager, project_id = await _project_with_song(monkeypatch, tmp_path, song)
+
+    result = await manager.handle_director_generate(_request(project_id, prompt="今天天气真好\n我们去散步"))
+
+    # The lyrics already show the language, so one request is enough.
+    assert [json.loads(r.content).get("language") for r in requests] == ["zh"]
+    asset = next(a for a in result["project"]["assets"] if a["asset_id"] == result["asset_id"])
+    assert asset["prompt"] == "今天天气真好\n我们去散步"
+    assert asset["params"]["corrected"] is True
+    saved = json.loads(Path(asset["file_path"]).read_text(encoding="utf-8"))
+    assert [(line["start"], line["text"]) for line in saved["lines"]] == [(0.0, "今天天气真好"), (6.0, "我们去散步")]
+
+
 async def test_missing_slot_input_and_unreadable_audio(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, song: Path
 ) -> None:

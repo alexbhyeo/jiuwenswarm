@@ -1417,7 +1417,9 @@ class DirectorManager:
             if source_audio is None:
                 raise DirectorRpcError("TRANSCRIBE_NO_INPUT", "connect a ready audio asset first")
             try:
-                transcript_path, transcript = await transcribe_audio(source_audio.file_path, save_dir)
+                transcript_path, transcript = await transcribe_audio(
+                    source_audio.file_path, save_dir, lyrics=prompt,
+                )
             except TranscribeError as exc:
                 raise DirectorRpcError(exc.code, exc.message) from exc
             # input_audio_path lets the MV step pair the lyrics with their song.
@@ -1426,8 +1428,10 @@ class DirectorManager:
                 "input_audio_path": source_audio.file_path,
                 "language": transcript["language"],
                 "duration": transcript["duration"],
+                "corrected": transcript["corrected"],
             }
-            cleaned_prompt = transcript["text"]
+            # ``prompt`` held the optional lyrics; show the result instead.
+            prompt = transcript["text"]
             character_name = f"{source_audio.name or Path(source_audio.file_path).stem}_transcript"
             result_str = f"Saved to: {transcript_path}"
         else:

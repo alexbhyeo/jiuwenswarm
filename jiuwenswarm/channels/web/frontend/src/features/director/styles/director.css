@@ -2724,6 +2724,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+.lab-transcript-note {
+  padding: 4px 10px;
+  color: var(--d-text-secondary);
+  font-size: 11px;
+}
+
 .lab-transcript-actions {
   display: flex;
   gap: 12px;

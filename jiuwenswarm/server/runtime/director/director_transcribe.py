@@ -10,6 +10,10 @@ Calls an OpenRouter-style speech-to-text endpoint
      "lines": [{"start": 0.4, "end": 2.1, "text": "..."}],
      "words": [{"start": 0.4, "end": 0.7, "word": "..."}]}
 
+With the song's lyrics as input, ``corrected`` is true and the lyrics replace the
+recognized words and line breaks (see ``director_lyrics``); a line whose time had
+to be guessed has ``"estimated": true``.
+
 All times are seconds from the start of the source audio. ``words`` covers the
 whole text; ``lines`` groups it into lyric lines and is what the card shows. The
 file is the input of the later song-MV step.
@@ -43,6 +47,7 @@ import httpx
 
 from jiuwenswarm.agents.harness.common.tools.ssl_config import get_requests_verify
 from jiuwenswarm.server.runtime.director.director_clip_compose import ComposeError, resolve_ffmpeg
+from jiuwenswarm.server.runtime.director.director_lyrics import LyricsError, correct_with_lyrics, parse_lyrics
 
 logger = logging.getLogger(__name__)
 
@@ -191,17 +196,26 @@ def _build_lines(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def language_to_name(payload: Any) -> str | None:
     """The language to request again with, when characters were not timed."""
     data = payload if isinstance(payload, dict) else {}
-    words = _timed_items(data.get("words"), "word")
-    if not any(_RE_UNSPLIT.search(word["word"]) for word in words):
+    return _unsplit_language([word["word"] for word in _timed_items(data.get("words"), "word")])
+
+
+def _unsplit_language(texts: list[str]) -> str | None:
+    """``zh`` or ``ja`` for text written without spaces, else None."""
+    if not any(_RE_UNSPLIT.search(text) for text in texts):
         return None
-    return "ja" if _RE_KANA.search("".join(word["word"] for word in words)) else "zh"
+    return "ja" if any(_RE_KANA.search(text) for text in texts) else "zh"
 
 
-def parse_transcript(payload: Any) -> dict[str, Any]:
+def parse_transcript(payload: Any, lyrics: str = "") -> dict[str, Any]:
     """Turn a ``verbose_json`` response into the saved transcript.
 
+    Args:
+        payload: The decoded response.
+        lyrics: The song's known lyrics; empty keeps what was recognized.
+
     Raises:
-        TranscribeError: When there is no speech, or no timestamps.
+        TranscribeError: When there is no speech, no timestamps, or the lyrics
+            cannot be used.
     """
     data = payload if isinstance(payload, dict) else {}
     timed = _timed_items(data.get("words"), "word")
@@ -216,10 +230,21 @@ def parse_transcript(payload: Any) -> dict[str, Any]:
         if text:
             raise TranscribeError("TRANSCRIBE_NO_TIMESTAMPS", "the model returned text without timestamps")
         raise TranscribeError("TRANSCRIBE_NO_SPEECH", "no speech or singing was recognized")
+    duration = _seconds(data.get("duration")) or max(line["end"] for line in lines)
+    lyric_lines = parse_lyrics(lyrics)
+    if lyric_lines:
+        # Without word times, the recognized lines still place the lyrics.
+        timed = words or [{"start": line["start"], "end": line["end"], "word": line["text"]} for line in lines]
+        try:
+            lines, words = correct_with_lyrics(timed, lyric_lines, duration, _build_lines)
+        except LyricsError as exc:
+            raise TranscribeError(exc.code, str(exc)) from exc
+        text = "\n".join(line["text"] for line in lines)
     return {
         "version": _TRANSCRIPT_VERSION,
         "language": str(data.get("language") or ""),
-        "duration": _seconds(data.get("duration")) or max(line["end"] for line in lines),
+        "duration": duration,
+        "corrected": bool(lyric_lines),
         "text": text or "\n".join(line["text"] for line in lines),
         "lines": lines,
         "words": [{**word, "word": word["word"].strip()} for word in words],
@@ -301,12 +326,14 @@ async def _request_transcript(audio: bytes, language: str | None = None) -> Any:
     raise AssertionError("unreachable")
 
 
-async def transcribe_audio(source: str, save_dir: str) -> tuple[str, dict[str, Any]]:
+async def transcribe_audio(source: str, save_dir: str, lyrics: str = "") -> tuple[str, dict[str, Any]]:
     """Transcribe ``source`` and save the transcript.
 
     Args:
         source: Local path of any audio file ffmpeg can read.
         save_dir: Directory the JSON file is written to.
+        lyrics: The song's lyrics (plain text, LRC or SRT) to correct words and
+            line breaks with.
 
     Returns:
         The saved file's path and its content.
@@ -315,11 +342,13 @@ async def transcribe_audio(source: str, save_dir: str) -> tuple[str, dict[str, A
         TranscribeError: On any failure; nothing is saved.
     """
     audio = await _encode_flac(source)
-    payload = await _request_transcript(audio)
-    language = language_to_name(payload)
+    known = _unsplit_language(parse_lyrics(lyrics))
+    payload = await _request_transcript(audio, known)
+    language = None if known else language_to_name(payload)
     if language:
         payload = await _request_transcript(audio, language)
-    transcript = parse_transcript(payload)
+    # The alignment can take a second for a long song.
+    transcript = await asyncio.to_thread(parse_transcript, payload, lyrics)
     target = Path(save_dir) / f"transcript_{int(time.time())}_{secrets.token_hex(4)}.json"
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
