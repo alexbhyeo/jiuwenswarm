@@ -90,6 +90,9 @@ export interface GenerateParams {
     | 'video_bridge';
   prompt: string;
   aspectRatio: string;
+  /** 「自动」画面比例：图生视频 / 视频连视频由服务端读取输入素材（首帧图 /
+   *  片段一）的真实比例，不依赖浏览器量出来的 aspectRatio。 */
+  aspectRatioAuto?: boolean;
   resolution: string;
   durationSeconds?: number;
   generateAudio?: boolean;

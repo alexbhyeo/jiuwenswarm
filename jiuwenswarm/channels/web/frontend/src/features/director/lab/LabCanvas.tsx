@@ -697,6 +697,8 @@ function LabCanvasInner() {
                     : mode,
           prompt,
           aspectRatio: data.aspectRatio,
+          aspectRatioAuto:
+            (data.kind === 'image2video' || data.kind === 'videoBridge') && data.aspectRatioAuto !== false,
           resolution: data.resolution,
           durationSeconds: data.durationSeconds,
         };
@@ -1332,9 +1334,10 @@ function LabCanvasInner() {
         status: 'idle',
         error: null,
         aspectRatio: typeof params.aspect_ratio === 'string' ? params.aspect_ratio : '16:9',
-        // 重建出来的比例就是当初真正用的那一个（可能来自"跟随输入"），
-        // 按手动值恢复，避免连上素材后又被重新量一遍改成别的档位。
-        aspectRatioAuto: false,
+        // 图生视频 / 视频连视频默认「自动」（跟随输入素材的比例），重建出来的
+        // 卡片也一样；其它卡片的比例就是当初真正用的那一个，按手动值恢复，
+        // 避免连上素材后又被重新量一遍改成别的档位。
+        aspectRatioAuto: kind === 'image2video' || kind === 'videoBridge',
         resolution:
           typeof params.resolution === 'string' ? params.resolution : mode === 'video' ? '720p' : '512',
         durationSeconds: typeof params.duration_seconds === 'number' ? params.duration_seconds : 5,

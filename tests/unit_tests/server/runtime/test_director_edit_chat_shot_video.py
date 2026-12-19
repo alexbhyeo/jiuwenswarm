@@ -323,3 +323,57 @@ async def test_shot_video_rejects_an_unknown_first_frame(
 
     assert asset_id is None
     assert "Ad Shot1" in result_text
+
+
+# ---------------------------------------------------------------------------
+# 「自动」画面比例：图生视频跟随首帧图的比例，而不是固定 16:9
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [((1920, 1080), "16:9"), ((768, 1344), "9:16"), ((1024, 1024), "1:1"), ((1600, 1200), "4:3"), ((0, 10), None)],
+)
+def test_nearest_aspect_ratio(size: tuple[int, int], expected: str | None) -> None:
+    assert dm.nearest_aspect_ratio(*size) == expected
+
+
+@pytest.mark.asyncio
+async def test_shot_video_follows_a_portrait_first_frame(
+    monkeypatch: pytest.MonkeyPatch, manager: DirectorManager, tmp_path: Path
+):
+    from PIL import Image
+
+    _configure(monkeypatch)
+    created = await manager.handle_director_projects_create({"name": "竖屏首帧"})
+    project_id = created["project"]["project_id"]
+    frame_path = _add_frame(manager, project_id, "Ad Shot1")
+    Image.new("RGB", (720, 1280), "white").save(frame_path)
+
+    generate = _StubTool([_SAVED.format(path=str(tmp_path / "clip.mp4"))])
+    monkeypatch.setattr(dm, "generate_video", generate)
+    monkeypatch.setattr(dm, "check_video_status", _StubTool([_CHECK_STILL_RUNNING]))
+
+    _, asset_id = await _run(manager, project_id)
+
+    assert generate.calls[0]["kwargs"]["aspect_ratio"] == "9:16"
+    asset = next(a for a in manager._store.get_project(project_id).assets if a.asset_id == asset_id)
+    assert asset.params["aspect_ratio"] == "9:16"
+
+
+@pytest.mark.asyncio
+async def test_shot_video_falls_back_to_16_9_when_the_frame_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch, manager: DirectorManager, tmp_path: Path
+):
+    _configure(monkeypatch)
+    created = await manager.handle_director_projects_create({"name": "读不出尺寸"})
+    project_id = created["project"]["project_id"]
+    _add_frame(manager, project_id, "Ad Shot1")  # "frame-bytes" is not a real image
+
+    generate = _StubTool([_SAVED.format(path=str(tmp_path / "clip.mp4"))])
+    monkeypatch.setattr(dm, "generate_video", generate)
+    monkeypatch.setattr(dm, "check_video_status", _StubTool([_CHECK_STILL_RUNNING]))
+
+    await _run(manager, project_id)
+
+    assert generate.calls[0]["kwargs"]["aspect_ratio"] == "16:9"

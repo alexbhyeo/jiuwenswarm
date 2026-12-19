@@ -313,3 +313,56 @@ async def test_generate_requires_configured_video_slot(
         await _generate(manager, project_id, clip1_asset_id="clip-1", clip2_asset_id="clip-2")
 
     assert excinfo.value.code == "NOT_CONFIGURED"
+
+
+@pytest.mark.asyncio
+async def test_auto_ratio_follows_clip_one_not_the_16_9_default(
+    monkeypatch: pytest.MonkeyPatch, manager: DirectorManager, tmp_path: Path
+):
+    """「自动」= 片段一的真实比例：卡片发来的 aspect_ratio 只是浏览器的默认值，
+    服务端必须按片段一自己量，竖屏片段出竖屏过渡。"""
+    from jiuwenswarm.server.runtime.director.director_clip_compose import MediaInfo
+
+    _configure(monkeypatch)
+    project_id = await _create_project(manager)
+    clip1_path = _add_video_asset(manager, project_id, asset_id="clip-1", name="clip one")
+    _add_video_asset(manager, project_id, asset_id="clip-2", name="clip two")
+    _stub_frame_extractor(monkeypatch)
+    probed: list[str] = []
+
+    async def fake_probe(_exe: str, path: str) -> MediaInfo:
+        probed.append(path)
+        return MediaInfo(size=(768, 1344))
+
+    monkeypatch.setattr(dm, "probe_media", fake_probe)
+    monkeypatch.setattr(dm, "resolve_ffmpeg", lambda: "ffmpeg")
+    video_stub = _stub_video_tool(monkeypatch, _SAVED.format(path=tmp_path / "out.mp4"))
+
+    await _generate(
+        manager, project_id, clip1_asset_id="clip-1", clip2_asset_id="clip-2",
+        aspect_ratio="16:9", aspect_ratio_auto=True,
+    )
+
+    assert probed == [clip1_path]
+    assert video_stub.calls[0]["kwargs"]["aspect_ratio"] == "9:16"
+
+
+@pytest.mark.asyncio
+async def test_manual_ratio_is_kept_when_auto_is_off(
+    monkeypatch: pytest.MonkeyPatch, manager: DirectorManager, tmp_path: Path
+):
+    _configure(monkeypatch)
+    project_id = await _create_project(manager)
+    _add_video_asset(manager, project_id, asset_id="clip-1", name="clip one")
+    _add_video_asset(manager, project_id, asset_id="clip-2", name="clip two")
+    _stub_frame_extractor(monkeypatch)
+
+    async def must_not_probe(*_a: Any) -> Any:
+        raise AssertionError("a manual ratio must not be re-measured")
+
+    monkeypatch.setattr(dm, "probe_media", must_not_probe)
+    video_stub = _stub_video_tool(monkeypatch, _SAVED.format(path=tmp_path / "out.mp4"))
+
+    await _generate(manager, project_id, clip1_asset_id="clip-1", clip2_asset_id="clip-2", aspect_ratio="1:1")
+
+    assert video_stub.calls[0]["kwargs"]["aspect_ratio"] == "1:1"

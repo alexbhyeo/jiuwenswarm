@@ -53,7 +53,10 @@ from jiuwenswarm.agents.harness.common.tools.edit_chat_tools import (
 from jiuwenswarm.server.runtime.director.director_clip_compose import (
     ComposeError,
     compose_timeline,
+    is_image_file,
     parse_tracks as compose_parse_tracks,
+    probe_media,
+    resolve_ffmpeg,
 )
 from jiuwenswarm.server.runtime.director.director_frame_extract import extract_frame
 from jiuwenswarm.server.runtime.director.director_skills import (
@@ -488,6 +491,45 @@ class DirectorRpcError(Exception):
         self.code = code
         self.message = message
         super().__init__(message)
+
+
+# 「自动」画面比例：图生视频 / 视频连视频默认跟随输入素材的比例（与实验室卡片
+# labMediaRatio.nearestAspectRatio 同一套候选与取法）。固定 16:9 时，竖屏首帧
+# 会被服务商按请求比例裁切，成片变成横屏、主体被切掉一半。
+_AUTO_ASPECT_RATIOS = ("16:9", "9:16", "1:1", "4:3")
+_DEFAULT_ASPECT_RATIO = "16:9"
+
+
+def nearest_aspect_ratio(width: int, height: int) -> str | None:
+    """Closest supported ratio to ``width:height`` by log distance; None for bad sizes."""
+    if width <= 0 or height <= 0:
+        return None
+    import math
+
+    actual = math.log(width / height)
+    return min(
+        _AUTO_ASPECT_RATIOS,
+        key=lambda r: abs(math.log(int(r.split(":")[0]) / int(r.split(":")[1])) - actual),
+    )
+
+
+async def _input_aspect_ratio(file_path: str | None) -> str:
+    """The 「自动」ratio for an input image or video; 16:9 when it cannot be read."""
+    if not file_path:
+        return _DEFAULT_ASPECT_RATIO
+    size: tuple[int, int] | None = None
+    try:
+        if is_image_file(file_path):
+            from PIL import Image
+
+            with Image.open(file_path) as img:
+                size = img.size
+        else:
+            size = (await probe_media(resolve_ffmpeg(), file_path)).size
+    except (OSError, ValueError, ComposeError) as exc:
+        logger.info("[director] 无法读取素材尺寸，比例按 16:9: %s (%s)", file_path, exc)
+    ratio = nearest_aspect_ratio(*size) if size else None
+    return ratio or _DEFAULT_ASPECT_RATIO
 
 
 def _parse_generation_result(result_str: str) -> dict[str, Any]:
@@ -975,6 +1017,9 @@ class DirectorManager:
             character_name, prompt = _parse_character_prompt(prompt)
 
         aspect_ratio = str(params.get("aspect_ratio") or "16:9")
+        # 「自动」：图生视频 / 视频连视频按输入素材（首帧图 / 片段一）的真实比例出片，
+        # 由下面各分支在拿到输入路径后改写 aspect_ratio。
+        aspect_ratio_auto = bool(params.get("aspect_ratio_auto"))
         resolution = str(
             params.get("resolution")
             or (
@@ -1004,6 +1049,8 @@ class DirectorManager:
                 cleaned_prompt, ref_paths = self._resolve_at_references(project, prompt, max_refs=2)
                 first_frame_path = ref_paths[0] if len(ref_paths) > 0 else None
                 last_frame_path = ref_paths[1] if len(ref_paths) > 1 else None
+            if aspect_ratio_auto and first_frame_path:
+                aspect_ratio = await _input_aspect_ratio(first_frame_path)
             gen_params: dict[str, Any] = {
                 "aspect_ratio": aspect_ratio,
                 "resolution": resolution,
@@ -1140,6 +1187,8 @@ class DirectorManager:
                 )
             duration_seconds = int(params.get("duration_seconds") or 15)
             generate_audio_flag = bool(params.get("generate_audio") or False)
+            if aspect_ratio_auto:
+                aspect_ratio = await _input_aspect_ratio(clip1_asset_obj.file_path)
             result_str, gen_params = await self._run_video_bridge_flf2v(
                 clip1_asset=clip1_asset_obj,
                 clip2_asset=clip2_asset_obj,
@@ -1730,10 +1779,12 @@ class DirectorManager:
 
         save_dir = str(get_project_assets_dir(project.project_id))
         prompt = description or "Generate a video based on the provided reference image(s)."
+        # 图生视频默认「自动」：跟随首帧图的比例。
+        aspect_ratio = await _input_aspect_ratio(first_frame_path)
         async with self._lock:
             result_str = await generate_video._func(
                 prompt=prompt,
-                aspect_ratio="16:9",
+                aspect_ratio=aspect_ratio,
                 resolution="720p",
                 duration_seconds=duration_seconds,
                 first_frame_path=first_frame_path,
@@ -1772,7 +1823,7 @@ class DirectorManager:
             )
 
         gen_params: dict[str, Any] = {
-            "aspect_ratio": "16:9",
+            "aspect_ratio": aspect_ratio,
             "resolution": "720p",
             "duration_seconds": duration_seconds,
             "generate_audio": generate_audio_flag,
@@ -1859,13 +1910,15 @@ class DirectorManager:
             "Create continuous, natural motion that connects the start and end frames, "
             "matching the source clips' visual style and motion continuity."
         )
+        # 视频连视频默认「自动」：跟随片段一的比例。
+        aspect_ratio = await _input_aspect_ratio(clip1_asset.file_path)
         async with self._lock:
             try:
                 result_str, gen_params = await self._run_video_bridge_flf2v(
                     clip1_asset=clip1_asset,
                     clip2_asset=clip2_asset,
                     prompt=prompt,
-                    aspect_ratio="16:9",
+                    aspect_ratio=aspect_ratio,
                     resolution="720p",
                     duration_seconds=duration_seconds,
                     generate_audio=generate_audio_flag,

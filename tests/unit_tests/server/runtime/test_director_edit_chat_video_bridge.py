@@ -470,3 +470,35 @@ async def test_bridge_fails_loudly_when_the_job_fails(
     assert asset_id is None
     assert "过渡视频生成失败" in result_text
     assert len(check.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_bridge_follows_the_aspect_ratio_of_clip_one(
+    monkeypatch: pytest.MonkeyPatch, manager: DirectorManager, tmp_path: Path
+):
+    """视频连视频默认「自动」：跟随片段一的比例，竖屏片段出竖屏过渡，不再固定 16:9。"""
+    from jiuwenswarm.server.runtime.director.director_clip_compose import MediaInfo
+
+    _configure(monkeypatch)
+    created = await manager.handle_director_projects_create({"name": "竖屏桥接"})
+    project_id = created["project"]["project_id"]
+    clip1_path = _add_shot_video(manager, project_id, asset_id="clip-1", name="Scene1 Shot1-1 Video")
+    _add_shot_video(manager, project_id, asset_id="clip-2", name="Scene1 Shot1-2 Video")
+    _stub_extractor(monkeypatch)
+    probed: list[str] = []
+
+    async def fake_probe(_exe: str, path: str) -> MediaInfo:
+        probed.append(path)
+        return MediaInfo(size=(768, 1344))
+
+    monkeypatch.setattr(dm, "probe_media", fake_probe)
+    monkeypatch.setattr(dm, "resolve_ffmpeg", lambda: "ffmpeg")
+    video_stub = _StubTool([_SAVED.format(path=str(tmp_path / "out.mp4"))])
+    monkeypatch.setattr(dm, "generate_video", video_stub)
+
+    _, asset_id = await _run(manager, project_id)
+
+    assert probed == [clip1_path]
+    assert video_stub.calls[0]["kwargs"]["aspect_ratio"] == "9:16"
+    asset = next(a for a in manager._store.get_project(project_id).assets if a.asset_id == asset_id)
+    assert asset.params["aspect_ratio"] == "9:16"

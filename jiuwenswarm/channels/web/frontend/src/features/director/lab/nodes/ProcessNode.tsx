@@ -306,19 +306,32 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
     data.kind === 'video2video' ||
     data.kind === 'videoBridge';
   const isAspectRatioAuto = canFollowInput && data.aspectRatioAuto !== false;
+  // 图生视频 / 视频连视频的「自动」由服务端按首帧图 / 片段一的真实比例生成，
+  // 所以卡片上只显示真正量出来的比例：还没连输入、或者还没量出来时只写「自动」，
+  // 不能摆一个默认的 16:9 让人以为会按 16:9 出片。
+  const autoFollowsServer = data.kind === 'image2video' || data.kind === 'videoBridge';
+  const [measuredRatio, setMeasuredRatio] = useState<string | null>(null);
 
   useEffect(() => {
+    setMeasuredRatio(null);
     if (!measuredInputUrl) return;
     let cancelled = false;
     const measure = measuresVideo ? measureVideoAspectRatio : measureImageAspectRatio;
     void measure(measuredInputUrl).then((ratio) => {
-      if (cancelled || !ratio || ratio === data.aspectRatio) return;
-      actions.patchProcessNode(id, { aspectRatio: ratio });
+      if (cancelled || !ratio) return;
+      setMeasuredRatio(ratio);
+      if (ratio !== data.aspectRatio) actions.patchProcessNode(id, { aspectRatio: ratio });
     });
     return () => {
       cancelled = true;
     };
   }, [actions, data.aspectRatio, id, measuredInputUrl, measuresVideo]);
+  const ratioLabel =
+    isAspectRatioAuto && autoFollowsServer
+      ? measuredRatio
+        ? `${t('director.lab.aspectRatioAutoLabel')} · ${measuredRatio}`
+        : t('director.lab.aspectRatioAutoLabel')
+      : `${isAspectRatioAuto ? `${t('director.lab.aspectRatioAutoLabel')} · ` : ''}${data.aspectRatio}`;
   // "放大"按钮调浏览器 Fullscreen API 时要拿到这张 <img> 本身——同
   // DirectorRail.tsx 的 EnlargeableImage，只是那边是独立的参考卡片，
   // 这里是合并卡片"已生成"态里嵌的那张图。
@@ -642,7 +655,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
           <span className="lab-node-param-value">
             {isAudio
               ? voice
-              : `${isAspectRatioAuto ? `${t('director.lab.aspectRatioAutoLabel')} · ` : ''}${data.aspectRatio} · ${data.resolution}${
+              : `${ratioLabel} · ${data.resolution}${
                   mode === 'video' ? ` · ${data.durationSeconds}s` : ''
                 }${hasAudioOption ? ` · ${audioOutputLabel}` : ''}`}
             {outputCount > 1 ? ` · ×${outputCount}` : ''}

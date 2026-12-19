@@ -151,6 +151,7 @@ export function directorGenerate(params: GenerateParams): Promise<GenerateResult
     mode: params.mode,
     prompt: params.prompt,
     aspect_ratio: params.aspectRatio,
+    aspect_ratio_auto: params.aspectRatioAuto,
     resolution: params.resolution,
     duration_seconds: params.durationSeconds,
     generate_audio: params.generateAudio,
