@@ -253,7 +253,7 @@ class VideoRequest:
     # Multimodal references (reference-to-video) as already-resolved data URIs:
     # video_gen_tools validates/embeds them, backends only place them in their
     # own request body shape. ``reference_audio_data_uri`` has no generic/multi-
-    # backend equivalent (audio-reference is a ModelArk-only capability), so it
+    # backend equivalent (MiniMax and ModelArk accept an audio reference), so it
     # stays its own field rather than folding into ``reference_image_uris``.
     reference_image_data_uri: str | None = None
     reference_audio_data_uri: str | None = None
@@ -760,33 +760,34 @@ async def _minimax_submit_video(target: GenerationTarget, request: VideoRequest,
     api_key, api_base, model = target.api_key, target.api_base, target.model
     prompt, aspect_ratio, resolution = request.prompt, request.aspect_ratio, request.resolution
     duration_seconds = request.duration_seconds
-    # MiniMax-H3 has no audio-reference support at all (unlike ModelArk Seedance
-    # 2.0+). Say so plainly instead of silently dropping the input and returning
-    # a video that ignored it.
-    if request.reference_audio_data_uri:
-        return (
-            "[ERROR]: MiniMax video generation does not support reference audio "
-            "inputs; use a BytePlus Seedance 2.0+ model for reference-to-video."
-        )
+    audio = request.reference_audio_data_uri
     frame, refs = _video_references(request)
     if request.reference_image_data_uri and request.reference_image_data_uri not in refs:
-        refs = [*refs, request.reference_image_data_uri]
+        refs = [request.reference_image_data_uri, *refs]
+    if audio and frame:
+        # Reference audio only exists in reference-to-video, which excludes a
+        # literal first frame; the frame becomes a reference still.
+        refs, frame = [frame, *refs], None
     last_frame = request.last_frame_data_uri
     # 首尾帧（FLF2V）不能跟参考图混用——MiniMax 的首尾帧请求只认 content 里
     # 的 first_frame/last_frame 两张，混进 reference_image 对端会按普通参考图
     # 请求处理，等于尾帧被悄悄忽略（正是视频连视频"结尾对不上下一段素材"这个
     # bug 的根因之一）。显式报错，不悄悄退化。
-    if last_frame and refs:
+    if last_frame and (refs or audio):
         return (
             "[ERROR]: MiniMax first/last-frame video generation cannot be combined with "
-            "reference images in the same request; drop reference_image_path(s) or last_frame_path."
+            "reference images or audio in the same request; drop the references or last_frame_path."
         )
     content = _video_content(prompt[:_MINIMAX_VIDEO_PROMPT_LIMIT], frame, refs, last_frame)
+    if audio:
+        content.append({"type": "audio_url", "audio_url": {"url": audio}, "role": "reference_audio"})
     body = {
         "model": model,
         "content": content,
         "resolution": _minimax_video_resolution(resolution, model),
         "duration": int(duration_seconds),
+        # The provider defaults to true, so a silent clip has to be asked for.
+        "generate_audio": bool(request.generate_audio),
         # 首尾帧（FLF2V）模式下画面几何必须跟着两张帧走，不然服务商按 ratio
         # 重新构图，尾帧再怎么精确匹配也会被二次裁切/拉伸，跟下一段素材的
         # 真实首帧对不上——这是文档明确要求的（FL2V 模式 ratio 必须

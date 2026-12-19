@@ -296,11 +296,11 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   const measuredInputUrl = useMemo(() => {
     if (data.aspectRatioAuto === false) return null;
     if (data.kind === 'image2video') return inputAssetUrl(image1) ?? inputAssetUrl(image2);
-    if (data.kind === 'imageAudio2video') return inputAssetUrl(image1);
+    if (data.kind === 'imageAudio2video') return inputAssetUrl(images[0] ?? null);
     if (data.kind === 'video2video') return inputAssetUrl(video1);
     if (data.kind === 'videoBridge') return inputAssetUrl(video1);
     return null;
-  }, [data.aspectRatioAuto, data.kind, image1, image2, video1]);
+  }, [data.aspectRatioAuto, data.kind, image1, image2, images, video1]);
   const measuresVideo = data.kind === 'video2video' || data.kind === 'videoBridge';
   // 只有"输入本身能定比例"的卡片才给「自动」药丸：文生视频/文生图没有输入
   // 素材可跟随，摆一颗点了什么也不会变的药丸只会误导。

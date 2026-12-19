@@ -552,6 +552,33 @@ async def test_minimax_and_modelark_video_send_reference_images(monkeypatch, tmp
 
 
 @pytest.mark.asyncio
+async def test_minimax_video_lip_syncs_to_reference_audio(monkeypatch, tmp_path):
+    """Audio belongs to reference-to-video, which excludes a literal first frame."""
+    seen = _patch_client(monkeypatch, _mm_video_handler(["succeeded"]))
+    target = gt.GenerationTarget("minimax", "k", _MM_GLOBAL, "MiniMax-H3")
+    audio = "data:audio/wav;base64,QQ=="
+    request = _ref_request(reference_audio_data_uri=audio, first_frame_data_uri="data:image/png;base64,Rg==")
+    await gt.submit_video(target, request, str(tmp_path))
+    body = _body(seen[0])
+    assert [part.get("role") for part in body["content"]] == [None, *["reference_image"] * 3, "reference_audio"]
+    assert body["content"][-1]["audio_url"] == {"url": audio}
+
+    seen.clear()
+    request = _ref_request(reference_image_uris=(), reference_audio_data_uri=audio, last_frame_data_uri=_REF_A)
+    result = await gt.submit_video(target, request, str(tmp_path))
+    assert result.startswith("[ERROR]: MiniMax first/last-frame") and not seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_sound", [True, False])
+async def test_minimax_video_is_silent_only_when_asked(monkeypatch, tmp_path, with_sound):
+    seen = _patch_client(monkeypatch, _mm_video_handler(["succeeded"]))
+    target = gt.GenerationTarget("minimax", "k", _MM_GLOBAL, "MiniMax-H3")
+    await gt.submit_video(target, _ref_request(generate_audio=with_sound), str(tmp_path))
+    assert _body(seen[0])["generate_audio"] is with_sound
+
+
+@pytest.mark.asyncio
 async def test_extra_video_options_are_vllm_omni_only():
     target = gt.GenerationTarget("minimax", "k", _MM_GLOBAL, "MiniMax-H3")
     result = await gt.submit_video(target, _ref_request(extra={"seed": 1}), None)

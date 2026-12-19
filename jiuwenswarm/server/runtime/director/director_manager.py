@@ -99,6 +99,8 @@ logger = logging.getLogger(__name__)
 # （那种是把图当首/尾帧），也不是"video 加一个可选输入"——连线语义不同，所以
 # 走线上单独一个模式名，与 video2audio 的待遇一致。
 _MODE_IMAGE_AUDIO2VIDEO = "image_audio2video"
+# Reference stills one video request may carry (MiniMax-H3 and Seedance 2 limit).
+_MAX_VIDEO_REFERENCE_IMAGES = 9
 
 # 视频生视频 = 一次 reference-to-video 调用，参考的是**源片本身**：模型按提示词
 # 重绘画面，保留源片的主体与运动。与图音生视频一样有自己独立的连线语义（源片
@@ -1219,20 +1221,22 @@ class DirectorManager:
             # "纯图生视频" 处理并丢弃 input_references，那样参考音频就白连了。
             if not (video_gen_enabled() and video_gen_configured()):
                 raise DirectorRpcError("NOT_CONFIGURED", "视频生成未配置，请先在设置中配置「视频处理」")
-            reference_image_path = next(
-                (
-                    asset.file_path
-                    for asset_id in reference_asset_ids
-                    for asset in project.assets
-                    if asset.asset_id == asset_id
-                    and asset.type in ("image", "character")
-                    and asset.status == "ready"
-                    and asset.file_path
-                ),
-                None,
-            )
-            if not reference_image_path:
+            reference_image_paths = [
+                asset.file_path
+                for asset_id in reference_asset_ids
+                for asset in project.assets
+                if asset.asset_id == asset_id
+                and asset.type in ("image", "character")
+                and asset.status == "ready"
+                and asset.file_path
+            ]
+            if not reference_image_paths:
                 raise DirectorRpcError("INVALID_PARAMS", "图音生视频需要先连接一个已就绪的参考图片")
+            if len(reference_image_paths) > _MAX_VIDEO_REFERENCE_IMAGES:
+                raise DirectorRpcError(
+                    "INVALID_PARAMS", f"图音生视频最多连接 {_MAX_VIDEO_REFERENCE_IMAGES} 张参考图片"
+                )
+            reference_image_path = reference_image_paths[0]
             # 参考音频有两条来路：连一路音频素材，或者直接在卡片上填公网
             # HTTPS 直链（有些音频本来就在对象存储里，没必要先上传成素材再
             # 连线）。填了链接就以链接为准——卡片上也会显示当前用的是哪一路。
@@ -1299,6 +1303,7 @@ class DirectorManager:
                 "duration_seconds": duration_seconds,
                 "generate_audio": generate_audio_flag,
                 "reference_image_path": reference_image_path,
+                "reference_image_paths": reference_image_paths,
                 "input_audio_asset_id": audio_asset.asset_id if audio_asset else None,
                 "input_audio_path": reference_audio_path,
             }
@@ -1309,6 +1314,9 @@ class DirectorManager:
                 resolution=resolution,
                 duration_seconds=duration_seconds,
                 reference_image_path=reference_image_path,
+                # Only native backends take several stills, so a single one keeps
+                # using the field every backend understands.
+                reference_image_paths=reference_image_paths[1:] or None,
                 reference_audio_path=reference_audio_path,
                 # 参考音频既是口型同步的依据，也要出现在成片音轨里；不要求
                 # 音频输出时服务商返回的是一段无声视频（实测 Seedance 2.0

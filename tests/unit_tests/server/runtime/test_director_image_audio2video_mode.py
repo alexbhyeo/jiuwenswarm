@@ -579,3 +579,33 @@ async def test_cloud_storage_upload_is_skipped_when_an_audio_url_is_given_direct
 
     assert cloud_stub.calls == []
     assert stub.calls[0]["kwargs"]["reference_audio_path"] == url
+
+
+async def test_several_reference_images_lock_the_performer(
+    manager: DirectorManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(monkeypatch)
+    video = _stub_video_tool(monkeypatch, _SAVED.format(path="/tmp/out.mp4"))
+    project_id = await _create_project(manager)
+    _add_asset(manager, project_id, asset_id="song", asset_type="audio", suffix=".wav")
+    for index in range(10):
+        _add_asset(manager, project_id, asset_id=f"ref-{index}", asset_type="image", suffix=".png")
+
+    result = await _generate(
+        manager, project_id, reference_asset_ids=["ref-0", "ref-1", "ref-2"], input_audio_asset_id="song"
+    )
+
+    paths = _asset_of(result)["params"]["reference_image_paths"]
+    assert len(paths) == 3
+    kwargs = video.calls[0]["kwargs"]
+    assert [kwargs["reference_image_path"], *kwargs["reference_image_paths"]] == paths
+
+    with pytest.raises(DirectorRpcError) as error:
+        await _generate(
+            manager,
+            project_id,
+            reference_asset_ids=[f"ref-{index}" for index in range(10)],
+            input_audio_asset_id="song",
+        )
+    assert error.value.code == "INVALID_PARAMS"
+    assert len(video.calls) == 1

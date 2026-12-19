@@ -720,7 +720,7 @@ function LabCanvasInner() {
           // 图音生视频：参考图 + 参考音频都是"多模态参考"，后端一次
           // reference-to-video 调用完成，参考图不进首帧槽位（同时带
           // frame_images 与 input_references 时服务商会丢弃后者）。
-          if (resolved.image1?.assetId) params.referenceAssetIds = [resolved.image1.assetId];
+          params.referenceAssetIds = resolved.images.map((img) => img.assetId).filter((v): v is string => !!v);
           // 参考音频优先用卡片上填的链接（与卡片上"参考音频"行的显示一致），
           // 没填链接才回落到端口连进来的音频素材。
           const audioUrl = (data.audioUrl ?? '').trim();

@@ -128,6 +128,8 @@ export const PROCESS_KIND_MAX_VIDEOS: Record<ProcessKind, number> = {
  *  语义不同的独立槽位，没有"多张首帧"的概念，仍然各自只接一条线。 */
 export const PROCESS_KIND_MULTI_REF: Partial<Record<ProcessKind, boolean>> = {
   imageRef: true,
+  // 图音生视频: scene, face and outfit stills together lock the performer.
+  imageAudio2video: true,
 };
 
 /** 视频连视频（videoBridge）卡片落到画布时预填进「文字提示」弹窗的内容。
