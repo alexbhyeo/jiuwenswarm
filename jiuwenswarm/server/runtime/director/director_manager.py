@@ -59,6 +59,12 @@ from jiuwenswarm.server.runtime.director.director_clip_compose import (
     resolve_ffmpeg,
 )
 from jiuwenswarm.server.runtime.director.director_frame_extract import extract_frame
+from jiuwenswarm.server.runtime.director.director_transcribe import (
+    TranscribeError,
+    transcribe_audio,
+    transcribe_configured,
+    transcribe_enabled,
+)
 from jiuwenswarm.server.runtime.director.director_skills import (
     get_assistant_skill_config,
     load_assistant_skill,
@@ -106,6 +112,11 @@ _MODE_VIDEO2VIDEO = "video2video"
 # 连线语义（两路视频端口）与 image2video 不同，走线上单独一个模式名。
 _MODE_VIDEO_BRIDGE = "video_bridge"
 
+# Audio to lyrics: a speech-to-text call that yields a timestamped transcript
+# (JSON), not media. It is the input of the later song-MV step.
+_MODE_AUDIO2TRANSCRIPT = "audio2transcript"
+_ASSET_TYPE_TRANSCRIPT = "transcript"
+
 _SUPPORTED_MODES = (
     "video",
     "image",
@@ -115,6 +126,7 @@ _SUPPORTED_MODES = (
     _MODE_IMAGE_AUDIO2VIDEO,
     _MODE_VIDEO2VIDEO,
     _MODE_VIDEO_BRIDGE,
+    _MODE_AUDIO2TRANSCRIPT,
 )
 
 # 两种"任务还在跑"的文案都要能取回 job_id：generate_video 自己在预算内没等到
@@ -1388,6 +1400,36 @@ class DirectorManager:
             result_str = await generate_audio._func(
                 text=script, voice=voice, style=style, save_dir=save_dir
             )
+        elif mode == _MODE_AUDIO2TRANSCRIPT:
+            if not (transcribe_enabled() and transcribe_configured()):
+                raise DirectorRpcError("TRANSCRIBE_NOT_CONFIGURED", "audio transcription is not configured")
+            source_audio = next(
+                (
+                    a
+                    for a in project.assets
+                    if a.asset_id == input_audio_asset_id
+                    and a.type == "audio"
+                    and a.status == "ready"
+                    and a.file_path
+                ),
+                None,
+            )
+            if source_audio is None:
+                raise DirectorRpcError("TRANSCRIBE_NO_INPUT", "connect a ready audio asset first")
+            try:
+                transcript_path, transcript = await transcribe_audio(source_audio.file_path, save_dir)
+            except TranscribeError as exc:
+                raise DirectorRpcError(exc.code, exc.message) from exc
+            # input_audio_path lets the MV step pair the lyrics with their song.
+            gen_params = {
+                "input_audio_asset_id": source_audio.asset_id,
+                "input_audio_path": source_audio.file_path,
+                "language": transcript["language"],
+                "duration": transcript["duration"],
+            }
+            cleaned_prompt = transcript["text"]
+            character_name = f"{source_audio.name or Path(source_audio.file_path).stem}_transcript"
+            result_str = f"Saved to: {transcript_path}"
         else:
             if not (visual_gen_enabled() and visual_gen_configured()):
                 raise DirectorRpcError("NOT_CONFIGURED", "图片生成未配置，请先在设置中配置「图片处理」")
@@ -1438,6 +1480,8 @@ class DirectorManager:
         elif mode == _MODE_VIDEO_BRIDGE:
             # 视频连视频的产物同样是视频——两段源片是输入，桥接片才是产物。
             asset_type = "video"
+        elif mode == _MODE_AUDIO2TRANSCRIPT:
+            asset_type = _ASSET_TYPE_TRANSCRIPT
         else:
             asset_type = mode
         asset = DirectorAsset(

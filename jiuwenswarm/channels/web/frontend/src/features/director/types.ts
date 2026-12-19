@@ -1,7 +1,7 @@
 // 导演模式（Director Mode）前端类型定义。
 // 与后端 director_store.py 的 DirectorAsset / DirectorProject 结构对应。
 
-export type DirectorAssetType = 'video' | 'image' | 'audio' | 'character';
+export type DirectorAssetType = 'video' | 'image' | 'audio' | 'character' | 'transcript';
 export type DirectorAssetStatus = 'ready' | 'pending' | 'failed';
 
 export interface DirectorAsset {
@@ -87,7 +87,8 @@ export interface GenerateParams {
     | 'video2audio'
     | 'image_audio2video'
     | 'video2video'
-    | 'video_bridge';
+    | 'video_bridge'
+    | 'audio2transcript';
   prompt: string;
   aspectRatio: string;
   /** 「自动」画面比例：图生视频 / 视频连视频由服务端读取输入素材（首帧图 /

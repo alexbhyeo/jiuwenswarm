@@ -1,6 +1,12 @@
 import { settingsNavigationIcons } from '../../../../assets/settings';
 import type { SettingsModuleDefinition } from '../../registry/types';
-import { AgentSearchSettings, AudioGenSettings, EditChatSettings, TripoSettings } from './AgentSettings';
+import {
+  AgentSearchSettings,
+  AudioGenSettings,
+  EditChatSettings,
+  TranscribeSettings,
+  TripoSettings,
+} from './AgentSettings';
 import { multimodalToolItems, MultimodalSettingsFeedback } from './MultimodalToolSettings';
 import { ExternalCliSettingsItem } from './ExternalCliAgentsSettings';
 
@@ -44,6 +50,7 @@ export const agentModule: SettingsModuleDefinition = {
         ...multimodalToolItems('visual_gen'),
         // Director / Game Mode slots: text-to-speech, the 剪辑 chat model, and Tripo3D.
         { id: 'audio-gen-settings', component: 'custom', render: AudioGenSettings },
+        { id: 'transcribe-settings', component: 'custom', render: TranscribeSettings },
         { id: 'edit-chat-settings', component: 'custom', render: EditChatSettings },
         { id: 'tripo-settings', component: 'custom', render: TripoSettings },
       ],

@@ -24,6 +24,7 @@ import { measureImageAspectRatio, measureVideoAspectRatio, SUPPORTED_ASPECT_RATI
 import { NodeNameLabel } from './NodeNameLabel';
 import { PromptTextarea } from './PromptTextarea';
 import { renderWithImageChips } from './promptChips';
+import { TranscriptView } from './TranscriptView';
 
 const ASPECT_RATIO_OPTIONS = [...SUPPORTED_ASPECT_RATIOS];
 const IMAGE_RESOLUTION_OPTIONS = ['512', '768', '1024'];
@@ -263,12 +264,15 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   // 「文字提示」弹窗（见 LabCanvas.handleAddProcessNode 的 data.prompt），
   // 正常情况下这条校验不会被卡到；用户清空提示词后才会。
   const requiresPrompt = data.kind === 'video2video' || isVideoBridge;
+  // 音频转歌词 takes one audio asset and nothing else: no prompt, no URL, no
+  // generation parameters. The model has no use for them.
+  const isTranscript = mode === 'transcript';
   const canGenerate =
     data.status !== 'generating' &&
     (!requiresImage || hasAnyImage) &&
     (!requiresVideo ||
       (isVideoBridge ? !!video1 && !!video2 : !!video1 || (hasVideoUrlOption && hasVideoUrl))) &&
-    (!requiresAudio || audioConnected || hasAudioUrl) &&
+    (!requiresAudio || (isTranscript ? !!audio1?.assetId : audioConnected || hasAudioUrl)) &&
     (!requiresPrompt || text.trim().length > 0) &&
     (text.trim().length > 0 || hasAnyImage || !!video1 || !!video2 || audioConnected || hasAudioUrl);
 
@@ -390,6 +394,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   // 才有意义——文生视频/图生视频没有参考音频，给一个填了也没人读的输入框只会
   // 误导用户。所以它单独判据，跟上面的声音选项不是一回事。
   const hasAudioUrlOption = maxAudios >= 1;
+  const audioPortLabel = t(isTranscript ? 'director.lab.sourceAudio' : 'director.lab.inputAudio');
   const audioOutput = data.generateAudio !== false;
   const audioOutputLabel = t(audioOutput ? 'director.lab.audioOn' : 'director.lab.audioOff');
   // 文生视频/图生视频没有参考音频，"有声音"的含义是让生成模型自己配一条音轨；
@@ -544,6 +549,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
       </div>
 
       <div className={`lab-node-ports${detailVisible ? '' : ' lab-node-ports--compact'}`}>
+        {!isTranscript && (
         <div
           className="lab-node-input-row lab-node-input-row--clickable nodrag"
           role="button"
@@ -567,6 +573,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
             </span>
           )}
         </div>
+        )}
 
         {maxImages >= 1 && (
           <div className="lab-node-input-row">
@@ -612,9 +619,9 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
         )}
         {maxAudios >= 1 && (
           <div className="lab-node-input-row">
-            <Handle type="target" position={Position.Left} id="audio1" className={portClass('audio1')} title={t('director.lab.inputAudio')} />
+            <Handle type="target" position={Position.Left} id="audio1" className={portClass('audio1')} title={audioPortLabel} />
             <span className="lab-node-input-dot" />
-            {t('director.lab.inputAudio')}
+            {audioPortLabel}
             {hasAudioUrl ? (
               <span className="lab-node-input-filled" title={audioUrl}>
                 {t('director.lab.audioFromUrl')}
@@ -626,7 +633,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
         )}
       </div>
 
-      {detailVisible && (
+      {detailVisible && !isTranscript && (
       <div className="lab-node-params" ref={paramsRef}>
         <div className="lab-node-param-row">
           <span>{t('director.lab.model')}</span>
@@ -863,6 +870,12 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
       {data.status === 'error' && data.error && <div className="lab-node-error">{data.error}</div>}
       {isGenerated && activeEntry && (
         <div className="lab-node-process-output">
+          {mode === 'transcript' ? (
+            <TranscriptView
+              src={rawFileUrl(activeEntry.filePath)}
+              name={activeEntry.name || t(`director.lab.process.${data.kind}`)}
+            />
+          ) : (
           <div className={`lab-node-media${mode === 'video' ? ' lab-node-media--video' : mode === 'audio' ? ' lab-node-media--audio' : ''}`}>
             <MediaFrame ref={mediaImgRef} mode={mode} filePath={activeEntry.filePath} name={activeEntry.name} className={mode === 'image' ? 'nodrag' : undefined} />
             {/* 放大/下载只对图片有意义（视频靠原生播放器控件自带的全屏/下载），
@@ -891,6 +904,7 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
             )}
             {swapControl}
           </div>
+          )}
           {/* 只要已经生成过就显示这条 ‹ N/M ›——只有一份产物时也照样显示
               "1/1"（左右按钮都是禁用态）。原来 >1 才渲染，导致同一列里
               "只有一份结果的卡片"和"有多份结果的卡片"高度不一样、下半部分

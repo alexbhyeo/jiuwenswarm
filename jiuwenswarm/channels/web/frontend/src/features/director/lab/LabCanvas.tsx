@@ -29,6 +29,7 @@ import { DEFAULT_AUDIO_VOICE } from '../audioVoices';
 import { DEFAULT_AUDIO_STYLE } from '../audioStyles';
 import { pickSwitchTargets } from './rebuildSwitch';
 import { swappedEntryName } from './swapAssets';
+import { transcribeErrorKey } from './transcript';
 import { getShowCardDetail, setShowCardDetail, stripDetailOverrides, useShowCardDetail } from './cardDetailPrefs';
 import { resolveDepths } from './rebuildLayout';
 import type { GenerationEntry, ImageNodeData, ProcessKind, ProcessMode, ProcessNodeData } from './labTypes';
@@ -62,7 +63,7 @@ const VIDEO_PROCESS_KINDS: ProcessKind[] = [
   'video2video',
   'videoBridge',
 ];
-const AUDIO_PROCESS_KINDS: ProcessKind[] = ['text2audio', 'video2audio'];
+const AUDIO_PROCESS_KINDS: ProcessKind[] = ['text2audio', 'video2audio', 'audio2transcript'];
 
 /** 是不是一条能被服务商直接抓取的远端地址（相对于本地文件路径、data: URI）。
  *  生成接口只收 HTTPS 的参考地址，本地文件送不进去，所以重构流程图时要用它
@@ -694,7 +695,9 @@ function LabCanvasInner() {
                   ? 'video2video'
                   : data.kind === 'videoBridge'
                     ? 'video_bridge'
-                    : mode,
+                    : mode === 'transcript'
+                      ? 'audio2transcript'
+                      : mode,
           prompt,
           aspectRatio: data.aspectRatio,
           aspectRatioAuto:
@@ -702,7 +705,9 @@ function LabCanvasInner() {
           resolution: data.resolution,
           durationSeconds: data.durationSeconds,
         };
-        if (mode === 'audio') {
+        if (mode === 'transcript') {
+          if (resolved.audio1?.assetId) params.inputAudioAssetId = resolved.audio1.assetId;
+        } else if (mode === 'audio') {
           // 文生音频只吃文本 + 音色 + 风格；视频生音频（连了 video1）在后端会
           // 先用视频理解写解说文案再配音，这里只要把输入视频、音色和风格带上。
           params.voice = data.voice || DEFAULT_AUDIO_VOICE;
@@ -775,11 +780,12 @@ function LabCanvasInner() {
           return 'ok';
         }
         const message = e instanceof Error ? e.message : String(e);
-        setProcessNodeState(nodeId, { status: 'error', error: message });
+        const errorKey = e instanceof DirectorApiError ? transcribeErrorKey(e.code) : null;
+        setProcessNodeState(nodeId, { status: 'error', error: errorKey ? t(errorKey, { detail: message }) : message });
         return 'failed';
       }
     },
-    [applyGenerateResult, pollOutputNode, recoverFromGenerateTimeout, setProcessNodeState]
+    [applyGenerateResult, pollOutputNode, recoverFromGenerateTimeout, setProcessNodeState, t]
   );
 
   const handleGenerate = useCallback(

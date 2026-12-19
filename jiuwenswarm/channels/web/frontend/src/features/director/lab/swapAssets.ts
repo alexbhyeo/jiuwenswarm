@@ -6,7 +6,7 @@
  * 却按图片渲染（或者反过来），而且下游端口拿到的 assetId 类型也对不上。
  */
 
-export type SwappableMode = 'image' | 'video' | 'audio';
+export type SwappableMode = 'image' | 'video' | 'audio' | 'transcript';
 
 export interface SwappableAssetLike {
   asset_id: string;
@@ -24,6 +24,7 @@ export function filterSwappableAssets<T extends SwappableAssetLike>(
   const wanted = (a: T): boolean => {
     if (mode === 'video') return a.type === 'video';
     if (mode === 'audio') return a.type === 'audio';
+    if (mode === 'transcript') return a.type === 'transcript';
     return a.type === 'image' || a.type === 'character';
   };
   return assets

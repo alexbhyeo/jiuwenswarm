@@ -39,7 +39,7 @@ _STATE_VERSION = 1
 @dataclass
 class DirectorAsset:
     asset_id: str
-    type: str  # "video" | "image" | "audio" | "character"
+    type: str  # "video" | "image" | "audio" | "character" | "transcript"
     status: str  # "ready" | "pending" | "failed"
     prompt: str
     params: dict[str, Any] = field(default_factory=dict)

@@ -564,6 +564,21 @@
       "inputVideo": "输入视频",
       "clipOne": "片段一",
       "clipTwo": "片段二",
+      "sourceAudio": "音频",
+      "transcriptLoading": "正在读取歌词…",
+      "transcriptLoadFailed": "歌词文件读取失败",
+      "transcriptDownloadSrt": "下载 SRT",
+      "transcriptDownloadJson": "下载 JSON",
+      "transcribeError": {
+        "TRANSCRIBE_NOT_CONFIGURED": "语音转写未配置，请先在「设置 · 智能体 · 语音转写」中填写并开启。",
+        "TRANSCRIBE_NO_INPUT": "请先连接一段已就绪的音频素材。",
+        "TRANSCRIBE_AUTH": "语音转写的 API 密钥无效或无权限，请在设置中更换。（{{detail}}）",
+        "TRANSCRIBE_BAD_AUDIO": "无法读取这段音频，文件可能已损坏或格式不受支持。",
+        "TRANSCRIBE_TOO_LONG": "音频太长，请截短后再试。",
+        "TRANSCRIBE_NO_SPEECH": "没有识别到人声或歌词。",
+        "TRANSCRIBE_NO_TIMESTAMPS": "当前模型没有返回时间戳，请换用支持时间戳的转写模型。",
+        "TRANSCRIBE_FAILED": "语音转写失败：{{detail}}"
+      },
       "inputAudio": "参考音频",
       "audioFromUrl": "链接",
       "videoFromUrl": "链接",
@@ -588,7 +603,8 @@
         "video2audio": "视频生音频",
         "imageAudio2video": "图音生视频",
         "video2video": "视频生视频",
-        "videoBridge": "视频连视频"
+        "videoBridge": "视频连视频",
+        "audio2transcript": "音频转歌词"
       },
       "audioOutputFromRefHint": "成片是否带上连进来的参考音频；关掉就只保留画面。",
       "audioOutputFromSourceHint": "成片是否带音轨：源片本身有声音就保留它，源片本身没有声音则由生成模型配一条。关掉就只保留画面。",
@@ -1851,6 +1867,7 @@
       "videoGenConfigTitle": "配置视频生成模型",
       "visualGenConfigTitle": "配置图像生成模型",
       "audioGenConfigTitle": "配置语音生成模型",
+      "transcribeConfigTitle": "配置语音转写模型",
       "editChatConfigTitle": "配置剪辑对话模型",
       "tripoConfigTitle": "配置 3D 分解凭据",
       "tripoConfigured": "已配置",
@@ -2232,6 +2249,22 @@
       "audio_gen_enabled": {
         "title": "语音生成",
         "description": "启用语音合成工具（文生语音）；关闭后仍保留已保存的模型配置。"
+      },
+      "transcribe_api_base": {
+        "title": "API 地址",
+        "placeholder": "例如 https://openrouter.ai/api/v1"
+      },
+      "transcribe_api_key": {
+        "title": "API 密钥",
+        "placeholder": "例如 sk-..."
+      },
+      "transcribe_model": {
+        "title": "模型名称",
+        "placeholder": "例如 cohere/transcribe-2"
+      },
+      "transcribe_enabled": {
+        "title": "语音转写",
+        "description": "启用带时间戳的语音转写（导演模式「音频转歌词」卡片）；关闭后仍保留已保存的模型配置。"
       },
       "edit_chat_provider": {
         "title": "模型提供商"

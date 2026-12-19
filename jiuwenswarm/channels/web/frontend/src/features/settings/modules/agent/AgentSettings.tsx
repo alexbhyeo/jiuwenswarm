@@ -28,11 +28,12 @@ const editChatFields = [
   'edit_chat_api_key',
   'edit_chat_model',
 ] as const;
-const audioGenFields = [
-  'audio_gen_api_base',
-  'audio_gen_api_key',
-  'audio_gen_model',
-] as const;
+// Slots with one fixed request shape: only an API base, key and model.
+const audioSlotTitleKeys = {
+  audio_gen: 'settingsPanel.agent.audioGenConfigTitle',
+  transcribe: 'settingsPanel.agent.transcribeConfigTitle',
+} as const;
+type AudioSlot = keyof typeof audioSlotTitleKeys;
 // 3D 分解（游戏工坊 · 实验室）：只有固定的 REST 接口，没有模型/供应商/协议
 // 可选，字段比其它生成槽位少。
 const tripoFields = ['tripo_api_base', 'tripo_api_key'] as const;
@@ -356,7 +357,15 @@ function GenerationSlotSettings({ slot, disabled }: SettingsCustomItemProps & { 
   );
 }
 
-export function AudioGenSettings({ disabled }: SettingsCustomItemProps) {
+export function AudioGenSettings(props: SettingsCustomItemProps) {
+  return <AudioSlotSettings {...props} slot="audio_gen" />;
+}
+
+export function TranscribeSettings(props: SettingsCustomItemProps) {
+  return <AudioSlotSettings {...props} slot="transcribe" />;
+}
+
+function AudioSlotSettings({ slot, disabled }: SettingsCustomItemProps & { slot: AudioSlot }) {
   const { t } = useTranslation();
   const { isConnected } = useSettingsServices();
   const { values, savingKeys, save } = useSettingsSource();
@@ -364,12 +373,15 @@ export function AudioGenSettings({ disabled }: SettingsCustomItemProps) {
   const [deleteTarget, setDeleteTarget] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const fields = [`${slot}_api_base`, `${slot}_api_key`, `${slot}_model`];
+  const enabledField = `${slot}_enabled`;
+  const titleKey = `settingsPanel.fields.${enabledField}.title`;
   const saveConfig: SaveConfig = (updates, operation) => save(updates, operation);
 
-  const configured = audioGenFields.every((name) => String(values[name] ?? '').trim());
-  const enabled = configured && parseConfigBoolean(values.audio_gen_enabled);
-  const busy = [...audioGenFields, 'audio_gen_enabled'].some((field) => savingKeys.has(field));
-  const name = t('settingsPanel.fields.audio_gen_enabled.title');
+  const configured = fields.every((name) => String(values[name] ?? '').trim());
+  const enabled = configured && parseConfigBoolean(values[enabledField]);
+  const busy = [...fields, enabledField].some((field) => savingKeys.has(field));
+  const name = t(titleKey);
 
   const toggle = async (nextEnabled: boolean) => {
     if (nextEnabled && !configured) {
@@ -377,21 +389,21 @@ export function AudioGenSettings({ disabled }: SettingsCustomItemProps) {
       return;
     }
     try {
-      await saveConfig({ audio_gen_enabled: toConfigBoolean(nextEnabled) }, 'settingsPanel.fields.audio_gen_enabled.title');
+      await saveConfig({ [enabledField]: toConfigBoolean(nextEnabled) }, titleKey);
     } catch {
       // Surfaced via savingKeys/isConnected state already; nothing further to do here.
     }
   };
 
   const confirmDelete = async () => {
-    const updates: Record<string, string> = Object.fromEntries(audioGenFields.map((field) => [field, '']));
-    if (parseConfigBoolean(values.audio_gen_enabled)) {
-      updates.audio_gen_enabled = toConfigBoolean(false);
+    const updates: Record<string, string> = Object.fromEntries(fields.map((field) => [field, '']));
+    if (parseConfigBoolean(values[enabledField])) {
+      updates[enabledField] = toConfigBoolean(false);
     }
     setDeleting(true);
     setDeleteError('');
     try {
-      await saveConfig(updates, 'settingsPanel.fields.audio_gen_enabled.title');
+      await saveConfig(updates, titleKey);
       setDeleteTarget(false);
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : t('settingsPanel.feedback.saveFailed'));
@@ -405,11 +417,11 @@ export function AudioGenSettings({ disabled }: SettingsCustomItemProps) {
       <SettingRow
         className="settings-agent-media__row"
         title={name}
-        description={t('settingsPanel.fields.audio_gen_enabled.description')}
+        description={t(`settingsPanel.fields.${enabledField}.description`)}
         subSettings={
           configured ? (
             <div className="settings-agent-media__model-card">
-              <strong className="settings-agent-media__model-name">{String(values.audio_gen_model)}</strong>
+              <strong className="settings-agent-media__model-name">{String(values[`${slot}_model`])}</strong>
               <div className="settings-agent-media__actions">
                 <Button
                   variant="quiet"
@@ -446,12 +458,12 @@ export function AudioGenSettings({ disabled }: SettingsCustomItemProps) {
       </SettingRow>
       {dialog ? (
         <AgentConfigDialog
-          titleKey="settingsPanel.agent.audioGenConfigTitle"
-          fields={audioGenFields}
+          titleKey={audioSlotTitleKeys[slot]}
+          fields={fields}
           config={values}
           save={
             dialog.enableOnSave
-              ? (updates, operation) => saveConfig({ ...updates, audio_gen_enabled: toConfigBoolean(true) }, operation)
+              ? (updates, operation) => saveConfig({ ...updates, [enabledField]: toConfigBoolean(true) }, operation)
               : saveConfig
           }
           onClose={() => setDialog(null)}

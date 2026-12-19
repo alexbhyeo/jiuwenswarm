@@ -12,12 +12,13 @@ export type ProcessKind =
   | 'video2audio'
   | 'imageAudio2video'
   | 'video2video'
-  | 'videoBridge';
+  | 'videoBridge'
+  | 'audio2transcript';
 
 /** 处理节点的产物类型。audio 走 generate_audio（文生音频）：与 image/video
  *  一样是一张处理卡片 + 一张输出节点，只是输出节点渲染成音频播放器。
  *  imageAudio2video（图音生视频）的产物仍然是视频。 */
-export type ProcessMode = 'image' | 'video' | 'audio';
+export type ProcessMode = 'image' | 'video' | 'audio' | 'transcript';
 
 export const PROCESS_KIND_MODE: Record<ProcessKind, ProcessMode> = {
   text2image: 'image',
@@ -32,6 +33,8 @@ export const PROCESS_KIND_MODE: Record<ProcessKind, ProcessMode> = {
   video2video: 'video',
   // 视频连视频（FLF2V 桥接）的产物也是视频。
   videoBridge: 'video',
+  // Timestamped lyrics (JSON), not media; read later by the song-MV step.
+  audio2transcript: 'transcript',
 };
 
 /** 每种处理节点渲染几个不同的图片输入端口——与后端 generate_video（首帧+
@@ -56,6 +59,7 @@ export const PROCESS_KIND_MAX_IMAGES: Record<ProcessKind, number> = {
   // 视频连视频的首尾帧是从两段视频素材自动抓出来的，不接图片端口，见
   // PROCESS_KIND_MAX_VIDEOS。
   videoBridge: 0,
+  audio2transcript: 0,
 };
 
 /** 每种处理节点渲染几个音频输入端口。目前只有 imageAudio2video
@@ -73,6 +77,7 @@ export const PROCESS_KIND_MAX_AUDIOS: Record<ProcessKind, number> = {
   video2video: 0,
   // 桥接片没有参考音频——两段源片各自的音轨与过渡片无关。
   videoBridge: 0,
+  audio2transcript: 1,
 };
 
 /** "有声音/无声音"这个成片选项适用于哪些卡片。
@@ -96,7 +101,7 @@ export function supportsAudioOutput(kind: ProcessKind): boolean {
  *  源片的声音抹掉，静音是用户显式选择的结果。 */
 export function defaultGenerateAudio(kind: ProcessKind): boolean {
   if (kind === 'video2video') return true;
-  return PROCESS_KIND_MAX_AUDIOS[kind] > 0;
+  return supportsAudioOutput(kind) && PROCESS_KIND_MAX_AUDIOS[kind] > 0;
 }
 
 /** 每种处理节点渲染几个视频输入端口。目前 video2audio（视频生音频，先用视频
@@ -114,6 +119,7 @@ export const PROCESS_KIND_MAX_VIDEOS: Record<ProcessKind, number> = {
   video2video: 1,
   // 视频连视频需要两路源视频：片段一（取最后一帧）+ 片段二（取第一帧）。
   videoBridge: 2,
+  audio2transcript: 0,
 };
 
 /** 哪些处理节点的 image1 端口允许同时接多条连线——imageRef（"图片参考"）

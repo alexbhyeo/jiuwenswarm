@@ -144,6 +144,11 @@ export const SETTINGS_CONFIG_FIELDS: readonly ConfigFieldContract[] = [
   envField('audio_gen_api_key', 'agent', 'text', 'AUDIO_GEN_API_KEY'),
   envField('audio_gen_model', 'agent', 'text', 'AUDIO_GEN_MODEL_NAME'),
   envField('audio_gen_enabled', 'agent', 'boolean', 'AUDIO_GEN_ENABLED'),
+  // Timestamped transcription (Director Lab 音频转歌词 card).
+  envField('transcribe_api_base', 'agent', 'text', 'TRANSCRIBE_API_BASE'),
+  envField('transcribe_api_key', 'agent', 'text', 'TRANSCRIBE_API_KEY'),
+  envField('transcribe_model', 'agent', 'text', 'TRANSCRIBE_MODEL_NAME'),
+  envField('transcribe_enabled', 'agent', 'boolean', 'TRANSCRIBE_ENABLED'),
   // Edit chat (导演模式 · 剪辑 tab conversational assistant) - dedicated
   // slot, independent of the generation slots above: a model tuned for
   // image/video generation isn't necessarily a good fit for open-ended

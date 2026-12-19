@@ -212,6 +212,10 @@ MULTIMODAL_RELOAD_ENV_KEYS = {
     "AUDIO_GEN_API_BASE",
     "AUDIO_GEN_API_KEY",
     "AUDIO_GEN_MODEL_NAME",
+    "TRANSCRIBE_ENABLED",
+    "TRANSCRIBE_API_BASE",
+    "TRANSCRIBE_API_KEY",
+    "TRANSCRIBE_MODEL_NAME",
     "EDIT_CHAT_ENABLED",
     "EDIT_CHAT_API_BASE",
     "EDIT_CHAT_API_KEY",
@@ -368,6 +372,12 @@ CONFIG_SET_ENV_MAP = {
     "audio_gen_api_key": "AUDIO_GEN_API_KEY",
     "audio_gen_model": "AUDIO_GEN_MODEL_NAME",
     "audio_gen_enabled": "AUDIO_GEN_ENABLED",
+    # Timestamped transcription (Director Lab 音频转歌词 card) - its own slot,
+    # separate from audio understanding (AUDIO_*) and text-to-speech above.
+    "transcribe_api_base": "TRANSCRIBE_API_BASE",
+    "transcribe_api_key": "TRANSCRIBE_API_KEY",
+    "transcribe_model": "TRANSCRIBE_MODEL_NAME",
+    "transcribe_enabled": "TRANSCRIBE_ENABLED",
     # 剪辑对话（导演模式 · 剪辑）- 独立的模型配置槽，与上面的 video_gen/visual_gen 无关，
     # 没有 context_window_tokens 字段。
     "edit_chat_api_base": "EDIT_CHAT_API_BASE",
