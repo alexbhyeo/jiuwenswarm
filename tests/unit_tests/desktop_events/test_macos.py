@@ -377,9 +377,14 @@ def test_show_mascot_notification_form_grows_and_sends_the_submit_target_last(mo
     (args,) = launched
     width, height, seconds = args[5:8]
     assert int(height) == macos.MASCOT_POPUP_SIZE[1] + 3 * macos.FORM_ROW_HEIGHT + macos.FORM_NOTE_HEIGHT
-    assert seconds == "70"
+    # The page closes itself after 60 s (later while hovered); the script's hard stop leaves reading time.
+    assert seconds == str(60 + macos.MASCOT_READING_SECONDS)
     assert args[8:] == [macos.sys.executable, "event:cpu-optimise:en"]
     assert "const SECONDS = 60;" in macos.Path(args[4]).read_text(encoding="utf-8")
+    page = macos.Path(args[4]).read_text(encoding="utf-8")
+    # A long body scrolls inside the card, and the pointer on the card holds the popup open.
+    assert "overflow-y: auto" in page and "max-height: calc(100% - 28px)" in page
+    assert "card.addEventListener('mouseenter', () => clearTimeout(timer))" in page
     macos.Path(args[4]).unlink()
 
 

@@ -4,7 +4,7 @@ import type { ModelEntry } from '../../../types';
 
 export const SETTINGS_CONFIG_CHANGED_EVENT = 'jiuwen:settings-config-changed';
 
-export type SettingsCategory = 'memory' | 'general' | 'models' | 'agent' | 'browser' | 'channels' | 'recommendation' | 'security' | 'experimental';
+export type SettingsCategory = 'memory' | 'general' | 'models' | 'agent' | 'browser' | 'channels' | 'recommendation' | 'security' | 'experimental' | 'systemMonitor';
 
 export type SettingsRequest = <T = unknown>(
   method: string,
@@ -177,7 +177,9 @@ export const SETTINGS_CONFIG_FIELDS: readonly ConfigFieldContract[] = [
   yamlField('team_organization_ui_enabled', 'experimental', 'boolean', 'experimental.team_organization_ui_enabled'),
   yamlField('comfyui_workflow_enabled', 'experimental', 'boolean', 'experimental.comfyui_workflow_enabled'),
   // Not stored in config.yaml: config.set turns the desktop-events listener on or off.
-  yamlField('system_control_enabled', 'experimental', 'boolean', 'desktop_events.listener'),
+  yamlField('system_control_enabled', 'systemMonitor', 'boolean', 'desktop_events.listener'),
+  // Not stored in config.yaml: desktop_events settings.json (preferences.py), edited on the 系统监控 page.
+  yamlField('system_monitor_preferences', 'systemMonitor', 'text', 'desktop_events.preferences'),
   yamlField('team_leader_goal_enabled', 'experimental', 'boolean', 'modes.team.jiuwen_team.leader.goal'),
   yamlField('team_scheduled_dispatch_enabled', 'experimental', 'boolean', 'modes.team.jiuwen_team.dispatch_mode'),
   yamlField(

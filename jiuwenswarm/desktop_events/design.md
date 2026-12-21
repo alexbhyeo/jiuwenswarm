@@ -432,13 +432,20 @@ sequenceDiagram
         W->>O: every rescan_seconds (default 30): read the window again
         W->>M: stock added / removed → change popup
         W->>Q: every interval_minutes (default 5): quotes
-        W->>M: |change| reaches a new multiple of X% → alert popup + 分析
+        W->>M: a rise (fall) reaches a new multiple of X% → 股价上涨 (股价下跌) popup + 分析 / 买卖
+        W->>E: fire stock-price-up / stock-price-down "lang {quotes, headlines}" (hooks)
     end
     opt user clicks 分析
-        U->>M: 分析
-        M->>E: fire stock-alert "lang {quotes, headlines}"
+        U->>M: 分析 (stock-analyse)
+        M->>Q: fresh quotes and headlines
+        M->>E: fire stock-analysis "lang {quotes, headlines}"
         E->>A: via Gateway
-        A->>M: notify: why it moved
+        A->>A: a few web searches
+        A->>M: details popup: deeper analysis per stock
+    end
+    opt user clicks 买卖
+        U->>M: 买卖 (stock-trade)
+        M->>M: code to the clipboard, 同花顺 to the front (no order is placed)
     end
     L->>L: 5 s poll: 同花顺 process gone
     L->>W: stop, fire stock-app-closed
@@ -626,7 +633,7 @@ sequenceDiagram
 | `stock-app-opened` | listener, on the not-running → running transition | language code | Starts the watcher thread. Hooks run as for any event. |
 | `stock-app-closed` | listener, on running → not-running | language code | Stops the watcher. |
 | `stock-summary` | the watcher, after it has the list | `<lang> <quotes JSON>` | Agent prompt: news and a short view per stock, then `stock-report`. |
-| `stock-alert` | the 分析 button on an alert popup | `<lang> <code> <change%>` | Agent prompt: why it moved (news), answered with `notify`. |
+| `stock-alert` | the 分析 button on an alert popup | `<lang> <code> <change%>` | Agent prompt: why it moved (news), answered with `notify`. Replaced on 2026-12-21 by `stock-price-up` / `stock-price-down` and `stock-analysis` (see 5.5.3). |
 | `stock-list-set` | the key-in form's submit | `<lang> <typed text>` | No agent. Parses codes, saves the list, then runs the summary. |
 
 The app to watch is a setting (default `/Applications/同花顺.app`, matched by its executable path), so another trading app could be added later without code changes.
@@ -663,7 +670,7 @@ The same can be done from a terminal: `jiuwenswarm-events stocks set 600519 腾�
 
 - **Interval:** every `interval_minutes` (default **5**) while 同花顺 runs, the watcher fetches quotes. This is one HTTP request for the whole list and no model call.
 - **Alert rule:** alert when today's change from the previous close reaches **±X%** (default **3**). Each stock alerts once per day per level: 3%, then 6%, then 9%, and so on, separately for up and down. That way a stock hovering around 3% doesn't alert every 5 minutes. The alert state lives in `<root>/run/desktop-events-stock-alerts.json` and resets each trading day.
-- **Alert popup:** "贵州茅台 上涨 3.2%（1561.40）", with an **分析** button that fires `stock-alert` for the agent's explanation.
+- **Alert popup:** "贵州茅台 上涨 3.2%（1561.40）", with an **分析** button that fires `stock-alert` for the agent's explanation. Since 2026-12-21 rises and falls are separate events (`stock-price-up` / `stock-price-down`) with their own popups, and each popup has **分析** (a deeper analysis with web search, `stock-analysis`) and **买卖** (the code on the clipboard, 同花顺 in front).
 - **Quiet periods:** if the quote time hasn't changed (market closed), no alerts. If the quote service fails, it's logged and retried at the next interval, with no popup.
 
 #### A.4.6 Settings and commands

@@ -171,13 +171,13 @@ def test_settings_default_to_3_percent_and_5_minutes_and_keep_other_settings(dat
 
 
 def test_prompts_are_written_once_and_a_disabled_one_stays_off(data_root: Path) -> None:
-    disabled = events.prompt_path(stocks.ALERT_EVENT).with_name(f"{stocks.ALERT_EVENT}.md.disabled")
+    disabled = events.prompt_path(stocks.ANALYSIS_EVENT).with_name(f"{stocks.ANALYSIS_EVENT}.md.disabled")
     disabled.parent.mkdir(parents=True)
     disabled.write_text("off", encoding="utf-8")
     stocks.ensure_prompts()
     summary = events.prompt_path(stocks.SUMMARY_EVENT).read_text(encoding="utf-8")
     assert f"{sys.executable} -m jiuwenswarm.desktop_events stock-report" in summary
-    assert not events.prompt_path(stocks.ALERT_EVENT).exists()
+    assert not events.prompt_path(stocks.ANALYSIS_EVENT).exists()
     events.prompt_path(stocks.SUMMARY_EVENT).write_text("mine {{argument}}", encoding="utf-8")
     stocks.ensure_prompts()
     assert events.render_prompt(stocks.SUMMARY_EVENT, "zh []") == "mine zh []"
@@ -252,13 +252,16 @@ def test_run_fires_the_summary_and_then_watches(data_root: Path, monkeypatch) ->
 
 def test_alerts_after_opening_only_for_new_levels(data_root: Path, monkeypatch) -> None:
     shown = []
-    watcher, _ = _watcher(Window(stock_ocr.WindowText()),
-                          show_alerts=lambda alerts, language, threshold, news: shown.append((alerts, threshold, news)))
+    watcher, fired = _watcher(Window(stock_ocr.WindowText()),
+                              show_alerts=lambda alerts, language, threshold: shown.append((alerts, threshold)))
     watcher.stocks = [stocks.Stock("sz000001", "平安银行")]  # +0.90% in QUOTES
     stocks.set_threshold(0.5)
     first = watcher.check_once()
     assert [(a.quote.name, a.level) for a in first] == [("平安银行", 1)] and shown[0][1] == 0.5
-    assert shown[0][2] == {"sz000001": []}  # the 分析 button gets the stock's headlines
+    # A rise is the stock-price-up event: its hooks get the quotes and headlines.
+    assert [event for event, _ in fired] == ["stock-price-up"]
+    language, rows = fired[0][1].split(" ", 1)
+    assert language == "zh" and json.loads(rows)[0]["symbol"] == "sz000001" and json.loads(rows)[0]["news"] == []
     assert watcher.check_once() == []
     assert json.loads(stocks.alert_state_path().read_text())["sz000001"]["up"] == 1
 
@@ -297,6 +300,165 @@ def test_the_app_opening_and_closing_are_events_and_an_open_app_counts_at_start(
     assert tracker.watched_app(True, "zh") == []
     assert tracker.watched_app(False, "zh") == [("stock-app-closed", "zh")]
     assert EventTracker().watched_app(True, "en") == [("stock-app-opened", "en")]
+
+
+def _two_way_fetch(symbols):
+    quotes = fake_fetch(symbols)
+    if "hk00700" in quotes:  # 腾讯 falls 4% instead
+        quotes["hk00700"] = stocks.Quote(**{**quotes["hk00700"].__dict__, "change_percent": -4.0})
+    return quotes
+
+
+def test_rises_and_falls_are_separate_events_each_with_its_own_popup(data_root: Path, monkeypatch) -> None:
+    monkeypatch.setattr(stocks, "ALERT_GAP_SECONDS", 0)
+    shown = []
+    watcher, fired = _watcher(Window(stock_ocr.WindowText()),
+                              show_alerts=lambda alerts, language, threshold: shown.append([a.direction for a in alerts]))
+    watcher.fetch = _two_way_fetch
+    watcher.stocks = [stocks.Stock("sz000001", "平安银行"), stocks.Stock("hk00700", "腾讯控股")]
+    stocks.set_threshold(0.5)
+    watcher.check_prices()
+    assert shown == [["up"], ["down"]]
+    assert [event for event, _ in fired] == ["stock-price-up", "stock-price-down"]
+
+
+def test_a_price_event_turned_off_shows_and_fires_nothing(data_root: Path, monkeypatch) -> None:
+    from jiuwenswarm.desktop_events import preferences
+
+    monkeypatch.setattr(stocks, "ALERT_GAP_SECONDS", 0)
+    preferences.apply({"events": {"stock-price-up": False}})
+    shown = []
+    watcher, fired = _watcher(Window(stock_ocr.WindowText()),
+                              show_alerts=lambda alerts, language, threshold: shown.append([a.direction for a in alerts]))
+    watcher.fetch = _two_way_fetch
+    watcher.stocks = [stocks.Stock("sz000001", "平安银行"), stocks.Stock("hk00700", "腾讯控股")]
+    stocks.set_threshold(0.5)
+    assert [a.direction for a in watcher.check_prices()] == ["down"]
+    assert shown == [["down"]] and [event for event, _ in fired] == ["stock-price-down"]
+    # The rise was still counted, so turning the event back on does not replay it.
+    preferences.apply({"events": {"stock-price-up": True}})
+    assert watcher.check_prices() == [] and len(shown) == 1
+
+
+def test_a_price_popup_has_analyse_and_trade_buttons_and_its_own_text(data_root: Path, monkeypatch) -> None:
+    from jiuwenswarm.desktop_events import preferences
+
+    shown = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda title, body, **kw: shown.append((title, body, kw)) or True)
+    up = [stocks.Alert(_quote(3.21), "up", 1), stocks.Alert(_quote(4.0, symbol="sz000001"), "up", 1)]
+    assert macos.show_stock_alerts(up, "zh", 3.0)
+    title, body, kw = shown[-1]
+    assert title == "股价上涨" and body.splitlines()[0] == "你关注的股票今天涨幅超过了 3%："
+    assert kw["actions"] == [
+        ("分析", "run:stock-analyse:zh sh600519,sz000001"),
+        ("买卖", "run:stock-trade:zh sh600519,sz000001"),
+    ]
+    assert macos.show_stock_alerts([stocks.Alert(_quote(-3.5), "down", 1)], "en", 3.0)
+    title, body, kw = shown[-1]
+    assert title == "Price down" and body.startswith("Stocks you watch fell more than 3% today:")
+    assert [label for label, _ in kw["actions"]] == ["Analyse", "Buy/Sell"]
+    # The user's own text for the falls popup, and turning that popup off.
+    preferences.apply({"notifications": {"stock_price_down": {"enabled": True, "text": {"zh": {"title": "跌了！跌破 {threshold}%"}}}}})
+    macos.show_stock_alerts([stocks.Alert(_quote(-3.5), "down", 1)], "zh", 3.0)
+    assert shown[-1][0] == "跌了！跌破 {threshold}%"  # placeholders fill only in the body
+    preferences.apply({"notifications": {"stock_price_down": {"enabled": False}}})
+    count = len(shown)
+    assert not macos.show_stock_alerts([stocks.Alert(_quote(-3.5), "down", 1)], "zh", 3.0)
+    assert len(shown) == count
+    assert "'stock-analyse', 'stock-trade'" in macos.MASCOT_SCRIPT_PATH.read_text(encoding="utf-8")
+
+
+def test_button_arguments_carry_only_quote_symbols() -> None:
+    assert stocks.parse_button_argument("zh sh600519,sz000001") == ("zh", ["sh600519", "sz000001"])
+    assert stocks.parse_button_argument("en hk00700") == ("en", ["hk00700"])
+    assert stocks.parse_button_argument("zh sh600519;rm -rf ~,usBABA") == ("zh", ["usBABA"])
+    assert stocks.parse_button_argument("") == ("", [])
+    assert [stocks.trade_code(s) for s in ("sh600519", "sz000001", "hk00700", "usBABA")] == ["600519", "000001", "00700", "BABA"]
+
+
+def test_analyse_fetches_fresh_quotes_shows_a_wait_popup_and_fires(data_root: Path, monkeypatch, capsys) -> None:
+    real = stocks.fetch_quotes
+    monkeypatch.setattr(stocks, "fetch_quotes", lambda symbols: real(symbols, get=fake_get))
+    monkeypatch.setattr(stocks, "fetch_news", lambda symbol: NEWS.get(symbol, []))
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    waits, fired = [], []
+    monkeypatch.setattr(macos, "show_stock_analysis_wait", lambda language, names: waits.append((language, names)))
+    monkeypatch.setattr(events, "fire", lambda event, argument: fired.append((event, argument)) or Path("x.log"))
+    assert cli.main(["stock-analyse", "zh sh600519,sz000001"]) == 0
+    assert waits == [("zh", ["贵州茅台", "平安银行"])]
+    event, argument = fired[0]
+    language, rows = argument.split(" ", 1)
+    assert event == "stock-analysis" and language == "zh"
+    assert [row["symbol"] for row in json.loads(rows)] == ["sh600519", "sz000001"]
+    assert json.loads(rows)[0]["news"][0]["title"].startswith("i茅台")
+    prompt = events.prompt_path("stock-analysis").read_text(encoding="utf-8")
+    assert "web searches" in prompt and "Do not tell the user to buy or sell" in prompt
+    assert f"{sys.executable} -m jiuwenswarm.desktop_events stock-report --kind details" in prompt
+    assert cli.main(["stock-analyse", "zh"]) == 1 and len(fired) == 1
+
+
+def test_trade_opens_the_app_with_the_code_on_the_clipboard_and_never_orders(data_root: Path, monkeypatch) -> None:
+    monkeypatch.setattr(cli.sys, "platform", "darwin")
+    stocks.save_watchlist([stocks.Stock("sh600519", "贵州茅台")], "typed")
+    calls, shown = [], []
+
+    class Done:
+        returncode = 0
+
+    monkeypatch.setattr(macos.subprocess, "run", lambda args, **kw: calls.append((args, kw.get("input"))) or Done())
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda title, body, **kw: shown.append((title, body)) or True)
+    assert cli.main(["stock-trade", "zh sh600519,sz000001"]) == 0
+    assert calls == [(["pbcopy"], b"600519"), (["open", "-a", stocks.DEFAULT_APP], None)]
+    assert shown == [("已打开同花顺", "贵州茅台 的代码 600519 已复制，在同花顺的交易界面粘贴即可买卖。我不会替你下单。")]
+    assert cli.main(["stock-trade", "zh"]) == 1 and len(calls) == 2
+
+
+def test_every_mode_alerts_on_any_rise_or_fall_since_the_last_check() -> None:
+    state: dict = {}
+    # The first check only records where each stock stands.
+    assert stocks.check_alerts([_quote(1.20)], 3.0, state, "every") == []
+    # No "new high" rule: up, down, and up again to a level seen before all alert.
+    up = stocks.check_alerts([_quote(1.25)], 3.0, state, "every")
+    assert [(a.direction, a.previous) for a in up] == [("up", 1.20)]
+    down = stocks.check_alerts([_quote(1.10)], 3.0, state, "every")
+    assert [(a.direction, a.previous) for a in down] == [("down", 1.25)]
+    assert [a.direction for a in stocks.check_alerts([_quote(1.25)], 3.0, state, "every")] == ["up"]
+    # A falling stock that is up on the day is a fall; no change, no alert.
+    assert stocks.check_alerts([_quote(1.25)], 3.0, state, "every") == []
+    # A new threshold does not forget the last change; switching back to levels works as before.
+    assert [a.direction for a in stocks.check_alerts([_quote(1.30)], 0.5, state, "every")] == ["up"]
+    assert [(a.direction, a.level) for a in stocks.check_alerts([_quote(1.30)], 0.5, state)] == [("up", 2)]
+
+
+def test_every_mode_is_a_setting_and_shows_what_changed(data_root: Path, monkeypatch, capsys) -> None:
+    assert stocks.watch_settings()["alert_mode"] == "levels"
+    assert cli.main(["stocks", "mode", "every"]) == 0
+    assert stocks.watch_settings()["alert_mode"] == "every"
+    assert "every rise or fall since the last check" in capsys.readouterr().out
+    assert cli.main(["stocks", "mode", "sometimes"]) != 0 and cli.main(["stocks", "mode"]) != 0
+    assert stocks.watch_settings()["alert_mode"] == "every"
+    shown = []
+    monkeypatch.setattr(macos, "show_mascot_notification", lambda title, body, **kw: shown.append((title, body, kw)) or True)
+    macos.show_stock_alerts([stocks.Alert(_quote(1.98), "up", 0, 1.9)], "zh", 0.001)
+    title, body, kw = shown[-1]
+    assert title == "股价上涨" and body.splitlines() == ["这些股票的涨幅比上次检查时上升了：", "贵州茅台 +1.90% → +1.98%（1500）"]
+    assert [label for label, _ in kw["actions"]] == ["分析", "买卖"]
+    macos.show_stock_alerts([stocks.Alert(_quote(-2.3), "down", 0, -2.28)], "en", 0.001)
+    assert shown[-1][1].splitlines() == ["These stocks' change fell since the last check:", "贵州茅台 -2.28% → -2.30% (1500)"]
+
+
+def test_the_watch_uses_the_every_mode(data_root: Path, monkeypatch) -> None:
+    monkeypatch.setattr(stocks, "ALERT_GAP_SECONDS", 0)
+    stocks.set_alert_mode("every")
+    moves = iter([0.90, 0.95, 0.95, 0.80])
+    shown = []
+    watcher, fired = _watcher(Window(stock_ocr.WindowText()),
+                              show_alerts=lambda alerts, language, threshold: shown.append([a.direction for a in alerts]))
+    watcher.fetch = lambda symbols: {"sz000001": _quote(next(moves), symbol="sz000001")}
+    watcher.stocks = [stocks.Stock("sz000001", "平安银行")]
+    for _ in range(4):
+        watcher.check_prices()
+    assert shown == [["up"], ["down"]] and [event for event, _ in fired] == ["stock-price-up", "stock-price-down"]
 
 
 def test_alert_lines_read_well(monkeypatch) -> None:

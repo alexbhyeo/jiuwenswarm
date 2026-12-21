@@ -1243,7 +1243,8 @@
       "archivedTasks": "已归档的任务",
       "experimental": "实验功能",
       "systemPluginRecovery": "系统插件还原",
-      "appearance": "外观"
+      "appearance": "外观",
+      "systemMonitor": "系统监控"
     },
     "appearance": {
       "uiFont": "界面字体",
@@ -1654,8 +1655,7 @@
       "multiModelCollaboration": "多模型协同",
       "toolOptimize": "工具检索优化",
       "designMode": "设计模式",
-      "computerControl": "电脑操控",
-      "systemControl": "系统监控"
+      "computerControl": "电脑操控"
     },
     "taskAsr": {
       "dialogTitle": "配置语音转写模型",
@@ -2127,6 +2127,113 @@
         "scoreInvalid": "请输入 0 到 1 之间的有限数值。",
         "intervalInvalid": "请输入大于 0 的整数。"
       }
+    },
+    "systemMonitor": {
+      "eventsTitle": "事件",
+      "eventsDescription": "关闭某个事件后，监听器不再处理它：不弹通知，也不运行钩子和智能体提示词。只有一条通知的事件，「编辑通知」与开关在同一行，开关同时控制事件和它的通知；有多条通知的事件，通知列在下方，可单独开关（只隐藏弹窗，事件照常运行）。「编辑通知」可改写内容（中文和英文分别设置，显示哪一份由「常规 > 语言」决定），留空则使用默认文字。",
+      "macOnly": "仅支持 macOS。",
+      "requires": "需先开启「{{name}}」。",
+      "customised": "已自定义",
+      "editText": "编辑通知",
+      "dialogTitle": "编辑通知：{{name}}",
+      "dialogDescription": "中文和英文分别设置；显示哪一份由「常规 > 语言」决定。留空的行使用灰色显示的默认文字。",
+      "resetDefault": "恢复默认",
+      "placeholdersHint": "可用占位符：{{names}}，显示时替换为实际数值。",
+      "defaultHint": "留空的行使用默认文字。",
+      "languages": {
+        "zh": "中文",
+        "en": "English"
+      },
+      "fields": {
+        "title": "标题",
+        "body": "正文"
+      },
+      "events": {
+        "power-changed": {
+          "title": "断电 / 插电",
+          "description": "拔掉电源时弹出提醒并可开启省电模式；插回电源时恢复屏幕亮度。"
+        },
+        "battery-low": {
+          "title": "电量过低",
+          "description": "用电池时电量降到阈值以下（默认 10%）。"
+        },
+        "cpu-high": {
+          "title": "CPU 占用过高",
+          "description": "CPU 占用升到阈值以上（默认 60%）时弹出提醒，可让智能体停止占用高的应用。"
+        },
+        "network-changed": {
+          "title": "网络变化",
+          "description": "连上或断开互联网。"
+        },
+        "theme-set": {
+          "title": "浅色 / 深色模式",
+          "description": "系统外观切换。"
+        },
+        "device": {
+          "title": "USB 设备与磁盘",
+          "description": "插入或拔出 USB 设备、挂载或推出磁盘。"
+        },
+        "lock": {
+          "title": "锁屏 / 解锁",
+          "description": "屏幕锁定或解锁。"
+        },
+        "sleep": {
+          "title": "睡眠 / 唤醒",
+          "description": "电脑进入睡眠或被唤醒。"
+        },
+        "post-boot": {
+          "title": "登录后",
+          "description": "登录系统、监听器启动时。"
+        },
+        "post-update": {
+          "title": "系统更新完成",
+          "description": "安装系统或软件更新之后。"
+        },
+        "stock-watch": {
+          "title": "同花顺盯盘",
+          "description": "同花顺打开并登录后盯自选股：开盘概览，关闭时汇报最新价。股价涨跌提醒见下面两项。"
+        },
+        "stock-price-up": {
+          "title": "股价上涨",
+          "description": "开启同花顺盯盘后，自选股当日涨幅每到一个新的阈值倍数（默认 3%）时提醒，带「分析」和「买卖」按钮。"
+        },
+        "stock-price-down": {
+          "title": "股价下跌",
+          "description": "开启同花顺盯盘后，自选股当日跌幅每到一个新的阈值倍数（默认 3%）时提醒，带「分析」和「买卖」按钮。"
+        }
+      },
+      "notifications": {
+        "unplugged": {
+          "title": "断电提醒",
+          "description": "拔掉电源时的蜜蜂弹窗，带「省电模式」按钮。"
+        },
+        "cpu_high": {
+          "title": "CPU 过高提醒",
+          "description": "CPU 占用过高时的弹窗，列出占用最高的应用并带「优化」按钮。"
+        },
+        "stock_price_up": {
+          "title": "股价上涨",
+          "description": "单行显示在股价上涨事件里。"
+        },
+        "stock_price_down": {
+          "title": "股价下跌",
+          "description": "单行显示在股价下跌事件里。"
+        },
+        "stock_changed": {
+          "title": "自选股变化",
+          "description": "从同花顺窗口读到的自选股有增减时。"
+        },
+        "stock_closed": {
+          "title": "同花顺关闭",
+          "description": "同花顺关闭、停止盯盘时；正文仅在取不到行情时显示。"
+        },
+        "agent_messages": {
+          "title": "智能体与钩子的通知",
+          "description": "智能体完成操作后的回报（如已开启省电模式）、开盘概览与详情，以及钩子用 notify 弹出的消息；文字由它们生成。"
+        }
+      },
+      "devEventsTitle": "开发中事件",
+      "devEventsDescription": "监听器已能感知这些事件，但还没有内置的处理（弹窗或操作），默认关闭。为某个事件添加钩子或智能体提示词后，可在这里打开。"
     }
   },
   "trajectory": {

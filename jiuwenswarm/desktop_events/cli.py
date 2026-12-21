@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -134,6 +135,9 @@ def _cmd_notify(args: argparse.Namespace) -> int:
     start), the platform notification elsewhere. Each ``lines`` item is one line."""
     from jiuwenswarm.desktop_events import events
 
+    if not events.notification_allowed("agent_messages"):
+        print("Not shown: agent and hook notifications are turned off in settings.")
+        return 0
     body = "\n".join(args.lines)
     if sys.platform == "darwin":
         from jiuwenswarm.desktop_events import macos
@@ -173,9 +177,9 @@ def _cmd_stocks(args: argparse.Namespace) -> int:
     """Show or change the stock watch: the list, the alert threshold and the interval."""
     from jiuwenswarm.desktop_events import stocks
 
-    if args.action in ("set", "threshold", "interval", "rescan") and not args.values:
+    if args.action in ("set", "threshold", "interval", "rescan", "mode") and not args.values:
         need = {"set": "codes or names", "threshold": "a percent, e.g. 3", "interval": "minutes, e.g. 5",
-                "rescan": "seconds, e.g. 30"}
+                "rescan": "seconds, e.g. 30", "mode": "levels or every"}
         print(f"stocks {args.action}: give {need[args.action]}", file=sys.stderr)
         return 2
     try:
@@ -193,6 +197,8 @@ def _cmd_stocks(args: argparse.Namespace) -> int:
             stocks.set_interval(int(args.values[0]))
         elif args.action == "rescan":
             stocks.set_rescan(int(args.values[0]))
+        elif args.action == "mode":
+            stocks.set_alert_mode(args.values[0])
         elif args.action == "scan":
             return _scan_stocks(args)
     except ValueError as error:
@@ -203,8 +209,12 @@ def _cmd_stocks(args: argparse.Namespace) -> int:
         return 1
     settings = stocks.watch_settings()
     print(f"App: {settings['app']}")
-    print(f"Alert at: {settings['threshold_percent']:g}% (each multiple, once a day), every "
-          f"{settings['interval_minutes']} minute(s)")
+    if settings["alert_mode"] == "every":
+        print(f"Alert on every rise or fall since the last check (mode every), every "
+              f"{settings['interval_minutes']} minute(s)")
+    else:
+        print(f"Alert at: {settings['threshold_percent']:g}% (each multiple, once a day), every "
+              f"{settings['interval_minutes']} minute(s)")
     print(f"Window read again every {settings['rescan_seconds']} seconds")
     source = f" ({settings['source']}, {settings['updated']})" if settings["source"] else ""
     print(f"Watchlist{source}:")
@@ -245,6 +255,9 @@ def _cmd_stock_report(args: argparse.Namespace) -> int:
         return 1
     from jiuwenswarm.desktop_events import events, macos
 
+    if not events.notification_allowed("agent_messages"):
+        print("Not shown: agent and hook notifications are turned off in settings.")
+        return 0
     language = args.language or events.notification_language()
     shown = macos.show_stock_report(args.title, args.line, language, kind=args.kind)
     print("Shown." if shown else "The popup could not be shown.")
@@ -295,6 +308,53 @@ def _cmd_stock_details(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_stock_analyse(args: argparse.Namespace) -> int:
+    """What 分析 on a price alert runs: fresh quotes and headlines for its stocks, analysed in
+    depth by the agent (``stock-analysis``); a popup says so at once, as it takes a while."""
+    from jiuwenswarm.desktop_events import events, stocks
+
+    language, symbols = stocks.parse_button_argument(args.argument or "")
+    language = language if language in ("zh", "en") else events.notification_language()
+    if not symbols:
+        print("Name the stocks: <language> <symbol,symbol...>, for example zh sh600519,sz000001.", file=sys.stderr)
+        return 1
+    try:
+        argument = stocks.argument_for(language, symbols)
+    except OSError as error:
+        print(f"Could not reach the quote service: {error}", file=sys.stderr)
+        return 1
+    stocks.ensure_prompts()
+    if sys.platform == "darwin":
+        from jiuwenswarm.desktop_events import macos
+
+        names = [row["name"] for row in json.loads(argument.partition(" ")[2])] or symbols
+        macos.show_stock_analysis_wait(language, names)
+    log = events.fire(stocks.ANALYSIS_EVENT, argument)
+    print(f"Asked for the analysis; answer in {log}" if log else "No stock-analysis prompt to run.")
+    return 0
+
+
+def _cmd_stock_trade(args: argparse.Namespace) -> int:
+    """What 买卖 on a price alert runs: the trading app in front with the first stock's code
+    on the clipboard. It never places an order."""
+    if sys.platform != "darwin":
+        print("Opening the trading app is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import events, macos, stocks
+
+    language, symbols = stocks.parse_button_argument(args.argument or "")
+    language = language if language in ("zh", "en") else events.notification_language()
+    if not symbols:
+        print("Name the stock: <language> <symbol>, for example zh sh600519.", file=sys.stderr)
+        return 1
+    names = {stock.symbol: stock.name for stock in stocks.watch_settings()["stocks"]}
+    symbol = symbols[0]
+    opened = macos.open_for_trade(symbol, names.get(symbol, symbol), language)
+    print(f"Opened the trading app; {stocks.trade_code(symbol)} is on the clipboard." if opened
+          else "Could not open the trading app.")
+    return 0 if opened else 1
+
+
 def _cmd_optimise(args: argparse.Namespace) -> int:
     """Show the optimise form: the busiest apps that are safe to stop (macOS)."""
     if sys.platform != "darwin":
@@ -335,7 +395,7 @@ def _cmd_language(args: argparse.Namespace) -> int:
     except ValueError as error:
         print(str(error), file=sys.stderr)
         return 2
-    print(f"Notification language set to {_LANGUAGE_NAMES[language]}; it applies from the next notification.")
+    print(f"Language set to {_LANGUAGE_NAMES[language]} (Settings > General > Language); it applies from the next notification.")
     return 0
 
 
@@ -485,7 +545,7 @@ def build_parser() -> argparse.ArgumentParser:
     notify.set_defaults(handler=_cmd_notify)
 
     language = commands.add_parser(
-        "language", help="Show, or set to EN or CN, the language of the built-in notifications (unplug, cpu-high popup).",
+        "language", help="Show, or set to EN or CN, the app language (Settings > General > Language), which the built-in notifications follow.",
     )
     language.add_argument("language", nargs="?", metavar="EN|CN")
     language.set_defaults(handler=_cmd_language)
@@ -494,9 +554,11 @@ def build_parser() -> argparse.ArgumentParser:
         "stocks", help="The stock watch (macOS, 同花顺): show it, set the list, the alert threshold or the interval.",
     )
     stocks_parser.add_argument("action", nargs="?", default="show",
-                               choices=["show", "set", "threshold", "interval", "rescan", "scan"])
+                               choices=["show", "set", "threshold", "interval", "rescan", "mode", "scan"])
     stocks_parser.add_argument(
-        "values", nargs="*", help="set: codes or names; threshold: percent; interval: minutes; rescan: seconds.",
+        "values", nargs="*",
+        help="set: codes or names; threshold: percent; interval: minutes; rescan: seconds; "
+             "mode: levels (new multiples of the threshold, the default) or every (any rise or fall, for demos).",
     )
     stocks_parser.add_argument("--image", help="scan: read this image instead of the app's window.")
     stocks_parser.set_defaults(handler=_cmd_stocks)
@@ -520,6 +582,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     recheck.add_argument("language", nargs="?", help=argparse.SUPPRESS)
     recheck.set_defaults(handler=_cmd_stock_recheck)
+
+    analyse = commands.add_parser(
+        "stock-analyse", help="Analyse stocks in depth now, as 分析 on a price alert does (macOS popup).",
+    )
+    analyse.add_argument("argument", nargs="?", help="<language> <symbol,symbol...>, for example zh sh600519,sz000001.")
+    analyse.set_defaults(handler=_cmd_stock_analyse)
+
+    trade = commands.add_parser(
+        "stock-trade", help="Open the trading app with a stock's code on the clipboard, as 买卖 does (macOS).",
+    )
+    trade.add_argument("argument", nargs="?", help="<language> <symbol>, for example zh sh600519.")
+    trade.set_defaults(handler=_cmd_stock_trade)
 
     brightness = commands.add_parser(
         "brightness", help="Show the screen brightness, dim it (remembering the level), or restore it (macOS).",

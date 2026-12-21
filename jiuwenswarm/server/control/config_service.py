@@ -610,10 +610,15 @@ def get_panel() -> dict[str, Any]:
         payload["comfyui_workflow_enabled"] = _bool_text(
             experimental_cfg.get("comfyui_workflow_enabled"), False
         )
-        from jiuwenswarm.desktop_events.control import available_text, listener_running_text
+        from jiuwenswarm.desktop_events.control import (
+            available_text,
+            listener_running_text,
+            system_monitor_values,
+        )
 
         payload["system_control_enabled"] = listener_running_text()
         payload["system_control_available"] = available_text()
+        payload.update(system_monitor_values())
         payload["progressive_tool_optimize"] = _bool_text(
             raw.get("progressive_tool_optimize"), False
         )
@@ -738,6 +743,8 @@ def get_panel() -> dict[str, Any]:
         payload.setdefault("comfyui_workflow_enabled", "false")
         payload.setdefault("system_control_enabled", "false")
         payload.setdefault("system_control_available", "false")
+        payload.setdefault("system_monitor_preferences", "{}")
+        payload.setdefault("system_monitor_catalog", "{}")
         payload.setdefault("progressive_tool_optimize", "false")
         payload.setdefault("swarmflow_enabled", "false")
         # Enterprise deployments deny when the panel failed before the gate

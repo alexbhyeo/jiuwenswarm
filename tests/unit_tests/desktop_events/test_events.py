@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from jiuwenswarm.desktop_events import events
 
@@ -208,7 +209,7 @@ def test_the_route_setting_defaults_to_auto_and_rejects_unknown_values(data_root
         events.set_agent_route("desktop-agent")
     assert events.set_agent_route(" LOCAL ") == "local"
     assert events.agent_route() == "local"
-    assert events.notification_language() == "zh"  # other settings are kept
+    assert events.notification_language() == "en"  # follows config.yaml; the old "language" key is not read
 
 
 def test_notify_dispatches_to_the_platform_backend(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,25 +284,31 @@ def test_notification_language_defaults_to_english(data_root: Path) -> None:
 def test_set_notification_language_accepts_en_and_cn(data_root: Path, raw: str, stored: str) -> None:
     assert events.set_notification_language(raw) == stored
     assert events.notification_language() == stored
-    assert json.loads(events.settings_path().read_text(encoding="utf-8")) == {"language": stored}
+    # The app's own language (Settings > General > Language), not a desktop events setting.
+    assert yaml.safe_load(events.language_config_file().read_text(encoding="utf-8")) == {"preferred_language": stored}
+    assert not events.settings_path().exists()
 
 
 def test_set_notification_language_refuses_other_languages(data_root: Path) -> None:
     with pytest.raises(ValueError):
         events.set_notification_language("fr")
-    assert not events.settings_path().exists()
+    assert not events.language_config_file().exists()
 
 
-def test_set_notification_language_keeps_other_settings(data_root: Path) -> None:
-    events.settings_path().parent.mkdir(parents=True)
-    events.settings_path().write_text('{"other": 1}', encoding="utf-8")
+def test_set_notification_language_keeps_the_rest_of_config_yaml(data_root: Path) -> None:
+    path = events.language_config_file()
+    path.parent.mkdir(parents=True)
+    path.write_text("# app settings\nother: 1\npreferred_language: en\n", encoding="utf-8")
     events.set_notification_language("CN")
-    assert json.loads(events.settings_path().read_text(encoding="utf-8")) == {"other": 1, "language": "zh"}
+    text = path.read_text(encoding="utf-8")
+    assert yaml.safe_load(text) == {"other": 1, "preferred_language": "zh"}
+    assert text.startswith("# app settings")
 
 
-def test_an_unreadable_settings_file_means_english(data_root: Path) -> None:
-    events.settings_path().parent.mkdir(parents=True)
-    events.settings_path().write_text("not json", encoding="utf-8")
+def test_an_unreadable_config_file_means_english(data_root: Path) -> None:
+    path = events.language_config_file()
+    path.parent.mkdir(parents=True)
+    path.write_text("preferred_language: [unclosed", encoding="utf-8")
     assert events.notification_language() == "en"
 
 

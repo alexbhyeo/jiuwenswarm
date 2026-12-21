@@ -51,6 +51,11 @@
     background: linear-gradient(135deg, #ece8fb 0%, #f6f3fd 45%, #fdfbfd 100%);
     box-shadow: 0 10px 30px rgba(40, 30, 90, 0.18), 0 1px 3px rgba(40, 30, 90, 0.08);
     color: #1f1f24;
+    /* At most the window's height: a longer body (a long analysis) scrolls inside the card,
+       with the title and the buttons always in view. */
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100% - 28px);
     transform-origin: 0% 85%;
     transform: scale(0.4);
     opacity: 0;
@@ -63,6 +68,7 @@
   }
 
   .header {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 10px;
@@ -89,7 +95,13 @@
   .close:hover { background: rgba(0, 0, 0, 0.06); }
 
   .body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     margin-top: 10px;
+    margin-right: -8px;
+    padding-right: 8px;
     font-size: 14px;
     line-height: 1.6;
     color: #2b2b33;
@@ -102,7 +114,14 @@
   .body .item { font-size: 14px; font-weight: 400; }
   .body .item + .item { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
 
-  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+  .body::-webkit-scrollbar { width: 6px; }
+  .body::-webkit-scrollbar-thumb { background: rgba(31, 31, 36, 0.25); border-radius: 3px; }
+  .body::-webkit-scrollbar-track { background: transparent; }
+  /* A hint under a body that scrolls, until the reader reaches its end. */
+  .card.scrolls .body { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+  .card.scrolls.at-end .body { -webkit-mask-image: none; }
+
+  .actions { flex: none; display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 
   .action {
     font: inherit;
@@ -211,7 +230,23 @@
     });
   });
   document.getElementById('close').addEventListener('click', () => leave(''));
-  setTimeout(() => leave(''), SECONDS * 1000);
+
+  // A body taller than the card scrolls; the fade at its foot goes once the end is reached.
+  const card = document.querySelector('.card');
+  const body = document.querySelector('.body');
+  const atEnd = () => card.classList.toggle('at-end', body.scrollTop + body.clientHeight >= body.scrollHeight - 2);
+  if (body.scrollHeight > body.clientHeight + 2) card.classList.add('scrolls');
+  body.addEventListener('scroll', atEnd);
+  atEnd();
+
+  // The popup closes itself after SECONDS, but not while the pointer is on the card (someone
+  // reading or scrolling); leaving the card gives it SECONDS again.
+  let timer = setTimeout(() => leave(''), SECONDS * 1000);
+  card.addEventListener('mouseenter', () => clearTimeout(timer));
+  card.addEventListener('mouseleave', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => leave(''), SECONDS * 1000);
+  });
 </script>
 </body>
 </html>

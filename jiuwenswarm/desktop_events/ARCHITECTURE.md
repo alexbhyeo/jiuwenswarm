@@ -225,7 +225,8 @@ flowchart TD
 | `device-added` / `device-removed` | 设备路径或盘符 | 设备插拔通知，2 秒内重复的同一设备会被去重 |
 | `stock-app-opened` / `stock-app-closed` | 语言代码 | macOS：CPU 轮询线程每 5 s 顺带检查同花顺进程（`tracker.watched_app`，监听器启动时已在运行也算打开）；打开时启动 `stocks.StockWatcher`（见 5.4） |
 | `stock-summary` | 语言代码 + 行情与资讯 JSON | 盯盘线程找到自选股后触发；agent 只依据给定资讯汇总并运行 `stock-report` |
-| `stock-alert` | 语言代码 + 异动股票的行情与资讯 JSON | 异动提醒弹窗的「分析」按钮触发 |
+| `stock-price-up` / `stock-price-down` | 语言代码 + 上涨（下跌）股票的行情与资讯 JSON | 盯盘线程价格检查时，当日涨幅（跌幅）达到阈值新整数倍；先弹出提醒再运行钩子 |
+| `stock-analysis` | 语言代码 + 点击时重新获取的行情与资讯 JSON | 涨跌提醒弹窗的「分析」按钮（`stock-analyse` 命令）触发；agent 可做网络搜索 |
 | `stock-details` | 语言代码 + 点击时重新获取的行情与资讯 JSON | 开盘概览弹窗的「详情」按钮（`stock-details` 命令）触发 |
 
 ## 4. 关键超时与路径常量
@@ -527,11 +528,17 @@ open -a "Google Chrome" "file://<仓库>/jiuwenswarm/desktop_events/chrome-cpu-d
 - **异动提醒**：每 `interval_minutes`（默认 5）取一次行情，不调用模型；`check_alerts` 在当日涨跌幅达到
   `threshold_percent`（默认 3）的新整数倍时提醒，涨跌分开、每档每天一次，状态在
   `<root>/run/desktop-events-stock-alerts.json`（记录阈值，阈值改变即重新计算）。开盘概览之前的涨跌只记入状态、
-  不提醒。弹窗「分析」按钮带上这些股票的行情与资讯触发 `stock-alert`。
+  不提醒。同一次检查中的上涨和下跌分成 `stock-price-up` 与 `stock-price-down` 两个事件，各自受设置页开关控制
+  （关闭时仍记入状态，重新打开不补发）；两个弹窗相隔 `ALERT_GAP_SECONDS`（20 s），以免后者顶掉前者。
+  弹窗按钮都是 `run:` 目标（`mascot_popup.js` 的 `RUNNABLE_COMMANDS`），参数为 `<语言> <代码,代码…>`，
+  `parse_button_argument` 只接受行情代码格式：「分析」运行 `stock-analyse`，先弹「正在分析」，重新取行情与资讯后
+  触发 `stock-analysis`，agent 可做少量网络搜索，结果用 `stock-report --kind details` 显示；「买卖」运行
+  `stock-trade`，用 `pbcopy` 复制第一只股票的代码（去掉 `sh`/`sz`/`hk` 等前缀）并 `open -a` 盯盘应用，
+  不向应用输入、不下单。原 `stock-alert` 事件不再触发，已写出的 `stock-alert.md` 不再使用。
 - **实测（2026-12-17，macOS 15.6.1，Gateway 在线）**：未授权录屏时退回已保存列表；授权后从真实同花顺窗口读出
   阿里巴巴-W、特斯拉、创业板指、同花顺；开盘概览 14–16 s（只依据给定资讯；改用此方式前，agent 自行用浏览器
   检索需 185 s）；阈值 0.5%、间隔 1 分钟时一分钟内对特斯拉 −0.72%、同花顺 −1.02% 提醒，其后两次检查不重复；
-  「分析」9 s。
+  「分析」9 s。2026-12-21 改为深入分析后：西部矿业、小米集团-W 点击到结果弹窗 29 s，结果含资讯以外的检索事实。
 
 ## 6. 经 Gateway 应答（`gateway_route.py`）
 

@@ -15,10 +15,14 @@ listener fire ``stock-app-opened``, and then:
    (``stock-details``);
 3. every ``rescan_seconds`` (default 30) reads the window again (a stock added or removed in
    the app updates the list, see ``accept_rescan``); every ``interval_minutes`` (default 5)
-   fetches quotes, with no model call, and pops
-   an alert when a stock's change today reaches each multiple of ``threshold_percent``
-   (default 3%), up or down, once per level per day; 分析 asks the agent why
-   (``stock-alert``);
+   fetches quotes, with no model call, and, when a stock's change today reaches a new
+   multiple of ``threshold_percent`` (default 3%, once per level per day; with
+   ``alert_mode`` ``every``, whenever it went up or down since the last check), fires
+   ``stock-price-up`` or ``stock-price-down`` and pops that event's alert. Each event has
+   its own switch and popup on the settings page (``preferences``). 分析 runs
+   ``stock-analyse``: fresh quotes and headlines for a deeper analysis by the agent
+   (``stock-analysis``); 买卖 runs ``stock-trade``: brings the trading app to the front with
+   the stock's code on the clipboard. Nothing ever places an order;
 4. stops when the listener sees the app close (``stock-app-closed``).
 
 Quotes: ``https://qt.gtimg.cn/q=<symbol,...>`` (GBK text, ``~``-separated fields) and name
@@ -46,12 +50,17 @@ DEFAULT_APP = "/Applications/同花顺.app"
 DEFAULT_THRESHOLD_PERCENT = 3.0
 DEFAULT_INTERVAL_MINUTES = 5
 DEFAULT_RESCAN_SECONDS = 30
+# ``levels``: a rise (fall) alerts when it reaches a new multiple of the threshold, once per
+# level per day. ``every`` (for demos): any rise or fall of the change since the last check.
+ALERT_MODES = ("levels", "every")
 MIN_RESCAN_SECONDS = 10
 QUOTE_URL = "https://qt.gtimg.cn/q="
 SEARCH_URL = "https://smartbox.gtimg.cn/s3/?v=2&t=all&q="
 NEWS_URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/news/info/search?page=1&type=2&n={count}&symbol={symbol}"
 NEWS_PER_STOCK = 5
 HTTP_SECONDS = 8
+# When a check finds rises and falls, the second popup waits for the first to close.
+ALERT_GAP_SECONDS = 20
 QUOTES_PER_REQUEST = 60
 MAX_CANDIDATES = 240
 WINDOW_WAIT_SECONDS = 30
@@ -60,7 +69,10 @@ LOGIN_POLL_SECONDS = 5
 # Words on 同花顺's login window; two or more of them mean the user has not logged in yet.
 LOGIN_MARKERS = ("密码登录", "短信登录", "扫码登录", "验证码登录", "注册账号", "忘记密码", "记住密码", "自动登录")
 SUMMARY_EVENT = "stock-summary"
-ALERT_EVENT = "stock-alert"
+PRICE_UP_EVENT = "stock-price-up"
+PRICE_DOWN_EVENT = "stock-price-down"
+PRICE_EVENTS = {"up": PRICE_UP_EVENT, "down": PRICE_DOWN_EVENT}
+ANALYSIS_EVENT = "stock-analysis"
 DETAILS_EVENT = "stock-details"
 OPENED_EVENT = "stock-app-opened"
 CLOSED_EVENT = "stock-app-closed"
@@ -320,6 +332,7 @@ def watch_settings() -> dict:
         "threshold_percent": threshold if threshold > 0 else DEFAULT_THRESHOLD_PERCENT,
         "interval_minutes": max(1, interval),
         "rescan_seconds": max(MIN_RESCAN_SECONDS, rescan),
+        "alert_mode": raw.get("alert_mode") if raw.get("alert_mode") in ALERT_MODES else ALERT_MODES[0],
         "stocks": stocks,
         "source": raw.get("source"),
         "updated": raw.get("updated"),
@@ -348,6 +361,14 @@ def set_threshold(percent: float) -> float:
     return percent
 
 
+def set_alert_mode(mode: str) -> str:
+    """``levels`` (the default) or ``every``; see ``ALERT_MODES``."""
+    if mode not in ALERT_MODES:
+        raise ValueError(f"the alert mode is one of {', '.join(ALERT_MODES)}")
+    _save(alert_mode=mode)
+    return mode
+
+
 def set_rescan(seconds: int) -> int:
     """How often the window is read again during the watch (``rescan_seconds``)."""
     if seconds < MIN_RESCAN_SECONDS:
@@ -370,28 +391,44 @@ def set_interval(minutes: int) -> int:
 class Alert:
     quote: Quote
     direction: str  # "up" or "down"
-    level: int  # multiples of the threshold reached
+    level: int  # multiples of the threshold reached; 0 in the ``every`` mode
+    previous: float | None = None  # ``every`` mode: the change at the last check
 
 
 def alert_state_path() -> Path:
     return get_user_workspace_dir() / "run" / "desktop-events-stock-alerts.json"
 
 
-def check_alerts(quotes: Iterable[Quote], threshold: float, state: dict) -> list[Alert]:
-    """Alerts for quotes whose change today reached a new multiple of ``threshold``; updates
-    ``state`` (``{symbol: {"day", "threshold", "up", "down"}}``) so a level alerts once per
-    day. Levels count multiples of one threshold, so a new threshold starts them over."""
+def check_alerts(quotes: Iterable[Quote], threshold: float, state: dict, mode: str = "levels") -> list[Alert]:
+    """Alerts for the quotes, updating ``state`` (``{symbol: {"day", "threshold", "up", "down",
+    "last"}}``).
+
+    ``levels``: when today's change reaches a new multiple of ``threshold``, once per level per
+    day; a new threshold starts the levels over. ``every``: whenever the change has gone up or
+    down since the last check (``last``), whatever the threshold. Both keep ``last`` up to date,
+    so switching modes starts from the latest change.
+    """
     alerts: list[Alert] = []
     for quote in quotes:
         record = state.get(quote.symbol)
-        if (not isinstance(record, dict) or record.get("day") != quote.day
-                or record.get("threshold") != threshold):
+        same_day = isinstance(record, dict) and record.get("day") == quote.day
+        if not same_day or record.get("threshold") != threshold:
+            last = record.get("last") if same_day else None
             record = {"day": quote.day, "threshold": threshold, "up": 0, "down": 0}
-        direction = "up" if quote.change_percent > 0 else "down"
-        level = int(abs(quote.change_percent) // threshold)
-        if level >= 1 and level > int(record.get(direction, 0)):
-            record[direction] = level
-            alerts.append(Alert(quote, direction, level))
+            if last is not None:
+                record["last"] = last
+        if mode == "every":
+            last = record.get("last")
+            if isinstance(last, (int, float)) and quote.change_percent != last:
+                direction = "up" if quote.change_percent > last else "down"
+                alerts.append(Alert(quote, direction, 0, float(last)))
+        else:
+            direction = "up" if quote.change_percent > 0 else "down"
+            level = int(abs(quote.change_percent) // threshold)
+            if level >= 1 and level > int(record.get(direction, 0)):
+                record[direction] = level
+                alerts.append(Alert(quote, direction, level))
+        record["last"] = quote.change_percent
         state[quote.symbol] = record
     return alerts
 
@@ -443,19 +480,23 @@ SUMMARY_PROMPT = (
     "numbers from the JSON. Keep every argument free of double quotes, backticks and $( ."
 )
 
-ALERT_PROMPT = (
-    "Stocks the user watches in 同花顺 just moved sharply: {{argument}}\n\n"
+ANALYSIS_PROMPT = (
+    "The user clicked 分析 on a JiuwenSwarm price alert and wants a deeper analysis of these stocks they "
+    "watch in 同花顺. Quotes and the latest headlines, fetched the moment they clicked: {{argument}}\n\n"
     "The first word is the popup language code (zh or en); the rest is JSON with name, symbol, price, "
-    "change_pct (today against the previous close, in percent) and news (the latest headlines: title, "
-    "time, source).\n\n"
-    "Explain each move from these headlines only: do not search the web, open a browser, start a browser "
-    "agent or run any other command. If no headline explains it, say the reason is unclear (for example "
-    "a market-wide move). Do not give buy or sell advice. Then report it with the JiuwenSwarm bee popup, "
-    "one quoted argument per line:\n"
-    "{python} -m jiuwenswarm.desktop_events notify --title \"<title>\" \"<line>\" \"<line>\" ...\n\n"
-    "One line per stock: <name> <change_pct>% then a colon and the main reason in one sentence. If the "
-    "language code is zh, write in Simplified Chinese (title like 股价异动原因); otherwise in English "
-    "(title like Why your stocks moved). Keep every line free of double quotes."
+    "change_pct (today against the previous close, in percent), time, and news (title, time, source).\n\n"
+    "Go beyond these headlines: run a few quick web searches for each company's latest announcements and "
+    "news and for today's sector and market moves; keep it brief, because the user is waiting for the "
+    "popup. Do not open a browser or start a browser agent. For each stock cover why it moved today, how "
+    "it has traded in recent days, the sector or market context, and the main risks or events to watch "
+    "next. Say plainly when the reason is unclear. Do not tell the user to buy or sell.\n\n"
+    "Then show it by running exactly this one command:\n"
+    "{python} -m jiuwenswarm.desktop_events stock-report --kind details --language <code> "
+    "--title \"<title>\" --line \"<line>\" --line \"<line>\" ...\n\n"
+    "One --line per stock: <name> <price> <change_pct>% then a colon and the analysis in at most 120 "
+    "Chinese characters or 70 English words. If the language code is zh, write in Simplified Chinese "
+    "(title like 股价异动分析); otherwise in English (title like Why your stocks moved). Use the real numbers "
+    "from the JSON. Keep every argument free of double quotes, backticks and $( ."
 )
 
 DETAILS_PROMPT = (
@@ -476,7 +517,7 @@ DETAILS_PROMPT = (
     "quotes, backticks and $( ."
 )
 
-PROMPTS = {SUMMARY_EVENT: SUMMARY_PROMPT, ALERT_EVENT: ALERT_PROMPT, DETAILS_EVENT: DETAILS_PROMPT}
+PROMPTS = {SUMMARY_EVENT: SUMMARY_PROMPT, ANALYSIS_EVENT: ANALYSIS_PROMPT, DETAILS_EVENT: DETAILS_PROMPT}
 
 
 def latest_argument(language: str, fetch: Callable[[Iterable[str]], dict[str, Quote]] = fetch_quotes,
@@ -486,13 +527,40 @@ def latest_argument(language: str, fetch: Callable[[Iterable[str]], dict[str, Qu
     watched = watch_settings()["stocks"]
     if not watched:
         return None
-    quotes = fetch(stock.symbol for stock in watched)
-    ordered = [quotes[stock.symbol] for stock in watched if stock.symbol in quotes]
-    return quotes_argument(language, ordered, news_for((quote.symbol for quote in ordered), news))
+    return argument_for(language, [stock.symbol for stock in watched], fetch, news)
+
+
+def argument_for(language: str, symbols: Iterable[str],
+                 fetch: Callable[[Iterable[str]], dict[str, Quote]] | None = None,
+                 news: Callable[[str], list[dict]] | None = None) -> str:
+    """Fresh quotes and headlines for ``symbols``, in their order, as a prompt argument."""
+    wanted = list(symbols)
+    quotes = (fetch or fetch_quotes)(wanted)
+    ordered = [quotes[symbol] for symbol in wanted if symbol in quotes]
+    return quotes_argument(language, ordered, news_for((quote.symbol for quote in ordered), news or fetch_news))
+
+
+def trade_code(symbol: str) -> str:
+    """The code a trading app takes: ``sh600519`` -> ``600519``, ``hk00700`` -> ``00700``,
+    ``usBABA`` -> ``BABA``."""
+    return symbol[2:] if len(symbol) > 2 and symbol[:2] in ("sh", "sz", "bj", "hk", "us") else symbol
+
+
+def button_argument(language: str, symbols: Iterable[str]) -> str:
+    """``<language> <symbol,symbol...>``: what an alert's 分析 and 买卖 buttons pass on."""
+    return f"{language} {','.join(symbols)}"
+
+
+def parse_button_argument(argument: str) -> tuple[str, list[str]]:
+    """The language and symbols of :func:`button_argument`; symbols are checked so a button
+    can only name quote symbols."""
+    language, _, rest = argument.strip().partition(" ")
+    symbols = [part for part in rest.replace(" ", "").split(",") if re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9.]{1,12}", part)]
+    return language, symbols
 
 
 def ensure_prompts() -> None:
-    """Write the summary and alert prompts on first use. A user who renamed one to
+    """Write the summary, analysis and details prompts on first use. A user who renamed one to
     ``<event>.md.disabled`` (or edited it) keeps theirs."""
     import sys
 
@@ -547,7 +615,7 @@ class StockWatcher:
         fetch: Callable[[Iterable[str]], dict[str, Quote]] = fetch_quotes,
         fire: Callable[[str, str], object] | None = None,
         ask: Callable[[str], str | None] | None = None,
-        show_alerts: Callable[[list[Alert], str, float, dict[str, list[dict]]], object] | None = None,
+        show_alerts: Callable[[list[Alert], str, float], object] | None = None,
         tell: Callable[[str, str], object] | None = None,
         news: Callable[[str], list[dict]] = fetch_news,
         changed: Callable[[str, list[Stock], list[Stock]], object] | None = None,
@@ -696,16 +764,32 @@ class StockWatcher:
         state = _load_state()
         alerts = check_alerts(
             [quotes[stock.symbol] for stock in self.stocks if stock.symbol in quotes],
-            settings["threshold_percent"], state,
+            settings["threshold_percent"], state, settings["alert_mode"],
         )
         _store_state(state)
-        if alerts:
-            events.log_line("stocks: alert " + ", ".join(
-                f"{alert.quote.name} {alert.quote.change_percent:+.2f}%" for alert in alerts))
+        from jiuwenswarm.desktop_events import preferences
+
+        acted: list[Alert] = []
+        shown = 0
+        for direction, event in PRICE_EVENTS.items():
+            group = [alert for alert in alerts if alert.direction == direction]
+            if not group:
+                continue
+            moves = ", ".join(f"{alert.quote.name} {alert.quote.change_percent:+.2f}%" for alert in group)
+            if not preferences.event_enabled(event):
+                events.log_line(f"stocks: {event} is turned off in settings ({moves})")
+                continue
+            events.log_line(f"stocks: {event} {moves}")
+            acted.extend(group)
             if self.show_alerts is not None:
-                headlines = news_for((alert.quote.symbol for alert in alerts), self.news)
-                self.show_alerts(alerts, self.language, settings["threshold_percent"], headlines)
-        return alerts
+                if shown and self.stopped.wait(ALERT_GAP_SECONDS):
+                    break
+                self.show_alerts(group, self.language, settings["threshold_percent"])
+                shown += 1
+            # Then the event's own hooks (and a prompt, if the user wrote one), with headlines.
+            headlines = news_for((alert.quote.symbol for alert in group), self.news)
+            self.fire(event, quotes_argument(self.language, [alert.quote for alert in group], headlines))
+        return acted
 
     def run(self) -> None:
         if not self.wait_for_login():
@@ -723,7 +807,7 @@ class StockWatcher:
             self.fire(SUMMARY_EVENT, quotes_argument(self.language, ordered, headlines))
         # The opening summary already covers today's moves; alerts start from here.
         state = _load_state()
-        check_alerts(ordered, watch_settings()["threshold_percent"], state)
+        check_alerts(ordered, watch_settings()["threshold_percent"], state, watch_settings()["alert_mode"])
         _store_state(state)
         # Two clocks: the window is read every rescan_seconds (default 30), prices are
         # checked every interval_minutes (default 5).

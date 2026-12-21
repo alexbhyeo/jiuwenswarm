@@ -89,7 +89,7 @@ jiuwenswarm-events listen --boot --battery-threshold 10 --cpu-threshold 60
 # 不启动监听器，直接手动触发一次事件（走钩子 + 提示词，用于单独测试某个事件）。
 jiuwenswarm-events fire power-changed battery
 
-# 查看或设置内置通知（断电提醒，以及 macOS 上的 CPU 过高弹窗）的语言：EN 英文（默认）或 CN 中文，下一条通知起生效，无需重启监听器。
+# 查看或设置应用语言（即 Web「设置 > 常规 > 语言」，内置通知跟随它）：EN 英文或 CN 中文，下一条通知起生效，无需重启监听器。
 jiuwenswarm-events language
 jiuwenswarm-events language CN
 
@@ -122,14 +122,20 @@ jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python
 2. **开盘概览**：取行情与每只股票的最新资讯（腾讯），交给 agent 经 Gateway 汇总，蜜蜂弹窗每股一行，
    「详情」在点击时重新获取最新行情与资讯，由 agent 为每只股票写一两句总结，弹窗完整显示（自动换行），
    不保存报告文件。也可运行 `jiuwenswarm-events stock-details`。
-3. **异动提醒**：每 5 分钟取一次行情（不调用模型），当日涨跌幅每达到 3% 的整数倍（3%、6%…，涨跌分开、
-   每档每天一次）弹出提醒，「分析」让 agent 根据资讯解释原因。
+3. **股价上涨 / 股价下跌**：每 5 分钟取一次行情（不调用模型），当日涨幅或跌幅每达到 3% 的整数倍（3%、6%…，
+   每档每天一次）分别触发 `stock-price-up` / `stock-price-down` 事件并弹出对应提醒，两者在设置页各有开关和通知。
+   弹窗按钮：
+   - 「分析」：重新获取这些股票的行情与资讯，agent 再做几次网络搜索，逐股分析异动原因、近期走势、板块与大盘、
+     风险与看点（不给买卖建议），以弹窗显示。也可运行 `jiuwenswarm-events stock-analyse "zh sh600519"`。
+   - 「买卖」：把同花顺切到前台（未运行则打开），并把第一只股票的代码复制到剪贴板，在交易界面粘贴即可。
+     不会向同花顺输入任何内容，也不会下单。
 
 ```bash
 jiuwenswarm-events stocks                     # 查看列表、阈值与间隔
 jiuwenswarm-events stocks set 600519 腾讯控股 BABA   # 手动设定列表（代码或名称）
 jiuwenswarm-events stocks threshold 3         # 提醒阈值（%）
 jiuwenswarm-events stocks interval 5          # 行情检查间隔（分钟）
+jiuwenswarm-events stocks mode every          # 演示用：涨幅% 比上次检查上升 / 下降即提醒（恢复：mode levels）
 jiuwenswarm-events stocks rescan 30           # 重新读取窗口的间隔（秒，最短 10）
 jiuwenswarm-events stocks scan                # 立即从同花顺窗口读一次（只显示，不保存）
 ```
@@ -142,8 +148,23 @@ jiuwenswarm-events stocks scan                # 立即从同花顺窗口读一�
   建好空目录）。
 - 提示词：`<root>/profile/desktop_events/agent-events/<event>.md`；`install` 只会写
   `<event>.md.sample`，需要手动去掉 `.sample` 后缀才会被使用，避免覆盖已有自定义内容。
-- 设置：`<root>/profile/desktop_events/settings.json`（目前只有 `language`，由
-  `jiuwenswarm-events language EN|CN` 写入）。
+- 设置：`<root>/profile/desktop_events/settings.json`：提示词路线 `route`、
+  盯盘 `stock_watch`，以及 Web「设置 > 系统监控」写入的 `events`（各事件开关）和 `notifications`
+  （各内置通知的开关与自定义中英文文字）。监听器每个事件都重新读取，修改后无需重启。
+
+## 在 Web 设置里开关事件和通知
+
+「设置 > 系统监控」：
+- **启用系统监控**：启动或停止监听器。通知语言跟随「常规 > 语言」（`config.yaml` 的 `preferred_language`）。
+- **智能体与钩子的通知**（与开关同一区）：智能体完成后的回报、开盘概览与详情、钩子用 notify 弹出的消息；只能开关，文字由它们生成。
+- **事件**：已实现的事件（断电 / 插电、CPU 占用过高、同花顺盯盘、股价上涨、股价下跌，后三项仅 macOS），默认打开。
+  股价上涨 / 下跌由盯盘产生，关闭同花顺盯盘时这两项不可用。关闭某个事件后
+  监听器不再处理它（不弹通知、不运行钩子和提示词）。
+- **开发中事件**：监听器已能感知、但还没有内置处理的事件（电量过低、网络变化、浅色 / 深色模式、USB 设备与
+  磁盘、锁屏 / 解锁、睡眠 / 唤醒、登录后、系统更新完成），默认关闭；为它添加钩子或提示词后可在这里打开。
+- **事件的通知**：只有一条通知的事件（断电 / 插电、CPU 占用过高、股价上涨、股价下跌）在同一行放「编辑通知」，开关同时控制事件和通知；
+  同花顺盯盘的两条通知（自选股变化 / 关闭）列在下方，可单独关闭（只隐藏弹窗，事件照常运行）。事件关闭时这些控件不可用。「编辑通知」可分别改写中文和英文的标题和正文，
+  留空使用默认文字；正文可用 `{percent}`、`{threshold}` 等占位符。
 - 日志：`<root>/logs/desktop_events/events.log`。
 
 `<root>` 即 `JIUWENSWARM_DATA_DIR`，未设置时为 `~/.jiuwenswarm`。

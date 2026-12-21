@@ -19,7 +19,6 @@
 }
 
 .settings-section__heading p {
-  max-width: 70ch;
   margin: 2px 0 0;
   color: var(--color-settings-text-secondary);
   font-size: 14px;

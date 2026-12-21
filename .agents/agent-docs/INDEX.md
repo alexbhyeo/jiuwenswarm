@@ -739,6 +739,7 @@ generated: true
 | [F_20261207_0143_external-cli-history-and-hint-fixes](features/F_20261207_0143_external-cli-history-and-hint-fixes.md) | F | 三方 CLI 路径历史与落闸提示修复（#6753 六笔） | yuhaiquan | 无独立 D：#6753 的系列缺陷修复（需求来自用户实测反馈），无独立设计文档；行为目标以既有 spec 槽位（external_cli 扁平投影/保存管线/前端设置组件）与用户确认为准。 |
 | [F_20261209_1122_mcp-api-v2](features/F_20261209_1122_mcp-api-v2.md) | F | 连接器（MCP）接口 v2 | 待确认 | 无独立 D：— |
 | [F_20261209_1122_plugin-package-api-v2](features/F_20261209_1122_plugin-package-api-v2.md) | F | Agent 插件接口 v2 | 待确认 | 无独立 D：— |
+| [F_20261221_1040_desktop-events-settings-page](features/F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
 | [B_20261030_1250_org-snapshot-removes-mirrored-workers](bugfix/jiuwenswarm/channels/web/frontend/B_20261030_1250_org-snapshot-removes-mirrored-workers.md) | B | 组织 UI 快照投影整表覆盖导致镜像 workflow worker 从成员面板消失 | xiajing | 无独立 D：对既有"快照完整替换"契约（跨 Team 切换不串数据）的成员级例外修复，属 F_20261027_1026 特性线的验证期 bugfix，无独立设计文档。 |
 | [B_20261103_1112_raw-file-range-seek](bugfix/jiuwenswarm/channels/web/B_20261103_1112_raw-file-range-seek.md) | B | /file-api/raw-file 不支持 Range 请求导致 design 模式视频预览进度条不可快进 | openjiuwen_ai | 无独立 D：根因与修法均为标准 HTTP 单区间 Range 语义（对齐 gateway 既有 serve_file_chunks 实现），无独立设计。 |
 | [B_20261105_0941_app-stop-graceful-and-page-close](bugfix/jiuwenswarm/extensions/app_market/app-stop-graceful-and-page-close.md) | B | 应用市场停止强杀跳过应用清理与页面关闭无感知 | kdgmpw | 无独立 D：修复依据既有契约（app-builder SKILL.md 的"应用负责优雅退出和会话清理、市场只终止进程"与扩展 README 的运行描述），无独立 D；新增契约已固化为 specs/jiuwenswarm/extensions/app_market/S_02_app-market-stop-and-page-lifecycle.md。 |
@@ -1195,6 +1196,7 @@ generated: true
 | [F_20261216_1825_desktop-events-warm-agent](features/F_20261216_1825_desktop-events-warm-agent.md) | F | 桌面事件常驻 Agent（预热 Runtime 应答事件提示词） | alexbhyeo | 无独立 D：用户在会话中确认方案 A（常驻桌面 Agent + 兜底新进程）后直接实施，无独立 D；设计与验证记录在本文与 desktop_events/ARCHITECTURE.md 第 6 节。 |
 | [F_20261217_1432_desktop-events-via-gateway](features/F_20261217_1432_desktop-events-via-gateway.md) | F | 桌面事件经 Gateway 应答并退役常驻桌面 Agent | alexbhyeo | D-20261217-1328-desktop-events-via-gateway（非本仓或待定位） |
 | [F_20261217_1702_ths-stock-watch](features/F_20261217_1702_ths-stock-watch.md) | F | 同花顺自选股盯盘（截图识别自选股、开盘概览、异动提醒） | alexbhyeo | D-20261217-1639-ths-stock-watch（非本仓或待定位） |
+| [F_20261221_1040_desktop-events-settings-page](features/F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 

@@ -154,3 +154,43 @@ def test_panel_reports_whether_the_listener_runs(monkeypatch, running, expected)
     panel = config_service.get_panel()
     assert panel["system_control_enabled"] == expected
     assert panel["system_control_available"] == "true"
+
+
+def test_system_monitor_preferences_are_saved(monkeypatch):
+    from jiuwenswarm.common.config_panel import config_set_handlers as handlers
+    from jiuwenswarm.desktop_events import preferences
+
+    stored = []
+    monkeypatch.setattr(preferences, "apply_text", lambda value: stored.append(value))
+    monkeypatch.setattr(handlers, "get_config_raw", lambda: {})
+    result = handlers.apply_config_payload({"system_monitor_preferences": '{"events":{"cpu-high":false}}'})
+    assert stored == ['{"events":{"cpu-high":false}}']
+    assert "system_monitor_preferences" in result.yaml_updated
+    assert ConfigChangeSet(env_updates={}, yaml_updated=["system_monitor_preferences"]).reload_scopes == {"web_ui"}
+
+
+def test_bad_system_monitor_preferences_reach_the_panel(monkeypatch):
+    from jiuwenswarm.common.config_panel import config_set_handlers as handlers
+    from jiuwenswarm.common.config_panel.models_handlers import ConfigPanelBadRequest
+    from jiuwenswarm.desktop_events import preferences
+
+    def refuse(value):
+        raise ValueError("unknown event 'nope'")
+
+    monkeypatch.setattr(preferences, "apply_text", refuse)
+    monkeypatch.setattr(handlers, "get_config_raw", lambda: {})
+    with pytest.raises(ConfigPanelBadRequest, match="unknown event"):
+        handlers.apply_config_payload({"system_monitor_preferences": '{"events":{"nope":true}}'})
+
+
+def test_panel_carries_the_system_monitor_page(monkeypatch):
+    from jiuwenswarm.desktop_events import control
+
+    monkeypatch.setattr(config_service, "_read_raw_config", lambda: {})
+    monkeypatch.setattr(control, "listener_running", lambda: False)
+    monkeypatch.setattr(control, "system_monitor_values", lambda: {
+        "system_monitor_preferences": "{}", "system_monitor_catalog": '{"events":[]}',
+    })
+    panel = config_service.get_panel()
+    assert panel["system_monitor_catalog"] == '{"events":[]}'
+    assert "system_monitor_language" not in panel

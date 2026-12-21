@@ -15,7 +15,8 @@
 //     prompt) with `<python> -m jiuwenswarm.desktop_events fire <name> <argument>`, the
 //     ticked values appended to <argument> after a space;
 //   - run:<command>[:<argument>]: runs `<python> -m jiuwenswarm.desktop_events <command>
-//     <argument>` right away, for a command in RUNNABLE_COMMANDS only (opening a form).
+//     <argument>` right away, for a command in RUNNABLE_COMMANDS only (opening a form,
+//     analysing or opening the trading app for an alert's stocks).
 // <max-seconds> is a hard
 // stop in case the page never says "done". The page file is deleted as soon as it has
 // loaded, so a popup that is killed early leaves nothing behind.
@@ -39,7 +40,7 @@ function pumpEvents(app, seconds) {
   }
 }
 
-const RUNNABLE_COMMANDS = ['optimise', 'stock-details', 'stock-recheck'];
+const RUNNABLE_COMMANDS = ['optimise', 'stock-details', 'stock-recheck', 'stock-analyse', 'stock-trade'];
 
 function splitTarget(target, scheme) {
   const [name, ...rest] = target.slice(scheme.length).split(':');

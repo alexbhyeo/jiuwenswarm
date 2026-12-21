@@ -17,9 +17,10 @@ from datetime import datetime
 from pathlib import Path
 
 import psutil
+import yaml
 
 from jiuwenswarm.common.i18n import t, try_normalize_preferred_language
-from jiuwenswarm.common.paths import get_logs_dir, get_profile_data_dir, get_user_workspace_dir
+from jiuwenswarm.common.paths import get_config_file, get_logs_dir, get_profile_data_dir, get_user_workspace_dir
 
 # Every event the bridge knows, with what ``{{argument}}`` holds for it. The first six are
 # Omarchy's hooks (``pre-update`` stands in for ``pre-refresh-pacman``); the rest are the
@@ -45,7 +46,9 @@ EVENTS: dict[str, str] = {
     "stock-app-opened": "the popup language code: the watched trading app started",
     "stock-app-closed": "the popup language code: the watched trading app quit",
     "stock-summary": "the language code, then JSON quotes of the watchlist (name, symbol, price, change_pct, time)",
-    "stock-alert": "the language code, then JSON quotes of the stocks that moved past the alert threshold",
+    "stock-price-up": "the language code, then JSON quotes and headlines of the stocks that rose past a new threshold level",
+    "stock-price-down": "the language code, then JSON quotes and headlines of the stocks that fell past a new threshold level",
+    "stock-analysis": "the language code, then JSON quotes and headlines fetched when 分析 was clicked on a price alert",
     "stock-details": "the language code, then JSON quotes and headlines fetched when 详情 was clicked",
 }
 
@@ -389,17 +392,37 @@ def _read_settings() -> dict:
     return settings if isinstance(settings, dict) else {}
 
 
+def write_settings(settings: dict) -> None:
+    """Replace ``settings.json``; written to a temporary file first, so a reader never sees half of it."""
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(json.dumps(settings, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def language_config_file() -> Path:
+    """``config.yaml``, whose ``preferred_language`` is the app's language (Settings > General >
+    Language): the notifications follow it."""
+    return get_config_file()
+
+
 def notification_language() -> str:
-    """``zh`` or ``en``: the language the built-in notifications are shown in, read fresh
-    each time so a change applies without restarting the listener; English when unset or
-    unreadable."""
-    language = try_normalize_preferred_language(_read_settings().get("language"))
+    """``zh`` or ``en``: the app's language (Settings > General > Language), which the built-in
+    notifications are shown in. Read fresh each time, so a change applies without restarting
+    the listener; English when unset or unreadable."""
+    try:
+        data = yaml.safe_load(language_config_file().read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        data = None
+    language = try_normalize_preferred_language(data.get("preferred_language")) if isinstance(data, dict) else None
     return language or DEFAULT_NOTIFICATION_LANGUAGE
 
 
 def set_notification_language(raw: str) -> str:
-    """Store the notification language: ``en`` or ``cn`` (``zh`` and other aliases the i18n
-    catalog accepts work too); returns it normalized to ``zh``/``en``.
+    """Set the app's language, which the notifications follow: ``en`` or ``cn`` (``zh`` and
+    other aliases the i18n catalog accepts work too); returns it normalized to ``zh``/``en``.
+    The web UI shows it under Settings > General > Language.
 
     Raises:
         ValueError: ``raw`` is not a language the notifications come in.
@@ -407,11 +430,14 @@ def set_notification_language(raw: str) -> str:
     language = try_normalize_preferred_language(raw)
     if language is None:
         raise ValueError(f"unsupported language {raw!r}; use EN or CN")
-    settings = _read_settings()
-    settings["language"] = language
-    path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    path = language_config_file()
+    if path.is_file():
+        from jiuwenswarm.common.config import set_preferred_language_in_config_file
+
+        set_preferred_language_in_config_file(path, language)  # keeps the rest of the file and its comments
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"preferred_language: {language}\n", encoding="utf-8")
     return language
 
 
@@ -439,19 +465,19 @@ def set_agent_route(raw: str) -> str:
         raise ValueError(f"unsupported route {raw!r}; use {', '.join(ROUTES)}")
     settings = _read_settings()
     settings["route"] = route
-    path = settings_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    write_settings(settings)
     return route
 
 
 def unplug_notification(language: str | None = None) -> tuple[str, str]:
     """The unplug notification's ``(title, body)`` in ``language`` (default: the stored
     notification language)."""
+    from jiuwenswarm.desktop_events import preferences
+
     language = language or notification_language()
     return (
-        t("desktop_events.unplugged.title", language=language),
-        t("desktop_events.unplugged.body", language=language),
+        preferences.message("unplugged", "title", language),
+        preferences.message("unplugged", "body", language),
     )
 
 
@@ -459,7 +485,7 @@ def notify_power_changed(argument: str) -> None:
     """Default behavior for the built-in ``power-changed`` event: tell the user right away
     when they unplug (``argument == "battery"``), in the stored notification language;
     plugging back in stays silent."""
-    if argument == "battery":
+    if argument == "battery" and notification_allowed("unplugged"):
         notify(*unplug_notification())
 
 
@@ -504,9 +530,28 @@ def format_cpu_notification(percent: str, processes: list[tuple[int, str, float]
     return "\n".join(lines)
 
 
+def notification_allowed(notification_id: str) -> bool:
+    """Whether a built-in popup is switched on in the settings page; logs it when not."""
+    from jiuwenswarm.desktop_events import preferences
+
+    if preferences.notification_enabled(notification_id):
+        return True
+    log_line(f"notify: {notification_id} is turned off in settings")
+    return False
+
+
 def notify_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None:
     """Default behavior for the built-in ``cpu-high`` event: show the overall percentage and
     the processes the listener already found most responsible for it (passed in by the poll
     loop, not recomputed here: a fresh ``top_cpu_processes()`` call right now would read ~0%,
     having had no time since its own last call to measure a real delta)."""
-    notify(CPU_HIGH_NOTIFICATION_TITLE, format_cpu_notification(percent, processes))
+    from jiuwenswarm.desktop_events import preferences
+
+    if not notification_allowed("cpu_high"):
+        return
+    # The Windows balloon keeps its own English default; the user's text replaces it once typed.
+    language = notification_language()
+    title = preferences.custom_message("cpu_high", "title", language) or CPU_HIGH_NOTIFICATION_TITLE
+    lead = preferences.custom_message("cpu_high", "body", language, percent=percent)
+    body = format_cpu_notification(percent, processes)
+    notify(title, f"{lead}\n{body}" if lead else body)

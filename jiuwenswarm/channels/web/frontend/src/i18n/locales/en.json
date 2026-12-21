@@ -1243,7 +1243,8 @@
       "archivedTasks": "Archived Tasks",
       "experimental": "Experimental",
       "systemPluginRecovery": "System plugin recovery",
-      "appearance": "Appearance"
+      "appearance": "Appearance",
+      "systemMonitor": "System monitoring"
     },
     "appearance": {
       "uiFont": "Interface font",
@@ -1654,8 +1655,7 @@
       "multiModelCollaboration": "Multi-model collaboration",
       "toolOptimize": "Tool retrieval optimization",
       "designMode": "Design Mode",
-      "computerControl": "Computer control",
-      "systemControl": "System monitoring"
+      "computerControl": "Computer control"
     },
     "taskAsr": {
       "dialogTitle": "Configure speech transcription model",
@@ -2127,6 +2127,113 @@
         "scoreInvalid": "Enter a finite number between 0 and 1.",
         "intervalInvalid": "Enter an integer greater than 0."
       }
+    },
+    "systemMonitor": {
+      "eventsTitle": "Events",
+      "eventsDescription": "When an event is off, the listener ignores it: no notification, and its hooks and agent prompt don't run. An event with one popup has Edit notification on the same row, and its switch covers the event and the popup. An event with several popups lists them underneath, each with its own switch (it only hides that popup; the event still runs). Edit notification rewords a popup (Chinese and English are set separately; General > Language decides which is shown). Empty lines use the default.",
+      "macOnly": "macOS only.",
+      "requires": "Turn on {{name}} first.",
+      "customised": "Customised",
+      "editText": "Edit notification",
+      "dialogTitle": "Edit notification: {{name}}",
+      "dialogDescription": "Chinese and English are set separately; General > Language decides which one is shown. Empty lines use the default shown in grey.",
+      "resetDefault": "Reset to default",
+      "placeholdersHint": "Placeholders: {{names}}, replaced with the real values when shown.",
+      "defaultHint": "Empty lines use the default text.",
+      "languages": {
+        "zh": "中文",
+        "en": "English"
+      },
+      "fields": {
+        "title": "Title",
+        "body": "Body"
+      },
+      "events": {
+        "power-changed": {
+          "title": "Unplugged / plugged in",
+          "description": "A reminder when you unplug, with Power saving; the screen brightness comes back when you plug in."
+        },
+        "battery-low": {
+          "title": "Low battery",
+          "description": "On battery and below the threshold (10% by default)."
+        },
+        "cpu-high": {
+          "title": "High CPU usage",
+          "description": "A reminder when CPU use goes above the threshold (60% by default); the agent can stop busy apps."
+        },
+        "network-changed": {
+          "title": "Network changes",
+          "description": "The internet connection comes or goes."
+        },
+        "theme-set": {
+          "title": "Light / dark mode",
+          "description": "The system appearance changes."
+        },
+        "device": {
+          "title": "USB devices and disks",
+          "description": "A USB device or disk is plugged in, removed, mounted or ejected."
+        },
+        "lock": {
+          "title": "Lock / unlock",
+          "description": "The screen is locked or unlocked."
+        },
+        "sleep": {
+          "title": "Sleep / wake",
+          "description": "The computer goes to sleep or wakes up."
+        },
+        "post-boot": {
+          "title": "After sign-in",
+          "description": "You sign in and the listener starts."
+        },
+        "post-update": {
+          "title": "Update installed",
+          "description": "After a system or software update is installed."
+        },
+        "stock-watch": {
+          "title": "同花顺 stock watch",
+          "description": "Watches your watchlist once 同花顺 is open and logged in: an opening summary, latest prices when it closes. Price alerts are the two items below."
+        },
+        "stock-price-up": {
+          "title": "Price up",
+          "description": "With the 同花顺 stock watch on: an alert each time a stock's rise today reaches a new multiple of the threshold (3% by default), with Analyse and Buy/Sell buttons."
+        },
+        "stock-price-down": {
+          "title": "Price down",
+          "description": "With the 同花顺 stock watch on: an alert each time a stock's fall today reaches a new multiple of the threshold (3% by default), with Analyse and Buy/Sell buttons."
+        }
+      },
+      "notifications": {
+        "unplugged": {
+          "title": "Unplugged",
+          "description": "The bee popup when you unplug, with a Power saving button."
+        },
+        "cpu_high": {
+          "title": "High CPU alert",
+          "description": "The popup when CPU use is high, listing the busiest apps with an Optimise button."
+        },
+        "stock_price_up": {
+          "title": "Price up",
+          "description": "Shown in the Price up event row."
+        },
+        "stock_price_down": {
+          "title": "Price down",
+          "description": "Shown in the Price down event row."
+        },
+        "stock_changed": {
+          "title": "Watchlist changes",
+          "description": "When stocks are added to or removed from the watchlist in the 同花顺 window."
+        },
+        "stock_closed": {
+          "title": "同花顺 closed",
+          "description": "When 同花顺 closes and the watch stops; the body shows only when no prices can be fetched."
+        },
+        "agent_messages": {
+          "title": "Agent and hook messages",
+          "description": "What the agent shows when it's done (for example power saving is on), the stock summary and details, and messages your hooks show with notify. Their text is written by them."
+        }
+      },
+      "devEventsTitle": "Events in development",
+      "devEventsDescription": "The listener can detect these, but nothing is built for them yet (no popup or action), so they are off by default. Turn one on here after adding a hook or agent prompt for it."
     }
   },
   "trajectory": {

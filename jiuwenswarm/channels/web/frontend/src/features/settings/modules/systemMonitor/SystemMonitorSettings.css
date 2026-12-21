@@ -1,0 +1,43 @@
+/* Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved. */
+
+.settings-system-monitor__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-system-monitor__dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-system-monitor__language {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-system-monitor__language h3 {
+  margin: 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-border-default);
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.settings-system-monitor__field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.settings-system-monitor__hint {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}

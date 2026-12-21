@@ -45,7 +45,7 @@ import psutil
 
 from jiuwenswarm.common.i18n import t
 from jiuwenswarm.common.paths import get_user_workspace_dir
-from jiuwenswarm.desktop_events import events, stocks
+from jiuwenswarm.desktop_events import events, preferences, stocks
 from jiuwenswarm.desktop_events.registry import EventSource, sources_for
 from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, DEFAULT_CPU_THRESHOLD, EventTracker
 
@@ -398,6 +398,14 @@ class Listener:
 
     def _emit(self, fired: list[tuple[str, str]]) -> None:
         for event, argument in fired:
+            if not preferences.event_enabled(event):
+                # Switched off on the settings page: no popup, hooks or prompt. A watch that
+                # was already running still ends when the app closes.
+                events.log_line(f"listener: {event} is turned off in settings")
+                if event == stocks.CLOSED_EVENT:
+                    self._stop_stock_watch()
+                    self._stock_opened = False
+                continue
             if event == stocks.OPENED_EVENT:
                 # Fired once the user has logged in (_stock_logged_in), not when it starts.
                 events.log_line("listener: the watched app started; waiting for the login")
@@ -764,7 +772,10 @@ BODY_ROWS_FITTING = 4
 ITEM_GAP_HEIGHT = 17  # the gap and divider between two items (mascot_popup.html .item + .item)
 # Characters of a 14 px row in the card (CJK counts double): how long rows wrap.
 BODY_ROW_WIDTH = 44
-MASCOT_MAX_HEIGHT = 720
+MASCOT_MAX_HEIGHT = 720  # taller bodies scroll inside the card
+# The page closes itself after its seconds, but not while the pointer is on it (someone reading
+# a long analysis); the script still stops this long after, should the page never say so.
+MASCOT_READING_SECONDS = 300
 MASCOT_STARTUP_SECONDS = 3.0
 ACTIVITY_MONITOR_PATH = "/System/Applications/Utilities/Activity Monitor.app"
 BATTERY_SETTINGS_URL = "x-apple.systempreferences:com.apple.Battery-Settings.extension"
@@ -908,7 +919,7 @@ def show_mascot_notification(
         process = subprocess.Popen(
             [
                 "osascript", "-l", "JavaScript", str(MASCOT_SCRIPT_PATH), handle.name,
-                str(width), str(height), str(seconds + 10), sys.executable, *targets,
+                str(width), str(height), str(seconds + MASCOT_READING_SECONDS), sys.executable, *targets,
             ],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             start_new_session=True,
@@ -931,11 +942,11 @@ def show_mascot_notification(
 def cpu_high_message(percent: str, processes: list[tuple[int, str, float]], language: str) -> tuple[str, str]:
     """The mascot's ``(title, body)`` for ``cpu-high`` in ``language``: the bee speaking in
     the first person ("I'm running out of CPU..."), then one line per process."""
-    lines = [t("desktop_events.cpu_high.lead", language=language, percent=percent)]
+    lines = [preferences.message("cpu_high", "body", language, percent=percent)]
     if processes:
         lines.append(t("desktop_events.cpu_high.apps_intro", language=language))
         lines += [f"{name} (PID {pid}): {usage:.0f}%" for pid, name, usage in processes]
-    return t("desktop_events.cpu_high.title", language=language), "\n".join(lines)
+    return preferences.message("cpu_high", "title", language), "\n".join(lines)
 
 
 def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None:
@@ -943,6 +954,8 @@ def show_cpu_high(percent: str, processes: list[tuple[int, str, float]]) -> None
     with the overall percentage and the processes measured by the same poll, a button that
     opens Activity Monitor and an "Optimise" one that opens ``show_optimise_form``; a plain
     dialog when the popup cannot be shown."""
+    if not events.notification_allowed("cpu_high"):
+        return
     language = events.notification_language()
     title, body = cpu_high_message(percent, processes, language)
     if not show_mascot_notification(
@@ -973,7 +986,7 @@ def show_power_changed(argument: str) -> None:
             if restored is not None:
                 events.log_line(f"power-changed: brightness restored to {round(restored * 100)}%")
         return
-    if argument != "battery":
+    if argument != "battery" or not events.notification_allowed("unplugged"):
         return
     language = events.notification_language()
     title, body = events.unplug_notification(language)
@@ -1029,6 +1042,11 @@ def ask_watchlist(language: str) -> str | None:
 def stock_alert_lines(alerts: Sequence[stocks.Alert], language: str) -> list[str]:
     lines = []
     for alert in alerts:
+        if alert.previous is not None:  # the ``every`` mode: what changed since the last check
+            lines.append(t("desktop_events.stocks.moved", language=language, name=alert.quote.name,
+                           before=f"{alert.previous:+.2f}", after=f"{alert.quote.change_percent:+.2f}",
+                           price=f"{alert.quote.price:g}"))
+            continue
         key = "desktop_events.stocks.alert_up" if alert.direction == "up" else "desktop_events.stocks.alert_down"
         quote = alert.quote
         lines.append(t(key, language=language, name=quote.name,
@@ -1036,21 +1054,62 @@ def stock_alert_lines(alerts: Sequence[stocks.Alert], language: str) -> list[str
     return lines
 
 
-def show_stock_alerts(
-    alerts: Sequence[stocks.Alert], language: str, threshold: float, news: dict[str, list[dict]] | None = None,
-) -> bool:
-    """The bee alert for stocks that moved past a new multiple of the threshold, with 分析
-    asking the agent why (``stock-alert``)."""
+ANALYSE_COMMAND = "stock-analyse"
+TRADE_COMMAND = "stock-trade"
+PRICE_NOTIFICATIONS = {"up": "stock_price_up", "down": "stock_price_down"}
+
+
+def show_stock_alerts(alerts: Sequence[stocks.Alert], language: str, threshold: float) -> bool:
+    """The bee alert for stocks that rose (or fell: one direction per popup) past a new
+    multiple of the threshold. 分析 runs ``stock-analyse`` (a deeper analysis by the agent),
+    买卖 runs ``stock-trade`` (the trading app in front, the code on the clipboard)."""
     if not alerts:
         return False
-    lead = t("desktop_events.stocks.alert_lead", language=language, threshold=f"{threshold:g}")
-    argument = stocks.quotes_argument(language, [alert.quote for alert in alerts], news or {})
+    notification = PRICE_NOTIFICATIONS[alerts[0].direction]
+    if not events.notification_allowed(notification):
+        return False
+    argument = stocks.button_argument(language, [alert.quote.symbol for alert in alerts])
+    if alerts[0].previous is not None:  # the ``every`` mode: no threshold to speak of
+        lead = t(f"desktop_events.stocks.{alerts[0].direction}_since_lead", language=language)
+    else:
+        lead = preferences.message(notification, "body", language, threshold=f"{threshold:g}")
     return show_mascot_notification(
-        t("desktop_events.stocks.alert_title", language=language),
+        preferences.message(notification, "title", language),
         "\n".join([lead, *stock_alert_lines(alerts, language)]),
-        actions=[(t("desktop_events.stocks.analyse", language=language), agent_action(stocks.ALERT_EVENT, argument))],
-        seconds=STOCK_REPORT_SECONDS,
+        actions=[
+            (t("desktop_events.stocks.analyse", language=language), f"run:{ANALYSE_COMMAND}:{argument}"),
+            (t("desktop_events.stocks.trade", language=language), f"run:{TRADE_COMMAND}:{argument}"),
+        ],
     )
+
+
+def show_stock_analysis_wait(language: str, names: Sequence[str]) -> bool:
+    """Shown at once when 分析 is clicked, while the agent searches and writes."""
+    return show_mascot_notification(
+        t("desktop_events.stocks.analysis_wait_title", language=language),
+        t("desktop_events.stocks.analysis_wait_body", language=language, names=("、" if language == "zh" else ", ").join(names)),
+    )
+
+
+def open_for_trade(symbol: str, name: str, language: str) -> bool:
+    """What 买卖 does: bring the trading app to the front (opening it if needed) and put the
+    stock's code on the clipboard, to paste into its trade screen. It never types into the
+    app or places an order: the user trades themselves."""
+    code = stocks.trade_code(symbol)
+    try:
+        subprocess.run(["pbcopy"], input=code.encode("utf-8"), check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
+        events.log_line(f"stocks: could not copy {code} to the clipboard: {error}")
+        code = ""
+    app = stocks.watch_settings()["app"]
+    opened = subprocess.run(["open", "-a", app], capture_output=True, check=False).returncode == 0
+    events.log_line(f"stocks: trade {name} {symbol}: " + ("opened " + app if opened else f"could not open {app}"))
+    key = "desktop_events.stocks.trade_body" if code else "desktop_events.stocks.trade_body_no_code"
+    show_mascot_notification(
+        t("desktop_events.stocks.trade_title", language=language, app=Path(app).stem),
+        t(key, language=language, name=name, code=code, app=Path(app).stem),
+    )
+    return opened
 
 
 def show_unmatched_stocks(language: str, entries: str) -> bool:
@@ -1090,10 +1149,10 @@ def show_watchlist_changed(language: str, added: Sequence[stocks.Stock], removed
     """The bee when the watchlist read from the window changed during the watch."""
     lines = [t("desktop_events.stocks.added", language=language, name=stock.name) for stock in added]
     lines += [t("desktop_events.stocks.removed", language=language, name=stock.name) for stock in removed]
-    if not lines:
+    if not lines or not events.notification_allowed("stock_changed"):
         return False
     return show_mascot_notification(
-        t("desktop_events.stocks.changed_title", language=language), "\n".join(lines), wrap=True, items=True,
+        preferences.message("stock_changed", "title", language), "\n".join(lines), wrap=True, items=True,
     )
 
 
@@ -1127,6 +1186,8 @@ def show_stock_closed(language: str) -> bool:
     """The bee when the trading app closes: the watch stopped, with each watched stock's
     latest price and change today (quotes only, no model). Without a list, or when the quote
     service fails, just the note that it stopped."""
+    if not events.notification_allowed("stock_closed"):
+        return False
     watched = stocks.watch_settings()["stocks"]
     lines: list[str] = []
     if watched:
@@ -1136,9 +1197,9 @@ def show_stock_closed(language: str) -> bool:
         except OSError as error:
             events.log_line(f"stocks: closing quotes failed: {error}")
     if not lines:
-        lines = [t("desktop_events.stocks.closed_body", language=language)]
+        lines = [preferences.message("stock_closed", "body", language)]
     return show_mascot_notification(
-        t("desktop_events.stocks.closed_title", language=language), "\n".join(lines),
+        preferences.message("stock_closed", "title", language), "\n".join(lines),
         wrap=True, items=True,
     )
 

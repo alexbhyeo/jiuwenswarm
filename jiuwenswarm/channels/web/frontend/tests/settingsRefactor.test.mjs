@@ -318,7 +318,7 @@ test('registry definition preserves module order and fails invalid registrations
   const definition = source('src/features/settings/registry/openSourceDefinition.ts');
   assert.match(
     definition,
-    /generalModule,\s*modelsModule,\s*voiceModule,\s*agentModule,\s*memoryModule,\s*browserModule,\s*channelsModule,\s*personalContextSettingsModule,\s*archivedTasksModule,\s*experimentalModule,\s*appearanceModule,\s*systemPluginRecoveryModule/,
+    /generalModule,\s*modelsModule,\s*voiceModule,\s*agentModule,\s*memoryModule,\s*browserModule,\s*channelsModule,\s*personalContextSettingsModule,\s*archivedTasksModule,\s*systemMonitorModule,\s*experimentalModule,\s*appearanceModule,\s*systemPluginRecoveryModule/,
   );
   assert.doesNotMatch(definition, /securityModule/);
   assert.doesNotMatch(definition, /extensionsModule/);
@@ -1179,6 +1179,15 @@ test('Settings i18n is symmetrical and includes the optional field affordance', 
 test('every visible Settings control maps to an exact persistence field or RPC', () => {
   const contractByCategory = (category) =>
     new Set(SETTINGS_CONFIG_FIELDS.filter((field) => field.category === category).map((field) => field.key));
+  // 系统监控: the listener switch and language are declarative; the events and notifications
+  // lists save the whole system_monitor_preferences document.
+  assert.deepEqual(
+    [
+      ...findSettingDefinitionKeys(parseTsx('src/features/settings/modules/systemMonitor/definition.ts')),
+      'system_monitor_preferences',
+    ].sort(),
+    [...contractByCategory('systemMonitor')].sort(),
+  );
   const agentFile = parseTsx('src/features/settings/modules/agent/AgentSettings.tsx');
   const agentDefinition = parseTsx('src/features/settings/modules/agent/definition.ts');
   const agentVisible = new Set([
@@ -1218,7 +1227,6 @@ test('every visible Settings control maps to an exact persistence field or RPC',
       'team_code_todo_reminder_disabled',
       'team_leader_goal_enabled',
       'progressive_tool_optimize',
-      'system_control_enabled',
     ].sort(),
   );
   assert.deepEqual([...contractByCategory('experimental')].sort(), [
@@ -1251,7 +1259,6 @@ test('every visible Settings control maps to an exact persistence field or RPC',
     'rea_enabled',
     'rsi_enabled',
     'symphony_evolution_enabled',
-    'system_control_enabled',
     'task_asr_enabled',
     'task_full_duplex_enabled',
     'team_code_todo_reminder_disabled',

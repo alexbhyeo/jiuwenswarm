@@ -593,7 +593,13 @@ class Listener:
         return NETWORK_LEVELS.get(hint[0])
 
     def _emit(self, fired: list[tuple[str, str]]) -> None:
+        from jiuwenswarm.desktop_events import preferences
+
         for event, argument in fired:
+            if not preferences.event_enabled(event):
+                # Switched off on the settings page: no notification, hooks or prompt.
+                events.log_line(f"listener: {event} is turned off in settings")
+                continue
             events.log_line(f"listener: {event}" + (f" {argument}" if argument else ""))
             if event == "power-changed":
                 # notify_power_changed() blocks for the balloon's display time; this runs

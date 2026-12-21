@@ -10,6 +10,7 @@ import { personalContextSettingsModule } from '../modules/personalContext';
 import { archivedTasksModule } from '../modules/archivedTasks';
 import { voiceModule } from '../modules/voice/definition';
 import { experimentalModule } from '../modules/experimental';
+import { systemMonitorModule } from '../modules/systemMonitor';
 import { appearanceModule } from '../modules/appearance';
 import { systemPluginRecoveryModule } from '../modules/systemPluginRecovery';
 
@@ -27,6 +28,7 @@ export const openSourceSettingsPageDefinition = createSettingsPageDefinition({
     channelsModule,
     personalContextSettingsModule,
     archivedTasksModule,
+    systemMonitorModule,
     experimentalModule,
     appearanceModule,
     systemPluginRecoveryModule,
