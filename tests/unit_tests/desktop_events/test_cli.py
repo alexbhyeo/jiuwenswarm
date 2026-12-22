@@ -21,7 +21,7 @@ def test_notify_on_macos_shows_the_mascot_with_one_line_per_argument(monkeypatch
     assert code == 0
     ((args, kwargs),) = calls
     assert args == ("On battery", "Battery: 80%\nTop CPU:\npython3 (PID 1) 20%")
-    assert kwargs == {"action_label": "Open", "action_target": "/Applications/X.app", "actions": []}
+    assert kwargs == {"action_label": "Open", "action_target": "/Applications/X.app", "actions": [], "wrap": True, "items": False}
 
 
 def test_notify_extra_action_adds_a_button(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -202,7 +202,12 @@ def run_hooks(event: str, argument: str) -> list[HookResult]:
 
 
 def render_prompt(event: str, argument: str) -> str | None:
-    """The event's prompt with ``{{argument}}`` filled in; None when there is nothing to run."""
+    """The event's prompt with ``{{argument}}`` filled in; None when there is nothing to run.
+    A custom event's prompt comes from its definition (``custom_events``), not from a file."""
+    if event.startswith("custom-"):
+        from jiuwenswarm.desktop_events import custom_events
+
+        return custom_events.prompt_for(event, argument)
     path = prompt_path(event)
     if not path.is_file():
         return None
@@ -316,6 +321,11 @@ def run_agent(event: str, argument: str, log: Path) -> int:
                 handle.write("nothing run: the Gateway is not running (route gateway)\n")
                 log_line(f"{event}: the Gateway is not running; route gateway, so nothing was run")
                 return 0
+        if event.startswith("custom-"):
+            # A custom event's agent may only notify, which only the Gateway route enforces.
+            handle.write("nothing run: custom events are answered only through the Gateway\n")
+            log_line(f"{event}: the Gateway is not running; custom events do not start jiuwenswarm-process")
+            return 0
         agent = find_agent()
         if agent is None:
             handle.write("nothing to run: no Gateway and no jiuwenswarm-process\n")

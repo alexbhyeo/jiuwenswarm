@@ -376,6 +376,7 @@ generated: true
 | [F_20261209_1122_mcp-api-v2](F_20261209_1122_mcp-api-v2.md) | F | 连接器（MCP）接口 v2 | 待确认 | 无独立 D：— |
 | [F_20261209_1122_plugin-package-api-v2](F_20261209_1122_plugin-package-api-v2.md) | F | Agent 插件接口 v2 | 待确认 | 无独立 D：— |
 | [F_20261221_1040_desktop-events-settings-page](F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
+| [F_20261222_1112_custom-desktop-events](F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](../designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-applicationPlugins"></a>
 
@@ -440,6 +441,7 @@ generated: true
 | [F_20261125_1245_memory-portal-team-migration](F_20261125_1245_memory-portal-team-migration.md) | F | 共享文档 Runtime 下的记忆 Portal 接入迁移 | Wang Tao | 无独立 D：无独立设计文档；本文记录 Portal 接入、页面开关及共享 Runtime 的设计取舍。 |
 | [F_20261202_1605_ptc-mode-p0](F_20261202_1605_ptc-mode-p0.md) | F | PTC 模式 P0 实施（I-01～I-04：模式矩阵、入口闸门、主进程内嵌 V8 运行时与双通道历史隔离） | yangzequ | [D-20261202-1105-ptc-mode](../designs/active/D-20261202-1105-ptc-mode/design.md) |
 | [F_20261207_0143_external-cli-history-and-hint-fixes](F_20261207_0143_external-cli-history-and-hint-fixes.md) | F | 三方 CLI 路径历史与落闸提示修复（#6753 六笔） | yuhaiquan | 无独立 D：#6753 的系列缺陷修复（需求来自用户实测反馈），无独立设计文档；行为目标以既有 spec 槽位（external_cli 扁平投影/保存管线/前端设置组件）与用户确认为准。 |
+| [F_20261222_1112_custom-desktop-events](F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](../designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
 
 <a id="module-jiuwenswarm-common-e2a"></a>
 
@@ -469,6 +471,7 @@ generated: true
 | [F_20261217_1432_desktop-events-via-gateway](F_20261217_1432_desktop-events-via-gateway.md) | F | 桌面事件经 Gateway 应答并退役常驻桌面 Agent | alexbhyeo | D-20261217-1328-desktop-events-via-gateway（非本仓或待定位） |
 | [F_20261217_1702_ths-stock-watch](F_20261217_1702_ths-stock-watch.md) | F | 同花顺自选股盯盘（截图识别自选股、开盘概览、异动提醒） | alexbhyeo | D-20261217-1639-ths-stock-watch（非本仓或待定位） |
 | [F_20261221_1040_desktop-events-settings-page](F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
+| [F_20261222_1112_custom-desktop-events](F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](../designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 
@@ -664,6 +667,7 @@ generated: true
 |---|---|---|---|---|
 | [F_20261103_1124_sdk-web-retrieval](F_20261103_1124_sdk-web-retrieval.md) | F | 接入 SDK Web 质量控制与检索预算 | ShowHsiang | 无独立 D：用户在对话中确认实际搜索案例分析后的调整策略，无独立设计文档。 |
 | [F_20261111_1755_team-leader-goal](F_20261111_1755_team-leader-goal.md) | F | 调度模式领导目标驱动设置实施与验证 | alan_cheng | [D-20261111-1722-team-goal-config](../designs/active/D-20261111-1722-team-goal-config/design.md) |
+| [F_20261222_1112_custom-desktop-events](F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](../designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
 
 <a id="module-jiuwenswarm-server-front"></a>
 

@@ -74,16 +74,34 @@ def system_monitor_values() -> dict[str, str]:
     (``system_monitor_preferences``) and what the page lists with each default
     (``system_monitor_catalog``). Empty JSON when they cannot be read, so the panel still
     loads. Notifications follow the app language (Settings > General > Language)."""
+    values = {"system_monitor_preferences": "{}", "system_monitor_catalog": "{}"}
     try:
         from jiuwenswarm.desktop_events import preferences
 
-        return {
-            "system_monitor_preferences": preferences.current_text(),
-            "system_monitor_catalog": preferences.catalog_text(),
-        }
+        values.update(
+            system_monitor_preferences=preferences.current_text(),
+            system_monitor_catalog=preferences.catalog_text(),
+        )
     except Exception as error:  # noqa: BLE001
         events.log_line(f"settings: could not read the system monitoring settings: {error}")
-        return {"system_monitor_preferences": "{}", "system_monitor_catalog": "{}"}
+    values.update(custom_event_values())
+    return values
+
+
+def custom_event_values() -> dict[str, str]:
+    """The custom events section's values, as text: the definitions, each one's latest runs,
+    and how apps call them (the launcher, repaired on the way). Empty JSON on failure."""
+    try:
+        from jiuwenswarm.desktop_events import custom_events
+
+        return {
+            "system_monitor_custom_events": custom_events.current_text(),
+            "system_monitor_custom_runs": custom_events.runs_text(),
+            "system_monitor_custom_call": custom_events.call_info_text(),
+        }
+    except Exception as error:  # noqa: BLE001
+        events.log_line(f"settings: could not read the custom events: {error}")
+        return {"system_monitor_custom_events": "[]", "system_monitor_custom_runs": "{}", "system_monitor_custom_call": "{}"}
 
 
 def _wait_running(platform, timeout: float = START_WAIT_SECONDS) -> bool:

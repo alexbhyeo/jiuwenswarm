@@ -24,6 +24,8 @@ export type SettingsSourceController = {
     options?: { optimistic?: boolean },
   ) => Promise<unknown>;
   patchLocal: (updates: Record<string, unknown>) => void;
+  /** Read the values again (config source only), e.g. after a save whose effect happens later. */
+  reload?: () => Promise<void>;
 };
 
 const SettingsSourceContext = createContext<SettingsSourceController | null>(null);
@@ -50,7 +52,7 @@ function removeSavingKeys(current: ReadonlySet<string>, keys: readonly string[])
 
 function ConfigSourceProvider({ children }: { children: ReactNode }) {
   const { t } = useTranslation();
-  const { config, setConfig, loading, error, save: saveConfig } = useSettingsConfig();
+  const { config, setConfig, loading, error, save: saveConfig, reload: reloadConfig } = useSettingsConfig();
   const [savingKeys, setSavingKeys] = useState<ReadonlySet<string>>(() => new Set());
 
   const save = useCallback(
@@ -90,9 +92,10 @@ function ConfigSourceProvider({ children }: { children: ReactNode }) {
     (updates: Record<string, unknown>) => setConfig((current) => ({ ...current, ...updates })),
     [setConfig],
   );
+  const reload = useCallback(() => reloadConfig({ silent: true }), [reloadConfig]);
   const value = useMemo<SettingsSourceController>(
-    () => ({ values: config, savingKeys, save, patchLocal }),
-    [config, patchLocal, save, savingKeys],
+    () => ({ values: config, savingKeys, save, patchLocal, reload }),
+    [config, patchLocal, reload, save, savingKeys],
   );
 
   if (loading)

@@ -2,6 +2,7 @@
 
 import { settingsNavigationIcons } from '../../../../assets/settings';
 import type { SettingsModuleDefinition } from '../../registry/types';
+import { SystemMonitorCustomEvents } from './CustomEventsSettings';
 import { SystemMonitorDevEvents, SystemMonitorEvents, SystemMonitorStandaloneNotifications } from './SystemMonitorSettings';
 
 /** 系统监控: the desktop-events listener, and which events it acts on with the popups each shows. */
@@ -31,6 +32,12 @@ export const systemMonitorModule: SettingsModuleDefinition = {
       titleKey: 'settingsPanel.systemMonitor.eventsTitle',
       descriptionKey: 'settingsPanel.systemMonitor.eventsDescription',
       items: [{ id: 'system-monitor-events', component: 'custom', render: SystemMonitorEvents }],
+    },
+    {
+      id: 'system-monitor-custom-events',
+      titleKey: 'settingsPanel.systemMonitor.custom.sectionTitle',
+      descriptionKey: 'settingsPanel.systemMonitor.custom.sectionDescription',
+      items: [{ id: 'system-monitor-custom-events', component: 'custom', render: SystemMonitorCustomEvents }],
     },
     {
       id: 'system-monitor-dev-events',

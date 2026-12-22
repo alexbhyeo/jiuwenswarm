@@ -2240,6 +2240,93 @@
           "description": "What the agent shows when it's done (for example power saving is on), the stock summary and details, and messages your hooks show with notify. Their text is written by them."
         }
       },
+      "custom": {
+        "sectionTitle": "Custom events",
+        "sectionDescription": "Define your own events and fire them from your apps or scripts: show a bee message straight away, or let the agent handle the data and then tell you. The data comes from other apps, so the agent may only send a notification.",
+        "callTitle": "How apps fire them",
+        "callDescription": "An app runs {{launcher}} <name> '<data>' to fire an event; the data can be a JSON object or any text (up to 8 KB). This path stays the same when JiuwenSwarm moves or is reinstalled.",
+        "callUnavailable": "The launcher isn't there yet: it's created once system monitoring is on.",
+        "add": "New event",
+        "empty": "No custom events yet. Click New event to add one, then Test to try it.",
+        "actions": {
+          "notify": "Bee message",
+          "agent": "Agent prompt"
+        },
+        "test": "Test",
+        "runs": "Runs ({{count}})",
+        "edit": "Edit",
+        "addTitle": "New custom event",
+        "editTitle": "Edit custom event",
+        "dialogDescription": "Takes effect as soon as it's saved. In templates, {{fieldToken}} takes a field of JSON data and {{argumentToken}} the data as sent.",
+        "delete": "Delete",
+        "deleteConfirm": "Confirm delete",
+        "fields": {
+          "name": "Name",
+          "label": "Display name",
+          "description": "Description",
+          "action": "Action",
+          "title": "Notification title",
+          "body": "Notification text",
+          "prompt": "Agent prompt",
+          "cooldown": "Cooldown (seconds)",
+          "sample": "Sample data",
+          "data": "Event data"
+        },
+        "hints": {
+          "name": "Lowercase letters, digits and dashes; the event is custom-<name>, and the name can't change later.",
+          "notify": "Shows the bee from the templates, with no model call: instant and free.",
+          "agent": "The agent analyses the data and tells you with the bee; it may only send a notification, nothing else. Needs JiuwenSwarm running.",
+          "cooldown": "The least time between two runs of this event, so a busy app can't flood you; 0 means no limit, at most {{max}}.",
+          "sample": "The data Test uses by default.",
+          "data": "Edit it before sending if you like; a JSON object's fields fill the templates."
+        },
+        "placeholders": {
+          "title": "Build done: {{project}}",
+          "body": "{{project}} took {{seconds}} s",
+          "prompt": "Read this build log and explain why it failed and how to fix it: {{log}}"
+        },
+        "placeholdersUsed": "Fields used: {{names}}",
+        "placeholdersHelp": "Write {{fieldToken}} in a template to use a field of the data.",
+        "previewNotify": "The bee will show (with the sample data)",
+        "previewAgent": "The prompt the agent gets (with the sample data; the data itself is attached after it)",
+        "errors": {
+          "name": "The name must be 1–40 lowercase letters, digits or dashes, starting with a letter or digit.",
+          "nameTaken": "There's already an event with this name.",
+          "title": "A bee message needs a notification title.",
+          "prompt": "An agent action needs a prompt.",
+          "cooldown": "The cooldown must be a whole number of seconds from 0 to {{max}}.",
+          "sample": "The data can be at most 8 KB."
+        },
+        "testTitle": "Test: {{name}}",
+        "testDescription": "Runs the event's action once with the data below (the cooldown doesn't apply). Below is the code an app fires this event with.",
+        "fire": "Send",
+        "fired": "Fired {{name}}; the result will appear in its runs.",
+        "viewRuns": "View runs",
+        "callCode": "Calling code",
+        "copy": "Copy",
+        "copied": "Copied",
+        "copyFailed": "Couldn't copy; select the text by hand",
+        "languages": {
+          "shell": "Shell",
+          "python": "Python",
+          "node": "Node",
+          "powershell": "PowerShell"
+        },
+        "runsTitle": "Runs: {{name}}",
+        "runsDescription": "The latest 20 fires of {{event}}, newest first.",
+        "refresh": "Refresh",
+        "noRuns": "No runs yet.",
+        "results": {
+          "done": "Done",
+          "finished": "Agent notified",
+          "started": "Agent working",
+          "running": "Agent working",
+          "throttled": "Throttled",
+          "rejected": "Refused",
+          "invalid": "Invalid data",
+          "failed": "Failed"
+        }
+      },
       "devEventsTitle": "Events in development",
       "devEventsDescription": "The listener can detect these, but nothing is built for them yet (no popup or action), so they are off by default. Turn one on here after adding a hook or agent prompt for it."
     }

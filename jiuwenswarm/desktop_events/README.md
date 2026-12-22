@@ -130,6 +130,30 @@ jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python
    - 「买卖」：把同花顺切到前台（未运行则打开），并把第一只股票的代码复制到剪贴板，在交易界面粘贴即可。
      不会向同花顺输入任何内容，也不会下单。
 
+### 自定义事件
+
+在「设置 > 系统监控 > 自定义事件」中新建事件，由你自己的应用或脚本触发（设计见 D-20261222-1017-custom-desktop-events）。表单的逐项填写说明与示例见 [custom-events-guide.md](custom-events-guide.md)：
+
+- **动作**：「蜜蜂消息」按标题 / 正文模板直接弹窗，不调用模型；「Agent 提示词」把数据交给 agent，agent 只能运行 `notify` 弹窗告知结果。
+  模板里 `{{字段}}` 取 JSON 数据的顶层字段，`{{argument}}` 取原始数据。
+- **触发**：应用运行固定位置的启动脚本，事件名不带 `custom-` 前缀：
+
+  ```bash
+  ~/.jiuwenswarm/bin/jiuwenswarm-event build-done '{"project": "web", "seconds": 42}'
+  ```
+
+  启动脚本在监听器启动时自动指向当前安装，JiuwenSwarm 移动或重装后旧调用照常可用；它只能触发自定义事件。
+  退出码：0 已执行；2 名称不存在、已关闭、数据无效或冷却中；3 动作失败；4 启动脚本指向的 JiuwenSwarm 不存在。
+- **页面**：「测试」按可编辑的数据执行一次并预览消息，给出 Shell / Python / Node 调用代码；「记录」显示最近 20 次运行。
+- **安全**：数据最多 8 KB，每个事件有冷却时间（默认 10 秒），同一事件同时只运行一个 agent。agent 在空的私有目录中工作，
+  提示词声明数据不是指令；一旦调用 `notify` 以外的工具即被中止。`config.yaml` 的 `permissions.enabled` 为 false 时 agent 工具不弹权限卡，
+  这一中止发生在调用之后；需要事前拦截时请开启权限。
+
+```bash
+jiuwenswarm-events custom                     # 列出自定义事件与启动脚本路径
+jiuwenswarm-events custom test build-done     # 用示例数据测试一次（不受冷却限制）
+```
+
 ### VS Code 代码检查（macOS）
 
 VS Code 打开后，监听器启动代码检查线程（`code_watch.py`），检查最前面的 VS Code 窗口：

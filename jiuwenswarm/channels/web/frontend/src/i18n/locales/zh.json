@@ -2240,6 +2240,93 @@
           "description": "智能体完成操作后的回报（如已开启省电模式）、开盘概览与详情，以及钩子用 notify 弹出的消息；文字由它们生成。"
         }
       },
+      "custom": {
+        "sectionTitle": "自定义事件",
+        "sectionDescription": "定义你自己的事件，由你的应用或脚本触发：可以直接弹出蜜蜂消息，也可以交给 agent 处理后再通知你。事件数据来自其他应用，agent 处理时只能发送通知。",
+        "callTitle": "应用调用方式",
+        "callDescription": "应用运行 {{launcher}} <名称> '<数据>' 触发事件；数据可以是 JSON 对象或任意文本（最多 8 KB）。JiuwenSwarm 移动或重装后这个路径不变。",
+        "callUnavailable": "调用脚本尚未生成：启用系统监控后自动生成。",
+        "add": "新建事件",
+        "empty": "还没有自定义事件。点「新建事件」添加一个，再用「测试」试试效果。",
+        "actions": {
+          "notify": "蜜蜂消息",
+          "agent": "Agent 提示词"
+        },
+        "test": "测试",
+        "runs": "记录 ({{count}})",
+        "edit": "编辑",
+        "addTitle": "新建自定义事件",
+        "editTitle": "编辑自定义事件",
+        "dialogDescription": "保存后立即生效。模板中用 {{fieldToken}} 引用 JSON 数据的字段，用 {{argumentToken}} 引用原始数据。",
+        "delete": "删除",
+        "deleteConfirm": "确认删除",
+        "fields": {
+          "name": "名称",
+          "label": "显示名",
+          "description": "说明",
+          "action": "动作",
+          "title": "通知标题",
+          "body": "通知正文",
+          "prompt": "Agent 提示词",
+          "cooldown": "冷却时间（秒）",
+          "sample": "示例数据",
+          "data": "事件数据"
+        },
+        "hints": {
+          "name": "小写字母、数字和短横线；事件名为 custom-<名称>，创建后不可修改。",
+          "notify": "直接按模板弹出蜜蜂，不调用模型，即时且免费。",
+          "agent": "把数据交给 agent 分析，agent 用蜜蜂通知结果；它只能发送通知，不能执行其他命令。需要 JiuwenSwarm 正在运行。",
+          "cooldown": "同一事件两次执行之间至少间隔这么久，防止应用频繁触发刷屏；0 表示不限，最多 {{max}}。",
+          "sample": "「测试」时默认使用的数据。",
+          "data": "可修改后再发送；JSON 对象的字段会填入模板。"
+        },
+        "placeholders": {
+          "title": "构建完成：{{project}}",
+          "body": "{{project}} 用时 {{seconds}} 秒",
+          "prompt": "分析这段构建日志，说明失败原因和修复建议：{{log}}"
+        },
+        "placeholdersUsed": "用到的字段：{{names}}",
+        "placeholdersHelp": "可以在模板里写 {{fieldToken}} 引用数据中的字段。",
+        "previewNotify": "蜜蜂将显示（按示例数据）",
+        "previewAgent": "发给 agent 的提示词（按示例数据，数据另外附在后面）",
+        "errors": {
+          "name": "名称只能是 1–40 个小写字母、数字或短横线，以字母或数字开头。",
+          "nameTaken": "已有同名事件。",
+          "title": "蜜蜂消息需要通知标题。",
+          "prompt": "Agent 动作需要提示词。",
+          "cooldown": "冷却时间应为 0–{{max}} 的整数秒。",
+          "sample": "数据最多 8 KB。"
+        },
+        "testTitle": "测试：{{name}}",
+        "testDescription": "按下面的数据执行一次事件的动作（不受冷却限制）。下方是应用调用这个事件的代码。",
+        "fire": "发送",
+        "fired": "已触发「{{name}}」，结果会出现在运行记录里。",
+        "viewRuns": "查看记录",
+        "callCode": "调用代码",
+        "copy": "复制",
+        "copied": "已复制",
+        "copyFailed": "无法复制，请手动选择文本",
+        "languages": {
+          "shell": "Shell",
+          "python": "Python",
+          "node": "Node",
+          "powershell": "PowerShell"
+        },
+        "runsTitle": "运行记录：{{name}}",
+        "runsDescription": "{{event}} 最近 20 次触发，最新在前。",
+        "refresh": "刷新",
+        "noRuns": "还没有运行记录。",
+        "results": {
+          "done": "已完成",
+          "finished": "Agent 已通知",
+          "started": "Agent 处理中",
+          "running": "Agent 处理中",
+          "throttled": "已限流",
+          "rejected": "已拒绝",
+          "invalid": "数据无效",
+          "failed": "失败"
+        }
+      },
       "devEventsTitle": "开发中事件",
       "devEventsDescription": "监听器已能感知这些事件，但还没有内置的处理（弹窗或操作），默认关闭。为某个事件添加钩子或智能体提示词后，可在这里打开。"
     }

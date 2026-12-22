@@ -745,6 +745,9 @@ def get_panel() -> dict[str, Any]:
         payload.setdefault("system_control_available", "false")
         payload.setdefault("system_monitor_preferences", "{}")
         payload.setdefault("system_monitor_catalog", "{}")
+        payload.setdefault("system_monitor_custom_events", "[]")
+        payload.setdefault("system_monitor_custom_runs", "{}")
+        payload.setdefault("system_monitor_custom_call", "{}")
         payload.setdefault("progressive_tool_optimize", "false")
         payload.setdefault("swarmflow_enabled", "false")
         # Enterprise deployments deny when the panel failed before the gate

@@ -809,6 +809,11 @@ BODY_ROWS_FITTING = 4
 ITEM_GAP_HEIGHT = 17  # the gap and divider between two items (mascot_popup.html .item + .item)
 # Characters of a 14 px row in the card (CJK counts double): how long rows wrap.
 BODY_ROW_WIDTH = 44
+# The title: characters per line at 19 px beside the icon and the close button (CJK counts
+# double), the height a wrapped line adds, and the most lines shown.
+TITLE_ROW_WIDTH = 24
+TITLE_ROW_HEIGHT = 26
+TITLE_MAX_ROWS = 3
 MASCOT_MAX_HEIGHT = 720  # taller bodies scroll inside the card
 # The page closes itself after its seconds, but not while the pointer is on it (someone reading
 # a long analysis); the script still stops this long after, should the page never say so.
@@ -906,6 +911,11 @@ def _text_width(text: str) -> int:
     return sum(2 if ord(char) > 0x2E7F else 1 for char in text)
 
 
+def _title_rows(title: str) -> int:
+    """How many lines the title wraps to, at most ``TITLE_MAX_ROWS``."""
+    return min(TITLE_MAX_ROWS, max(1, -(-_text_width(title) // TITLE_ROW_WIDTH)))
+
+
 def _body_rows(body: str, wrap: bool) -> int:
     """How many rows the body takes: one per line, or as many as each wrapped line needs."""
     lines = body.splitlines() or [""]
@@ -954,6 +964,7 @@ def show_mascot_notification(
         height += FORM_ROW_HEIGHT * len(choices) + (FORM_NOTE_HEIGHT if note else 0)
         # A long body (a stock summary) grows the card instead of being cut off.
         extra = BODY_ROW_HEIGHT * max(0, _body_rows(body, wrap) - BODY_ROWS_FITTING)
+        extra += TITLE_ROW_HEIGHT * (_title_rows(title) - 1)
         if items or spaced:
             extra += ITEM_GAP_HEIGHT * max(0, len(body.splitlines()) - 1)
         height = min(MASCOT_MAX_HEIGHT, height + extra)

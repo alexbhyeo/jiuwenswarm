@@ -118,9 +118,44 @@ def _cmd_fire(args: argparse.Namespace) -> int:
     if not events.is_event_name(args.event):
         print(f"Invalid event name: {args.event}", file=sys.stderr)
         return 2
+    if args.event.startswith("custom-"):
+        from jiuwenswarm.desktop_events import custom_events
+
+        code, outcome = custom_events.fire(args.event, args.argument)
+        print(outcome, file=sys.stdout if code == custom_events.DONE else sys.stderr)
+        return code
     log = events.fire(args.event, args.argument)
     if log is not None:
         print(f"JiuwenSwarm is running in the background; its answer goes to {log}")
+    return 0
+
+
+def _cmd_custom(args: argparse.Namespace) -> int:
+    """The custom events (Settings > System Monitoring): list them, fire one as a test, or show
+    (and repair) the launcher apps call."""
+    from jiuwenswarm.desktop_events import custom_events
+
+    if args.action == "test":
+        if not args.values:
+            print("custom test: give the event's name (without custom-), and optionally its data", file=sys.stderr)
+            return 2
+        name, data = args.values[0], " ".join(args.values[1:])
+        item = custom_events.find(custom_events.PREFIX + name)
+        code, outcome = custom_events.fire(custom_events.PREFIX + name, data if data or item is None else item.sample, test=True)
+        print(outcome, file=sys.stdout if code == custom_events.DONE else sys.stderr)
+        return code
+    if args.action == "launcher":
+        path = custom_events.ensure_launcher()
+        print(path if path else "Could not write the launcher.")
+        return 0 if path else 1
+    items = custom_events.load()
+    if not items:
+        print("No custom events yet: add them in Settings > System Monitoring.")
+    for item in items:
+        state = "on" if item.enabled else "off"
+        print(f"{item.event:32} {item.action:6} {state:3}  {item.label or item.description}")
+    path = custom_events.launcher_path()
+    print(f"Apps fire them with: {path} <name> '<data>'")
     return 0
 
 
@@ -132,7 +167,8 @@ def _cmd_run_agent(args: argparse.Namespace) -> int:
 
 def _cmd_notify(args: argparse.Namespace) -> int:
     """Show a notification now: the bee mascot popup on macOS (a plain dialog if it cannot
-    start), the platform notification elsewhere. Each ``lines`` item is one line."""
+    start), the platform notification elsewhere. Each ``lines`` item is one line; long lines
+    wrap. The first line is a bold lead, unless ``--items`` makes every line an equal entry."""
     from jiuwenswarm.desktop_events import events
 
     if not events.notification_allowed("agent_messages"):
@@ -144,7 +180,7 @@ def _cmd_notify(args: argparse.Namespace) -> int:
 
         shown = macos.show_mascot_notification(
             args.title, body, action_label=args.action_label, action_target=args.action_target,
-            actions=[tuple(action) for action in args.extra_action],
+            actions=[tuple(action) for action in args.extra_action], wrap=True, items=args.items,
         ) or macos.show_notification(args.title, body)
     else:
         shown = events.notify(args.title, body)
@@ -444,6 +480,10 @@ def _cmd_language(args: argparse.Namespace) -> int:
 
 
 def _cmd_listen(args: argparse.Namespace) -> int:
+    from jiuwenswarm.desktop_events import custom_events
+
+    # Point the custom events launcher at this install again (JiuwenSwarm may have moved).
+    custom_events.ensure_launcher()
     platform = backend()
     if platform is None:
         print("The listener runs on Windows and macOS; `jiuwenswarm-events fire` works here.", file=sys.stderr)
@@ -483,8 +523,13 @@ def _cmd_check_updates(_args: argparse.Namespace) -> int:
 def _cmd_install(args: argparse.Namespace) -> int:
     from jiuwenswarm.desktop_events import events
 
+    from jiuwenswarm.desktop_events import custom_events
+
     for sample in write_samples():
         print(f"Wrote {sample}")
+    launcher = custom_events.ensure_launcher()
+    if launcher is not None:
+        print(f"Apps fire custom events with {launcher}")
     print(f"Hooks: {events.events_root() / 'hooks' / '<event>.d'}")
     print(f"Prompts: rename a sample in {events.events_root() / 'agent-events'} to <event>.md to use it")
     platform = backend()
@@ -506,6 +551,10 @@ def _cmd_install(args: argparse.Namespace) -> int:
 
 
 def _cmd_uninstall(_args: argparse.Namespace) -> int:
+    from jiuwenswarm.desktop_events import custom_events
+
+    if custom_events.remove_launcher():
+        print("Removed the custom events launcher")
     platform = backend()
     if platform is None:
         print("Nothing is registered on this system.")
@@ -575,6 +624,13 @@ def build_parser() -> argparse.ArgumentParser:
     fire.add_argument("argument", nargs="?", default="")
     fire.set_defaults(handler=_cmd_fire)
 
+    custom = commands.add_parser(
+        "custom", help="Custom events (Settings > System Monitoring): list, test <name> [data], or launcher.",
+    )
+    custom.add_argument("action", nargs="?", default="list", choices=["list", "test", "launcher"])
+    custom.add_argument("values", nargs="*", help="test: the name (without custom-), then the data.")
+    custom.set_defaults(handler=_cmd_custom)
+
     notify = commands.add_parser(
         "notify", help="Show a notification now (the bee mascot popup on macOS); each LINE is one line.",
     )
@@ -584,6 +640,10 @@ def build_parser() -> argparse.ArgumentParser:
     notify.add_argument(
         "--extra-action", nargs=2, action="append", default=[], metavar=("LABEL", "TARGET"),
         help="Another button (macOS); TARGET may also be event:<name>[:<argument>] to fire an event.",
+    )
+    notify.add_argument(
+        "--items", action="store_true",
+        help="Every line an equal entry, each on its own (no bold first line), e.g. one error per line.",
     )
     notify.add_argument("lines", nargs="+", metavar="LINE")
     notify.set_defaults(handler=_cmd_notify)

@@ -180,6 +180,8 @@ export const SETTINGS_CONFIG_FIELDS: readonly ConfigFieldContract[] = [
   yamlField('system_control_enabled', 'systemMonitor', 'boolean', 'desktop_events.listener'),
   // Not stored in config.yaml: desktop_events settings.json (preferences.py), edited on the 系统监控 page.
   yamlField('system_monitor_preferences', 'systemMonitor', 'text', 'desktop_events.preferences'),
+  yamlField('system_monitor_custom_events', 'systemMonitor', 'text', 'desktop_events.custom_events'),
+  yamlField('system_monitor_custom_test', 'systemMonitor', 'text', 'desktop_events.custom_events.test'),
   yamlField('team_leader_goal_enabled', 'experimental', 'boolean', 'modes.team.jiuwen_team.leader.goal'),
   yamlField('team_scheduled_dispatch_enabled', 'experimental', 'boolean', 'modes.team.jiuwen_team.dispatch_mode'),
   yamlField(

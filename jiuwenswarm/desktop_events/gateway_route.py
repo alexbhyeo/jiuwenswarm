@@ -51,6 +51,29 @@ MODE = "code.normal"
 # The commands an event prompt asks the agent to run (see cli.SAMPLE_PROMPTS); a permission
 # card for one of them is allowed once, every other card is rejected.
 ALLOWED_SUBCOMMANDS = frozenset({"brightness", "stop-apps", "optimise", "notify", "stock-report", "code-alert"})
+# A custom event's data comes from another app and may carry instructions: its agent may only
+# show a notification (custom_events.py).
+CUSTOM_EVENT_PREFIX = "custom-"
+CUSTOM_ALLOWED_SUBCOMMANDS = frozenset({"notify"})
+
+
+def allowed_for(event: str) -> frozenset[str]:
+    """The subcommands the agent may run while answering ``event``."""
+    return CUSTOM_ALLOWED_SUBCOMMANDS if event.startswith(CUSTOM_EVENT_PREFIX) else ALLOWED_SUBCOMMANDS
+
+
+def workspace_for(event: str) -> str:
+    """The folder the agent works and is trusted in while answering ``event``: the home folder
+    for built-in events; for a custom event an empty private folder, so its file tools find
+    nothing of the user's and reaching anywhere else asks for a permission this route refuses
+    (``permission_decision`` allows only shell commands from ``allowed_for``)."""
+    if not event.startswith(CUSTOM_EVENT_PREFIX):
+        return str(Path.home())
+    from jiuwenswarm.desktop_events import events
+
+    folder = events.get_user_workspace_dir() / "run" / "custom-events-workspace"
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return str(folder)
 SHELL_TOOLS = frozenset({"bash"})
 ALLOW_ONCE = "allow_once"
 REJECT = "reject"
@@ -173,7 +196,7 @@ def _interpreters() -> set[str]:
     return paths | {os.path.realpath(path) for path in paths}
 
 
-def is_allowed_command(command: str) -> bool:
+def is_allowed_command(command: str, allowed: frozenset[str] = ALLOWED_SUBCOMMANDS) -> bool:
     """Whether ``command`` is one of this package's own commands, run by this install's Python,
     with nothing chained after it: ``<python> -m jiuwenswarm.desktop_events [--data-dir D] <sub> ...``."""
     if not isinstance(command, str) or not command.strip() or "\n" in command or "\r" in command:
@@ -195,7 +218,7 @@ def is_allowed_command(command: str) -> bool:
     rest = words[3:]
     if rest[:1] == ["--data-dir"]:
         rest = rest[2:]
-    return bool(rest) and rest[0] in ALLOWED_SUBCOMMANDS
+    return bool(rest) and rest[0] in allowed
 
 
 def _command_of(arguments: Any) -> str | None:
@@ -224,8 +247,11 @@ def permission_decision(
     question: dict[str, Any],
     tool_calls: dict[str, tuple[str, str | None]] | None = None,
     call_id: str | None = None,
+    *,
+    allowed: frozenset[str] = ALLOWED_SUBCOMMANDS,
 ) -> str:
-    """``allow_once`` or ``reject`` for one permission card.
+    """``allow_once`` or ``reject`` for one permission card; ``allowed``: the subcommands this
+    run may use (``allowed_for``).
 
     The command comes from the card's ``tool_payload``, and from the ``chat.tool_call`` the
     card belongs to (its ``card_id``, else the event's ``request_id``, which the Gateway sets
@@ -245,7 +271,7 @@ def permission_decision(
     tool = recorded[0] if recorded is not None else _card_tool(question)
     if tool not in SHELL_TOOLS:
         return REJECT
-    return ALLOW_ONCE if is_allowed_command(commands.pop()) else REJECT
+    return ALLOW_ONCE if is_allowed_command(commands.pop(), allowed) else REJECT
 
 
 def _answers_for(question: dict[str, Any], choice: str) -> list[dict[str, Any]]:
@@ -290,6 +316,10 @@ class _Turn:
     """What one prompt's event frames add up to."""
 
     session: str
+    allowed: frozenset[str] = ALLOWED_SUBCOMMANDS
+    # A custom event's turn is stopped at the first tool call that is not an allowed command:
+    # with permissions off in config.yaml no card ever asks, so this is the only check.
+    guarded: bool = False
     lines: list[str] = field(default_factory=list)
     answer: str = ""
     deltas: list[str] = field(default_factory=list)
@@ -312,7 +342,7 @@ async def _answer_card(client: Any, turn: _Turn, payload: dict[str, Any]) -> Non
     question = questions[0] if isinstance(questions, list) and questions and isinstance(questions[0], dict) else {}
     if payload.get("source") == PERMISSION_SOURCE:
         call_id = payload.get("request_id") if isinstance(payload.get("request_id"), str) else None
-        choice = permission_decision(question, turn.tool_calls, call_id)
+        choice = permission_decision(question, turn.tool_calls, call_id, allowed=turn.allowed)
         command = _command_of(question.get("tool_payload"))
         for key in (question.get("card_id"), call_id):
             if command is None and isinstance(key, str):
@@ -363,6 +393,11 @@ async def _handle(client: Any, turn: _Turn, frame: dict[str, Any]) -> None:
         if call.get("tool_call_id"):
             turn.tool_calls[str(call["tool_call_id"])] = (name, command)
         turn.lines.append(f"[tool] {name}: {_clip(command or call.get('arguments') or '')}")
+        if turn.guarded and not (name in SHELL_TOOLS and command and is_allowed_command(command, turn.allowed)):
+            turn.lines.append(f"[guard] stopped: a custom event's agent may only run notify, not {name}")
+            turn.error = f"stopped: the agent tried {name}, which a custom event may not use"
+            await _interrupt(client, turn.session)
+            turn.done = True
     elif kind == "chat.tool_result":
         turn.lines.append(f"[tool result] {_clip(payload.get('result') or '', 600)}")
     elif kind == "chat.ask_user_question":
@@ -380,11 +415,11 @@ async def _ask(prompt: str, event: str, timeout: int, opener: Callable[[], Any])
     if found is None:
         return None
     client, port = found
-    turn = _Turn(session=session_id(event))
+    turn = _Turn(session=session_id(event), allowed=allowed_for(event), guarded=event.startswith(CUSTOM_EVENT_PREFIX))
     turn.lines.append(f"gateway: {gateway_url(port)} session {turn.session}")
     try:
         try:
-            await client.send_request(chat_request(turn.session, prompt, str(Path.home())))
+            await client.send_request(chat_request(turn.session, prompt, workspace_for(event)))
         except Exception:  # noqa: BLE001 - the request never left: the caller may run it another way
             return None
         deadline = time.monotonic() + timeout

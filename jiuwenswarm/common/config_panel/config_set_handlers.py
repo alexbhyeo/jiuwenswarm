@@ -428,6 +428,26 @@ def _set_system_monitor_preferences(value: object) -> None:
         raise ConfigPanelBadRequest(str(error)) from error
 
 
+def _set_system_monitor_custom_events(value: object) -> None:
+    """Store the user's custom desktop events (the whole list, desktop_events.custom_events)."""
+    from jiuwenswarm.desktop_events import custom_events
+
+    try:
+        custom_events.apply_text(str(value))
+    except ValueError as error:
+        raise ConfigPanelBadRequest(str(error)) from error
+
+
+def _run_system_monitor_custom_test(value: object) -> None:
+    """Fire one custom event in the background, as the page's 发送测试 asks; nothing is stored."""
+    from jiuwenswarm.desktop_events import custom_events
+
+    try:
+        custom_events.handle_test_request(str(value))
+    except ValueError as error:
+        raise ConfigPanelBadRequest(str(error)) from error
+
+
 # 配置项键名列表，用于日志等说明
 CONFIG_KEYS = tuple(CONFIG_SET_ENV_MAP.keys())
 
@@ -439,6 +459,9 @@ CONFIG_YAML_KEYS = frozenset({
     "system_control_enabled",
     # Not stored in config.yaml either: desktop_events settings.json (preferences.py).
     "system_monitor_preferences",
+    # desktop_events custom events (custom_events.py); the test key fires one, stores nothing.
+    "system_monitor_custom_events",
+    "system_monitor_custom_test",
     "kv_cache_affinity_enabled",
     "permissions_enabled",
     "memory_forbidden_enabled",
@@ -498,6 +521,8 @@ WEB_UI_YAML_KEYS = frozenset({
     "comfyui_workflow_enabled",
     "system_control_enabled",
     "system_monitor_preferences",
+    "system_monitor_custom_events",
+    "system_monitor_custom_test",
     "setup_guide_enabled",
     "design_generation_video_gen",
     "design_generation_visual_gen",
@@ -1891,6 +1916,10 @@ def apply_config_payload(
                 _set_system_control(parsed)
             elif param_key == "system_monitor_preferences":
                 _set_system_monitor_preferences(val)
+            elif param_key == "system_monitor_custom_events":
+                _set_system_monitor_custom_events(val)
+            elif param_key == "system_monitor_custom_test":
+                _run_system_monitor_custom_test(val)
             elif param_key == "task_asr_enabled":
                 update_task_asr_in_config(parsed)
             elif param_key == "topic_recommendation_enabled":
@@ -2230,6 +2259,9 @@ async def config_get_handler(
         payload.setdefault("system_control_available", "false")
         payload.setdefault("system_monitor_preferences", "{}")
         payload.setdefault("system_monitor_catalog", "{}")
+        payload.setdefault("system_monitor_custom_events", "[]")
+        payload.setdefault("system_monitor_custom_runs", "{}")
+        payload.setdefault("system_monitor_custom_call", "{}")
         payload.setdefault("progressive_tool_optimize", "false")
         payload.setdefault("task_asr_enabled", "false")
         for key, (_, value_type, default) in {
