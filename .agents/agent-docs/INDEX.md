@@ -713,7 +713,9 @@ generated: true
 | [D-20261202-1105-ptc-mode](designs/active/D-20261202-1105-ptc-mode/design.md) | D | JiuwenSwarm PTC（程序化工具调用）模式设计方案（主进程协程 + rusty_v8 内嵌引擎版） | yangzequ | — |
 | [D-20261204-1016-my-skills-batch-uninstall](designs/active/D-20261204-1016-my-skills-batch-uninstall/design.md) | D | 我的技能批量卸载设计方案 | william9200000 | — |
 | [D-20261204-1537-skills-list-page](designs/active/D-20261204-1537-skills-list-page/design.md) | D | 技能列表分页查询设计方案 | william9200000 | — |
+| [D-20261222-1017-custom-desktop-events](designs/proposals/D-20261222-1017-custom-desktop-events/design.md) | D | 自定义桌面事件与动作设计方案 | alexbhyeo | — |
 | [SDD-0026](designs/proposals/SDD-0026-trajectory-observability-web-ui/design.md) | D | 轨迹观测前端：单 Agent、Subagent 与 Team 多 Agent 轨迹 UI | @alan_cheng | — |
+| [design.en](designs/proposals/D-20261222-1017-custom-desktop-events/assets/design.en.md) | D | Custom Desktop Events and Actions — Design (English version) | alexbhyeo | — |
 | [F_20261029_1757_mcp-app-agent-stack-refresh](features/F_20261029_1757_mcp-app-agent-stack-refresh.md) | F | MCP App 到 Agent 的 stacked PR 更新 | LI Jinyang | 无独立 D：本次迁移已有 follow-up 实现，不新建方案；需求依据为主仓库 issue 4944 和原 MR !1。 |
 | [F_20261103_1106_app-market-containers-and-editing](features/app-market-implementation.md) | F | 应用市场浏览器容器与编辑会话 | default | 无独立 D：用户明确授权初步本地实现，无独立设计文档。 |
 | [F_20261103_1124_sdk-web-retrieval](features/F_20261103_1124_sdk-web-retrieval.md) | F | 接入 SDK Web 质量控制与检索预算 | ShowHsiang | 无独立 D：用户在对话中确认实际搜索案例分析后的调整策略，无独立设计文档。 |
@@ -1128,6 +1130,8 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [D-20261111-1722-team-goal-config](designs/active/D-20261111-1722-team-goal-config/design.md) | D | Swarm 团队 Goal 配置接入方案 | alan_cheng | — |
+| [D-20261222-1017-custom-desktop-events](designs/proposals/D-20261222-1017-custom-desktop-events/design.md) | D | 自定义桌面事件与动作设计方案 | alexbhyeo | — |
+| [design.en](designs/proposals/D-20261222-1017-custom-desktop-events/assets/design.en.md) | D | Custom Desktop Events and Actions — Design (English version) | alexbhyeo | — |
 | [F_20261103_1124_sdk-web-retrieval](features/F_20261103_1124_sdk-web-retrieval.md) | F | 接入 SDK Web 质量控制与检索预算 | ShowHsiang | 无独立 D：用户在对话中确认实际搜索案例分析后的调整策略，无独立设计文档。 |
 | [F_20261110_1438_opencode-go-provider](features/F_20261110_1438_opencode-go-provider.md) | F | 新增 opencode-go 模型供应商 | wang_njust_608 | 无独立 D：需求与方案由本地 Spec Kit 资产 specs/001-opencode-go-provider/ 承载（spec/plan/tasks，仅本地保留、不入库），未另建 .agents/agent-docs 下的 D 编号；上游供应商预设归 agent-gateway 仓。 |
 | [F_20261111_1755_team-leader-goal](features/F_20261111_1755_team-leader-goal.md) | F | 调度模式领导目标驱动设置实施与验证 | alan_cheng | [D-20261111-1722-team-goal-config](designs/active/D-20261111-1722-team-goal-config/design.md) |
@@ -1193,6 +1197,8 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
+| [D-20261222-1017-custom-desktop-events](designs/proposals/D-20261222-1017-custom-desktop-events/design.md) | D | 自定义桌面事件与动作设计方案 | alexbhyeo | — |
+| [design.en](designs/proposals/D-20261222-1017-custom-desktop-events/assets/design.en.md) | D | Custom Desktop Events and Actions — Design (English version) | alexbhyeo | — |
 | [F_20261216_1825_desktop-events-warm-agent](features/F_20261216_1825_desktop-events-warm-agent.md) | F | 桌面事件常驻 Agent（预热 Runtime 应答事件提示词） | alexbhyeo | 无独立 D：用户在会话中确认方案 A（常驻桌面 Agent + 兜底新进程）后直接实施，无独立 D；设计与验证记录在本文与 desktop_events/ARCHITECTURE.md 第 6 节。 |
 | [F_20261217_1432_desktop-events-via-gateway](features/F_20261217_1432_desktop-events-via-gateway.md) | F | 桌面事件经 Gateway 应答并退役常驻桌面 Agent | alexbhyeo | D-20261217-1328-desktop-events-via-gateway（非本仓或待定位） |
 | [F_20261217_1702_ths-stock-watch](features/F_20261217_1702_ths-stock-watch.md) | F | 同花顺自选股盯盘（截图识别自选股、开盘概览、异动提醒） | alexbhyeo | D-20261217-1639-ths-stock-watch（非本仓或待定位） |

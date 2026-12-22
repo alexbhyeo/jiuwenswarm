@@ -33,6 +33,7 @@ generated: true
 | [jiuwenswarm/channels/web/frontend/src/features/settings](#module-jiuwenswarm-channels-web-frontend-src-features-settings) |
 | [jiuwenswarm/common](#module-jiuwenswarm-common) |
 | [jiuwenswarm/common/config_panel](#module-jiuwenswarm-common-config_panel) |
+| [jiuwenswarm/desktop_events](#module-jiuwenswarm-desktop_events) |
 | [jiuwenswarm/extensions/app_market](#module-jiuwenswarm-extensions-app_market) |
 | [jiuwenswarm/extensions/runtime_management_extension](#module-jiuwenswarm-extensions-runtime_management_extension) |
 | [jiuwenswarm/extensions/video_duplex](#module-jiuwenswarm-extensions-video_duplex) |
@@ -208,6 +209,7 @@ generated: true
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261120-1701-swarmchat-auto-reply](proposals/D-20261120-1701-swarmchat-auto-reply/design.md) | SwarmChat 群成员自动判断是否回复设计方案 | draft | weichenhao | messaging | 2026-11-24 |
+| [D-20261222-1017-custom-desktop-events](proposals/D-20261222-1017-custom-desktop-events/design.md) | 自定义桌面事件与动作设计方案 | draft | alexbhyeo | tooling | 2026-12-22 |
 | [SDD-0026](proposals/SDD-0026-trajectory-observability-web-ui/design.md) | 轨迹观测前端：单 Agent、Subagent 与 Team 多 Agent 轨迹 UI | draft | @alan_cheng | observability | 2026-09-15 |
 
 ### 开发中 (active)
@@ -256,11 +258,27 @@ generated: true
 
 ## jiuwenswarm/common/config_panel
 
+### 开发前 (proposals)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261222-1017-custom-desktop-events](proposals/D-20261222-1017-custom-desktop-events/design.md) | 自定义桌面事件与动作设计方案 | draft | alexbhyeo | tooling | 2026-12-22 |
+
 ### 开发中 (active)
 
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261111-1722-team-goal-config](active/D-20261111-1722-team-goal-config/design.md) | Swarm 团队 Goal 配置接入方案 | in-development | alan_cheng | harness | 2026-11-11 |
+
+<a id="module-jiuwenswarm-desktop_events"></a>
+
+## jiuwenswarm/desktop_events
+
+### 开发前 (proposals)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261222-1017-custom-desktop-events](proposals/D-20261222-1017-custom-desktop-events/design.md) | 自定义桌面事件与动作设计方案 | draft | alexbhyeo | tooling | 2026-12-22 |
 
 <a id="module-jiuwenswarm-extensions-app_market"></a>
 
