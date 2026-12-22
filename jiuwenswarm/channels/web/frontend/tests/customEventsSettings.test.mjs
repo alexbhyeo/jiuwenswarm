@@ -109,3 +109,32 @@ test('the frontend checks match the backend limits and every text exists in both
   const contract = read('../src/features/settings/services/settingsContract.ts');
   assert.ok(contract.includes("'system_monitor_custom_events'") && contract.includes("'system_monitor_custom_test'"));
 });
+
+test('the form marks its required fields and gives every field a grey guide', () => {
+  const source = read('../src/features/settings/modules/systemMonitor/CustomEventsSettings.tsx');
+  const dialog = source.slice(source.indexOf('function CustomEventDialog'), source.indexOf('function CustomEventTestDialog'));
+  const required = [...dialog.matchAll(/<Field required label=\{t\('settingsPanel\.systemMonitor\.custom\.fields\.(\w+)'\)/g)].map((m) => m[1]);
+  assert.deepEqual(required, ['name', 'action', 'title', 'prompt', 'cooldown']);
+  const fields = [...dialog.matchAll(/<Field[^>]*fields\.(\w+)'\)([^>]*)>/g)];
+  assert.equal(fields.length, 9);
+  for (const [, name, rest] of fields) {
+    assert.ok(rest.includes('hint=') || name === 'action', `${name} has no hint`);
+  }
+  assert.match(dialog, /hints\.action/);
+  for (const name of ['name', 'label', 'description', 'title', 'body', 'prompt', 'cooldown', 'sample']) {
+    const input = dialog.slice(dialog.indexOf(`fields.${name}'`));
+    const end = input.indexOf('</Field>');
+    assert.match(input.slice(0, end), /placeholder=/, `${name} has no placeholder`);
+  }
+  for (const lang of ['zh', 'en']) {
+    const custom = JSON.parse(read(`../src/i18n/locales/${lang}.json`)).settingsPanel.systemMonitor.custom;
+    for (const key of ['name', 'label', 'description', 'action', 'notify', 'agent', 'title', 'body', 'prompt', 'cooldown', 'sample']) {
+      assert.ok(custom.hints[key], `${lang} hints.${key}`);
+    }
+    for (const key of ['label', 'description', 'title', 'body', 'prompt', 'cooldown', 'sample']) {
+      assert.ok(custom.placeholders[key], `${lang} placeholders.${key}`);
+    }
+    assert.ok(custom.required);
+    assert.match(custom.dialogDescription, /\*/);
+  }
+});

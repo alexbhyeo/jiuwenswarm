@@ -2255,9 +2255,10 @@
         "test": "测试",
         "runs": "记录 ({{count}})",
         "edit": "编辑",
+        "required": "必填",
         "addTitle": "新建自定义事件",
         "editTitle": "编辑自定义事件",
-        "dialogDescription": "保存后立即生效。模板中用 {{fieldToken}} 引用 JSON 数据的字段，用 {{argumentToken}} 引用原始数据。",
+        "dialogDescription": "带 * 的为必填项，保存后立即生效。模板中用 {{fieldToken}} 引用 JSON 数据的字段，用 {{argumentToken}} 引用原始数据。",
         "delete": "删除",
         "deleteConfirm": "确认删除",
         "fields": {
@@ -2273,6 +2274,12 @@
           "data": "事件数据"
         },
         "hints": {
+          "label": "设置页和测试窗口里显示的名字；留空则显示名称。",
+          "description": "可选。记下哪个应用、在什么情况下触发这个事件。",
+          "action": "事件触发时要做什么。",
+          "title": "蜜蜂弹窗的标题，可用 {{fieldToken}} 填入数据的字段。",
+          "body": "可选。标题下方的内容，可用 {{fieldToken}} 或 {{argumentToken}} 填入数据。",
+          "prompt": "告诉 agent 要分析什么、通知什么；用 {{fieldToken}} 或 {{argumentToken}} 放入数据。",
           "name": "小写字母、数字和短横线；事件名为 custom-<名称>，创建后不可修改。",
           "notify": "直接按模板弹出蜜蜂，不调用模型，即时且免费。",
           "agent": "把数据交给 agent 分析，agent 用蜜蜂通知结果；它只能发送通知，不能执行其他命令。需要 JiuwenSwarm 正在运行。",
@@ -2281,6 +2288,10 @@
           "data": "可修改后再发送；JSON 对象的字段会填入模板。"
         },
         "placeholders": {
+          "label": "构建完成",
+          "description": "CI 构建结束时由构建脚本触发",
+          "cooldown": "10",
+          "sample": "{\"project\": \"web\", \"seconds\": 42}",
           "title": "构建完成：{{project}}",
           "body": "{{project}} 用时 {{seconds}} 秒",
           "prompt": "分析这段构建日志，说明失败原因和修复建议：{{log}}"

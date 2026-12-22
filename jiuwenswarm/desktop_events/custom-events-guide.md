@@ -15,6 +15,8 @@ Making one takes three steps:
 
 ## The fields at a glance
 
+In the form, required fields are marked with a red **\***. Every field has a grey example inside it and a grey note under it explaining what to enter.
+
 | Field | Required | Limit | What it's for |
 | --- | --- | --- | --- |
 | 名称 Name | Yes | 1–40 characters | The ID your app uses to fire the event |

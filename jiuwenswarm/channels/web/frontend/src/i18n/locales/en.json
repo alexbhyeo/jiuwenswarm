@@ -2255,9 +2255,10 @@
         "test": "Test",
         "runs": "Runs ({{count}})",
         "edit": "Edit",
+        "required": "Required",
         "addTitle": "New custom event",
         "editTitle": "Edit custom event",
-        "dialogDescription": "Takes effect as soon as it's saved. In templates, {{fieldToken}} takes a field of JSON data and {{argumentToken}} the data as sent.",
+        "dialogDescription": "Fields marked * are required. Takes effect as soon as it's saved. In templates, {{fieldToken}} takes a field of JSON data and {{argumentToken}} the data as sent.",
         "delete": "Delete",
         "deleteConfirm": "Confirm delete",
         "fields": {
@@ -2273,6 +2274,12 @@
           "data": "Event data"
         },
         "hints": {
+          "label": "The name shown on this page and in the Test window; leave empty to show the name.",
+          "description": "Optional. Note which app fires this event, and when.",
+          "action": "What happens when the event fires. ",
+          "title": "The title of the bee popup; {{fieldToken}} fills in a field of the data.",
+          "body": "Optional. The text under the title; {{fieldToken}} or {{argumentToken}} fills in the data.",
+          "prompt": "Tell the agent what to analyse and what to report; {{fieldToken}} or {{argumentToken}} puts in the data.",
           "name": "Lowercase letters, digits and dashes; the event is custom-<name>, and the name can't change later.",
           "notify": "Shows the bee from the templates, with no model call: instant and free.",
           "agent": "The agent analyses the data and tells you with the bee; it may only send a notification, nothing else. Needs JiuwenSwarm running.",
@@ -2281,6 +2288,10 @@
           "data": "Edit it before sending if you like; a JSON object's fields fill the templates."
         },
         "placeholders": {
+          "label": "Build done",
+          "description": "Fired by the build script when a CI build ends",
+          "cooldown": "10",
+          "sample": "{\"project\": \"web\", \"seconds\": 42}",
           "title": "Build done: {{project}}",
           "body": "{{project}} took {{seconds}} s",
           "prompt": "Read this build log and explain why it failed and how to fix it: {{log}}"

@@ -228,10 +228,28 @@ export function SystemMonitorCustomEvents({ disabled }: SettingsCustomItemProps)
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({
+  label,
+  hint,
+  required = false,
+  children,
+}: {
+  label: string;
+  hint?: string;
+  required?: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
   return (
     <label className="settings-system-monitor__field">
-      <span>{label}</span>
+      <span>
+        {label}
+        {required ? (
+          <span className="settings-custom-event__required" title={t('settingsPanel.systemMonitor.custom.required')} data-testid="settings-custom-event-required">
+            {' *'}
+          </span>
+        ) : null}
+      </span>
       {children}
       {hint ? <small className="settings-system-monitor__hint">{hint}</small> : null}
     </label>
@@ -317,7 +335,7 @@ function CustomEventDialog({
       onCancel={onCancel}
     >
       <div className="settings-system-monitor__dialog">
-        <Field label={t('settingsPanel.systemMonitor.custom.fields.name')} hint={t('settingsPanel.systemMonitor.custom.hints.name')}>
+        <Field required label={t('settingsPanel.systemMonitor.custom.fields.name')} hint={t('settingsPanel.systemMonitor.custom.hints.name')}>
           <Input
             value={draft.name}
             disabled={existing}
@@ -328,26 +346,28 @@ function CustomEventDialog({
             {...field('name')}
           />
         </Field>
-        <Field label={t('settingsPanel.systemMonitor.custom.fields.label')}>
+        <Field label={t('settingsPanel.systemMonitor.custom.fields.label')} hint={t('settingsPanel.systemMonitor.custom.hints.label')}>
           <Input
             value={draft.label}
             maxLength={CUSTOM_EVENT_LIMITS.label}
+            placeholder={t('settingsPanel.systemMonitor.custom.placeholders.label')}
             aria-label={t('settingsPanel.systemMonitor.custom.fields.label')}
             onChange={(value) => update({ label: value })}
             {...field('label')}
           />
         </Field>
-        <Field label={t('settingsPanel.systemMonitor.custom.fields.description')}>
+        <Field label={t('settingsPanel.systemMonitor.custom.fields.description')} hint={t('settingsPanel.systemMonitor.custom.hints.description')}>
           <Textarea
             rows={2}
             value={draft.description}
             maxLength={CUSTOM_EVENT_LIMITS.description}
+            placeholder={t('settingsPanel.systemMonitor.custom.placeholders.description')}
             aria-label={t('settingsPanel.systemMonitor.custom.fields.description')}
             onChange={(value) => update({ description: value })}
             {...field('description')}
           />
         </Field>
-        <Field label={t('settingsPanel.systemMonitor.custom.fields.action')}>
+        <Field required label={t('settingsPanel.systemMonitor.custom.fields.action')}>
           <RadioGroup
             value={draft.action}
             aria-label={t('settingsPanel.systemMonitor.custom.fields.action')}
@@ -358,12 +378,13 @@ function CustomEventDialog({
             onChange={(value) => update({ action: value === 'agent' ? 'agent' : 'notify' })}
           />
           <small className="settings-system-monitor__hint">
+            {t('settingsPanel.systemMonitor.custom.hints.action')}
             {t(draft.action === 'agent' ? 'settingsPanel.systemMonitor.custom.hints.agent' : 'settingsPanel.systemMonitor.custom.hints.notify')}
           </small>
         </Field>
         {draft.action === 'notify' ? (
           <>
-            <Field label={t('settingsPanel.systemMonitor.custom.fields.title')}>
+            <Field required label={t('settingsPanel.systemMonitor.custom.fields.title')} hint={t('settingsPanel.systemMonitor.custom.hints.title', TOKENS)}>
               <Input
                 value={draft.title}
                 maxLength={CUSTOM_EVENT_LIMITS.title}
@@ -373,7 +394,7 @@ function CustomEventDialog({
                 {...field('title')}
               />
             </Field>
-            <Field label={t('settingsPanel.systemMonitor.custom.fields.body')}>
+            <Field label={t('settingsPanel.systemMonitor.custom.fields.body')} hint={t('settingsPanel.systemMonitor.custom.hints.body', TOKENS)}>
               <Textarea
                 rows={3}
                 value={draft.body}
@@ -386,7 +407,7 @@ function CustomEventDialog({
             </Field>
           </>
         ) : (
-          <Field label={t('settingsPanel.systemMonitor.custom.fields.prompt')}>
+          <Field required label={t('settingsPanel.systemMonitor.custom.fields.prompt')} hint={t('settingsPanel.systemMonitor.custom.hints.prompt', TOKENS)}>
             <Textarea
               rows={5}
               value={draft.prompt}
@@ -398,12 +419,13 @@ function CustomEventDialog({
             />
           </Field>
         )}
-        <Field label={t('settingsPanel.systemMonitor.custom.fields.cooldown')} hint={t('settingsPanel.systemMonitor.custom.hints.cooldown', { max: CUSTOM_EVENT_MAX_COOLDOWN })}>
+        <Field required label={t('settingsPanel.systemMonitor.custom.fields.cooldown')} hint={t('settingsPanel.systemMonitor.custom.hints.cooldown', { max: CUSTOM_EVENT_MAX_COOLDOWN })}>
           <Input
             type="number"
             min={0}
             max={CUSTOM_EVENT_MAX_COOLDOWN}
             value={cooldown}
+            placeholder={t('settingsPanel.systemMonitor.custom.placeholders.cooldown')}
             aria-label={t('settingsPanel.systemMonitor.custom.fields.cooldown')}
             onChange={setCooldown}
             {...field('cooldown')}
@@ -413,7 +435,7 @@ function CustomEventDialog({
           <Textarea
             rows={2}
             value={draft.sample}
-            placeholder={sampleFor({ ...draft, sample: '' }) || '{"project": "web"}'}
+            placeholder={sampleFor({ ...draft, sample: '' }) || t('settingsPanel.systemMonitor.custom.placeholders.sample')}
             aria-label={t('settingsPanel.systemMonitor.custom.fields.sample')}
             onChange={(value) => update({ sample: value })}
             {...field('sample')}

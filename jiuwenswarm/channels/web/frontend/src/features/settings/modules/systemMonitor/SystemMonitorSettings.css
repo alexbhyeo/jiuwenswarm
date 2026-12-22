@@ -128,3 +128,7 @@
   gap: 8px;
   color: var(--color-text-secondary);
 }
+
+.settings-custom-event__required {
+  color: var(--color-danger, #d92d20);
+}
