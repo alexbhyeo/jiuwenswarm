@@ -35,6 +35,7 @@ import { getShowCardDetail, setShowCardDetail, stripDetailOverrides, useShowCard
 import { resolveDepths } from './rebuildLayout';
 import type { GenerationEntry, ImageNodeData, ProcessKind, ProcessMode, ProcessNodeData } from './labTypes';
 import {
+  DEFAULT_TRIM_SECONDS,
   DEFAULT_VIDEO_BRIDGE_PROMPT,
   PROCESS_KIND_MODE,
   PROCESS_KIND_MULTI_REF,
@@ -64,6 +65,8 @@ const VIDEO_PROCESS_KINDS: ProcessKind[] = [
   'video2video',
   'videoBridge',
   'videoUpscale',
+  'motionRef2video',
+  'videoTrim',
 ];
 const AUDIO_PROCESS_KINDS: ProcessKind[] = ['text2audio', 'video2audio', 'audio2transcript'];
 
@@ -484,6 +487,7 @@ function LabCanvasInner() {
         // 在两张卡片之间来回看才知道提示词是什么。用户点开「文字提示」就能
         // 改写或清空，这里只是给一个经过验证的起点，不是写死的唯一文案。
         prompt: kind === 'videoBridge' ? DEFAULT_VIDEO_BRIDGE_PROMPT : '',
+        ...(kind === 'videoTrim' ? { trimStart: 0, trimEnd: DEFAULT_TRIM_SECONDS, crop: '' } : {}),
       };
       addNode({ id, type: 'process', position, data });
     },
@@ -699,7 +703,11 @@ function LabCanvasInner() {
                     ? 'video_bridge'
                     : data.kind === 'videoUpscale'
                       ? 'video_upscale'
-                      : mode === 'transcript'
+                      : data.kind === 'motionRef2video'
+                        ? 'motion_ref2video'
+                        : data.kind === 'videoTrim'
+                          ? 'video_trim'
+                          : mode === 'transcript'
                         ? 'audio2transcript'
                         : mode,
           prompt,
@@ -722,6 +730,18 @@ function LabCanvasInner() {
           if (resolved.video1?.assetId) params.inputVideoAssetId = resolved.video1.assetId;
         } else if (data.kind === 'videoUpscale') {
           if (resolved.video1?.assetId) params.inputVideoAssetId = resolved.video1.assetId;
+        } else if (data.kind === 'videoTrim') {
+          if (resolved.video1?.assetId) params.inputVideoAssetId = resolved.video1.assetId;
+          params.trimStart = data.trimStart ?? 0;
+          params.trimEnd = data.trimEnd ?? DEFAULT_TRIM_SECONDS;
+          params.crop = (data.crop ?? '').trim();
+          params.generateAudio = data.generateAudio === true;
+        } else if (data.kind === 'motionRef2video') {
+          // 动作参考生视频: stills on image1, the motion clip on video1, the song cut on audio1 (optional).
+          params.referenceAssetIds = resolved.images.map((img) => img.assetId).filter((v): v is string => !!v);
+          if (resolved.video1?.assetId) params.inputVideoAssetId = resolved.video1.assetId;
+          if (resolved.audio1?.assetId) params.inputAudioAssetId = resolved.audio1.assetId;
+          params.generateAudio = data.generateAudio === true;
         } else if (data.kind === 'imageAudio2video') {
           // 图音生视频：参考图 + 参考音频都是"多模态参考"，后端一次
           // reference-to-video 调用完成，参考图不进首帧槽位（同时带
@@ -1185,7 +1205,11 @@ function LabCanvasInner() {
         : isVideo
           ? bridgeClip1Path && bridgeClip2Path
             ? 'videoBridge'
-            : inputVideoPath
+            : typeof params.trim_end === 'number'
+              ? 'videoTrim'
+              : inputVideoPath && referenceImagePaths.length > 0
+                ? 'motionRef2video'
+                : inputVideoPath
               ? params.upscaled === true
                 ? 'videoUpscale'
                 : 'video2video'
@@ -1367,7 +1391,19 @@ function LabCanvasInner() {
         // 视频类卡片重建后"有声音/无声音"要跟着素材走，否则重摆一遍流程就把
         // 用户当初的选择改回去了；音频链接同理（填了链接的素材 params 里存的
         // 是链接本身，没有可还原的素材连线）。
-        generateAudio: supportsAudioOutput(kind) ? params.generate_audio === true : false,
+        generateAudio:
+          kind === 'videoTrim'
+            ? params.keep_audio === true
+            : supportsAudioOutput(kind)
+              ? params.generate_audio === true
+              : false,
+        ...(kind === 'videoTrim'
+          ? {
+              trimStart: typeof params.trim_start === 'number' ? params.trim_start : 0,
+              trimEnd: typeof params.trim_end === 'number' ? params.trim_end : DEFAULT_TRIM_SECONDS,
+              crop: typeof params.crop === 'string' ? params.crop : '',
+            }
+          : {}),
         audioUrl:
           kind === 'imageAudio2video' && typeof params.input_audio_path === 'string' && /^https?:\/\//i.test(params.input_audio_path)
             ? params.input_audio_path

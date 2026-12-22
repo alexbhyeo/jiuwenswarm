@@ -3235,6 +3235,25 @@
   border-color: var(--d-accent);
 }
 
+/* 视频剪裁: start and end side by side, then the crop box. */
+.lab-node-trim-range {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lab-node-param-input--short {
+  width: 64px;
+}
+
+.lab-node-param-input--crop {
+  width: 120px;
+}
+
+.lab-node-motion-hint {
+  padding: 0 10px;
+}
+
 .lab-node-params-popover-hint {
   margin-top: 4px;
   font-size: 9.5px;

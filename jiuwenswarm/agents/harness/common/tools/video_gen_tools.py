@@ -476,6 +476,31 @@ def _resolve_audio_reference(path_or_url: str) -> tuple[str | None, str | None]:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}", None
 
 
+_MAX_MOTION_VIDEO_BYTES = 20 * 1024 * 1024
+
+
+def _resolve_motion_video_reference(path_or_url: str) -> tuple[str | None, str | None]:
+    """Resolve a motion reference clip for MiniMax: an https:// URL as it is, a local file as a data: URI.
+
+    MiniMax accepts embedded clips (verified against the live API), so a local clip
+    needs no public hosting. The size cap keeps the request body reasonable.
+    """
+    value = (path_or_url or "").strip()
+    if value.startswith("https://") or value.startswith("data:video/"):
+        return value, None
+    path = Path(value)
+    if not path.is_file():
+        return None, f"[ERROR]: reference_video_paths {value[:80]!r} is not an https:// URL or an existing file."
+    size = path.stat().st_size
+    if size > _MAX_MOTION_VIDEO_BYTES:
+        return None, (
+            f"[ERROR]: reference video {path.name!r} is {size // (1024 * 1024)}MB; trim it to a few seconds "
+            f"(at most {_MAX_MOTION_VIDEO_BYTES // (1024 * 1024)}MB)."
+        )
+    mime = "video/quicktime" if path.suffix.lower() == ".mov" else "video/mp4"
+    return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}", None
+
+
 def _resolve_video_reference(path_or_url: str) -> tuple[str | None, str | None]:
     """Resolve a reference video to the HTTPS URL the provider has to fetch.
 
@@ -609,6 +634,7 @@ async def generate_video(  # pylint: disable=huawei-too-many-arguments
     save_dir: str | None = None,
     reference_image_paths: list[str] | None = None,
     reference_mode: bool = False,
+    reference_video_paths: list[str] | None = None,
 ) -> str:
     """
     Generate a video from a text prompt.
@@ -668,6 +694,10 @@ async def generate_video(  # pylint: disable=huawei-too-many-arguments
             instead on the OpenRouter /videos path.
         reference_mode: Treat first_frame_path as one more reference image
             instead of the literal opening frame. Native backends only.
+        reference_video_paths: Optional local video files or https:// URLs whose
+            motion the clip should follow (for example a dance to copy), each
+            2 to 15 seconds and together at most 15 seconds. MiniMax (MiniMax-H3)
+            only; the provider also bills their length.
 
     Returns:
         Path to the generated video file, or a job_id + status message if the
@@ -738,6 +768,13 @@ async def generate_video(  # pylint: disable=huawei-too-many-arguments
     # only (MiniMax/ModelArk/DashScope/vLLM-Omni via gen_toolkits) - resolved here so
     # the "not configured for reference images" error below covers both this and the
     # pre-existing OpenRouter-direct references above.
+    reference_video_uris: list[str] = []
+    for path in reference_video_paths or []:
+        uri, err = _resolve_motion_video_reference(path)
+        if err:
+            return err
+        reference_video_uris.append(uri)
+
     reference_uris: list[str] = []
     for path in reference_image_paths or []:
         uri, err = _resolve_frame_reference(path, arg_name="reference_image_paths")
@@ -783,10 +820,16 @@ async def generate_video(  # pylint: disable=huawei-too-many-arguments
             reference_audio_data_uri=reference_audio_data_uri,
             reference_image_uris=tuple(reference_uris),
             reference_mode=reference_mode,
+            reference_video_uris=tuple(reference_video_uris),
         )
         result = await gen_toolkits.submit_video(target, request, save_dir)
         _schedule_completion_watch_if_pending(result, save_dir)
         return result
+    if reference_video_uris:
+        return (
+            f"[ERROR]: reference_video_paths are only supported by MiniMax (MiniMax-H3); the configured video "
+            f"model is {model!r} ({api_base})."
+        )
     if reference_uris or reference_mode:
         return (
             f"[ERROR]: the configured video model {model!r} ({api_base}) only supports text-to-video and "

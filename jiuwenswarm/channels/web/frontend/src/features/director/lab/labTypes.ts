@@ -14,7 +14,9 @@ export type ProcessKind =
   | 'video2video'
   | 'videoBridge'
   | 'videoUpscale'
-  | 'audio2transcript';
+  | 'audio2transcript'
+  | 'motionRef2video'
+  | 'videoTrim';
 
 /** 处理节点的产物类型。audio 走 generate_audio（文生音频）：与 image/video
  *  一样是一张处理卡片 + 一张输出节点，只是输出节点渲染成音频播放器。
@@ -37,6 +39,10 @@ export const PROCESS_KIND_MODE: Record<ProcessKind, ProcessMode> = {
   videoUpscale: 'video',
   // Timestamped lyrics (JSON), not media; read later by the song-MV step.
   audio2transcript: 'transcript',
+  // 动作参考生视频: stills + a motion clip (+ optional song) to a new clip.
+  motionRef2video: 'video',
+  // 视频剪裁: a local cut of a video, still a video.
+  videoTrim: 'video',
 };
 
 /** 每种处理节点渲染几个不同的图片输入端口——与后端 generate_video（首帧+
@@ -63,6 +69,9 @@ export const PROCESS_KIND_MAX_IMAGES: Record<ProcessKind, number> = {
   videoBridge: 0,
   videoUpscale: 0,
   audio2transcript: 0,
+  // Who and what: face, outfit and scene stills on one multi-connection port.
+  motionRef2video: 1,
+  videoTrim: 0,
 };
 
 /** 每种处理节点渲染几个音频输入端口。目前只有 imageAudio2video
@@ -82,6 +91,9 @@ export const PROCESS_KIND_MAX_AUDIOS: Record<ProcessKind, number> = {
   videoBridge: 0,
   videoUpscale: 0,
   audio2transcript: 1,
+  // Optional: the song cut of this shot, for lip-sync.
+  motionRef2video: 1,
+  videoTrim: 0,
 };
 
 /** "有声音/无声音"这个成片选项适用于哪些卡片。
@@ -106,6 +118,8 @@ export function supportsAudioOutput(kind: ProcessKind): boolean {
  *  源片的声音抹掉，静音是用户显式选择的结果。 */
 export function defaultGenerateAudio(kind: ProcessKind): boolean {
   if (kind === 'video2video') return true;
+  // The song is laid under the finished cut, and a motion reference is usually cut silent.
+  if (kind === 'motionRef2video' || kind === 'videoTrim') return false;
   return supportsAudioOutput(kind) && PROCESS_KIND_MAX_AUDIOS[kind] > 0;
 }
 
@@ -127,7 +141,19 @@ export const PROCESS_KIND_MAX_VIDEOS: Record<ProcessKind, number> = {
   // One clip this app generated; the provider keeps everything else.
   videoUpscale: 1,
   audio2transcript: 0,
+  // The clip whose movement the result follows (2 to 15 s).
+  motionRef2video: 1,
+  // The video to cut.
+  videoTrim: 1,
 };
+
+/** A new 视频剪裁 card keeps the first few seconds until the user sets the range. */
+export const DEFAULT_TRIM_SECONDS = 4;
+
+/** Cards whose audio port is optional: they generate without it. */
+export function audioInputOptional(kind: ProcessKind): boolean {
+  return kind === 'motionRef2video';
+}
 
 /** 哪些处理节点的 image1 端口允许同时接多条连线——imageRef（"图片参考"）
  *  是多参考图合成，一张或多张参考图都合法，与后端 generate_visual 的
@@ -137,6 +163,7 @@ export const PROCESS_KIND_MULTI_REF: Partial<Record<ProcessKind, boolean>> = {
   imageRef: true,
   // 图音生视频: scene, face and outfit stills together lock the performer.
   imageAudio2video: true,
+  motionRef2video: true,
 };
 
 /** 视频连视频（videoBridge）卡片落到画布时预填进「文字提示」弹窗的内容。
@@ -257,6 +284,11 @@ export interface ProcessNodeData {
    *  去——那种情况后端会明确报错，而不是让用户在生成失败里猜原因。非空时
    *  优先于端口连线（同 audioUrl 的取舍，避免"连了素材却在用链接"）。 */
   videoUrl?: string;
+  /** 仅 videoTrim（视频剪裁）使用：保留 [trimStart, trimEnd) 秒；crop 为可选的
+   *  宽:高:x:y 像素裁切框（例如 640:590:0:90），留空则不裁切。 */
+  trimStart?: number;
+  trimEnd?: number;
+  crop?: string;
   /** 卡片自带的文字提示——点"文字提示"这一行弹出的小窗口里填的内容，作为
    *  "文字提示"端口连线的替代输入，跟 audioUrl/videoUrl 同一个取舍：非空
    *  时优先于端口连线（见 ProcessNode 的 text 取值）。多数卡片不需要再手动

@@ -9,12 +9,14 @@ import { AUDIO_STYLE_OPTIONS, DEFAULT_AUDIO_STYLE, audioStyleLabelKey } from '..
 import type { AudioNodeData, ImageNodeData, ProcessNodeData, TextNodeData, VideoNodeData } from '../labTypes';
 import type { DirectorAsset } from '../../types';
 import {
+  DEFAULT_TRIM_SECONDS,
   OUTPUT_COUNT_OPTIONS,
   PROCESS_KIND_MAX_AUDIOS,
   PROCESS_KIND_MAX_IMAGES,
   PROCESS_KIND_MAX_VIDEOS,
   PROCESS_KIND_MODE,
   PROCESS_KIND_MULTI_REF,
+  audioInputOptional,
   supportsAudioOutput,
 } from '../labTypes';
 import { MediaFrame, popoverPositionFromTrigger } from './MediaFrame';
@@ -256,14 +258,20 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   const isVideoBridge = data.kind === 'videoBridge';
   // 图音生视频必须拿到一路参考音频——连了音频素材、或者在卡片上填了音频
   // 链接都算，两条都没有时这张卡片就不再是"图音生视频"了。
-  const requiresAudio = maxAudios > 0;
+  const requiresAudio = maxAudios > 0 && !audioInputOptional(data.kind);
+  // 动作参考生视频 follows a reference clip; 视频剪裁 cuts one locally with no model.
+  const isMotion = data.kind === 'motionRef2video';
+  const isTrim = data.kind === 'videoTrim';
+  const trimStart = data.trimStart ?? 0;
+  const trimEnd = data.trimEnd ?? DEFAULT_TRIM_SECONDS;
+  const trimRangeValid = Number.isFinite(trimStart) && Number.isFinite(trimEnd) && trimStart >= 0 && trimEnd > trimStart;
   const hasAnyImage = isMultiRef ? images.length > 0 : !!image1;
   // 视频生视频/视频连视频"改成什么样"完全由提示词指定，没有提示词就没有
   // 生成目标，所以这两张卡片的提示词是必填的（其余卡片允许只靠输入素材
   // 出片）。视频连视频落到画布时会把默认过渡提示词写进卡片自带的
   // 「文字提示」弹窗（见 LabCanvas.handleAddProcessNode 的 data.prompt），
   // 正常情况下这条校验不会被卡到；用户清空提示词后才会。
-  const requiresPrompt = data.kind === 'video2video' || isVideoBridge;
+  const requiresPrompt = data.kind === 'video2video' || isVideoBridge || isMotion;
   // 音频转歌词 takes one audio asset and, optionally, the song's lyrics, which
   // reuse the text input. It has no audio URL and no generation parameters.
   const isTranscript = mode === 'transcript';
@@ -272,8 +280,9 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   const canGenerate =
     data.status !== 'generating' &&
     (!requiresImage || hasAnyImage) &&
+    (!isTrim || trimRangeValid) &&
     (!requiresVideo ||
-      (isUpscale ? !!video1?.assetId : isVideoBridge ? !!video1 && !!video2 : !!video1 || (hasVideoUrlOption && hasVideoUrl))) &&
+      (isUpscale || isTrim ? !!video1?.assetId : isVideoBridge ? !!video1 && !!video2 : !!video1 || (hasVideoUrlOption && hasVideoUrl))) &&
     (!requiresAudio || (isTranscript ? !!audio1?.assetId : audioConnected || hasAudioUrl)) &&
     (!requiresPrompt || text.trim().length > 0) &&
     (text.trim().length > 0 || hasAnyImage || !!video1 || !!video2 || audioConnected || hasAudioUrl);
@@ -395,17 +404,24 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
   // "音频链接"是"参考音频"的替代输入，只有本来就吃参考音频的卡片（图音生视频）
   // 才有意义——文生视频/图生视频没有参考音频，给一个填了也没人读的输入框只会
   // 误导用户。所以它单独判据，跟上面的声音选项不是一回事。
-  const hasAudioUrlOption = maxAudios >= 1;
+  const hasAudioUrlOption = maxAudios >= 1 && !audioInputOptional(data.kind);
   const textPortLabel = t(isTranscript ? 'director.lab.lyrics' : 'director.lab.textPrompt');
   const textPlaceholder = t(isTranscript ? 'director.lab.lyricsPlaceholder' : 'director.lab.samplePrompt');
-  const audioPortLabel = t(isTranscript ? 'director.lab.sourceAudio' : 'director.lab.inputAudio');
+  const audioPortLabel = t(
+    isTranscript ? 'director.lab.sourceAudio' : isMotion ? 'director.lab.lipSyncAudio' : 'director.lab.inputAudio'
+  );
+  const videoPortLabel = t(
+    maxVideos >= 2 ? 'director.lab.clipOne' : isMotion ? 'director.lab.motionVideo' : 'director.lab.inputVideo'
+  );
   const audioOutput = data.generateAudio !== false;
   const audioOutputLabel = t(audioOutput ? 'director.lab.audioOn' : 'director.lab.audioOff');
   // 文生视频/图生视频没有参考音频，"有声音"的含义是让生成模型自己配一条音轨；
   // 图音生视频的音轨来自连进来的参考音频；视频生视频的音轨来自源片本身。三者
   // 的说明文案不同。
   const audioHintKey =
-    data.kind === 'video2video'
+    isTrim
+      ? 'director.lab.trimKeepAudioHint'
+      : data.kind === 'video2video'
       ? 'director.lab.audioOutputFromSourceHint'
       : maxAudios >= 1
         ? 'director.lab.audioOutputFromRefHint'
@@ -553,7 +569,8 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
       </div>
 
       <div className={`lab-node-ports${detailVisible ? '' : ' lab-node-ports--compact'}`}>
-        {!isUpscale && (
+        {/* 升级 2K and 视频剪裁 have no prompt. */}
+        {!isUpscale && !isTrim && (
         <div
           className="lab-node-input-row lab-node-input-row--clickable nodrag"
           role="button"
@@ -601,9 +618,9 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
         )}
         {maxVideos >= 1 && (
           <div className="lab-node-input-row">
-            <Handle type="target" position={Position.Left} id="video1" className={portClass('video1')} title={t(maxVideos >= 2 ? 'director.lab.clipOne' : 'director.lab.inputVideo')} />
+            <Handle type="target" position={Position.Left} id="video1" className={portClass('video1')} title={videoPortLabel} />
             <span className="lab-node-input-dot" />
-            {maxVideos >= 2 ? t('director.lab.clipOne') : t('director.lab.inputVideo')}
+            {videoPortLabel}
             {hasVideoUrl ? (
               <span className="lab-node-input-filled" title={videoUrl}>
                 {t('director.lab.videoFromUrl')}
@@ -642,14 +659,94 @@ export function ProcessNode({ id, data }: NodeProps & { data: ProcessNodeData })
           <div className="lab-node-params-popover-hint">{t('director.lab.upscaleHint')}</div>
         </div>
       )}
-      {detailVisible && !isTranscript && !isUpscale && (
+      {detailVisible && isTrim && (
+        <div className="lab-node-params" data-testid="lab-trim-params">
+          <div className="lab-node-param-row">
+            <span>{t('director.lab.trimRange')}</span>
+            <span className="lab-node-param-value lab-node-trim-range nodrag">
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                className="lab-node-param-input lab-node-param-input--short"
+                value={trimStart}
+                aria-label={t('director.lab.trimStart')}
+                onChange={(e) => actions.patchProcessNode(id, { trimStart: Number(e.target.value) })}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                data-testid="lab-trim-start"
+              />
+              –
+              <input
+                type="number"
+                min={0}
+                step={0.01}
+                className="lab-node-param-input lab-node-param-input--short"
+                value={trimEnd}
+                aria-label={t('director.lab.trimEnd')}
+                onChange={(e) => actions.patchProcessNode(id, { trimEnd: Number(e.target.value) })}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                data-testid="lab-trim-end"
+              />
+              s
+            </span>
+          </div>
+          <div className="lab-node-param-row">
+            <span>{t('director.lab.trimCrop')}</span>
+            <input
+              type="text"
+              className="lab-node-param-input lab-node-param-input--crop nodrag"
+              value={data.crop ?? ''}
+              placeholder={t('director.lab.trimCropPlaceholder')}
+              onChange={(e) => actions.patchProcessNode(id, { crop: e.target.value })}
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              data-testid="lab-trim-crop"
+            />
+          </div>
+          <div className="lab-node-param-row">
+            <span>{t('director.lab.audioOutputLabel')}</span>
+            <span className="lab-node-params-popover-pills">
+              <button
+                type="button"
+                className={`lab-node-param-pill ${audioOutput ? 'lab-node-param-pill--active' : ''}`}
+                onClick={() => actions.patchProcessNode(id, { generateAudio: true })}
+                data-testid="lab-trim-audio-on"
+              >
+                {t('director.lab.trimKeepAudio')}
+              </button>
+              <button
+                type="button"
+                className={`lab-node-param-pill ${!audioOutput ? 'lab-node-param-pill--active' : ''}`}
+                onClick={() => actions.patchProcessNode(id, { generateAudio: false })}
+                data-testid="lab-trim-audio-off"
+              >
+                {t('director.lab.audioOff')}
+              </button>
+            </span>
+          </div>
+          <div className="lab-node-params-popover-hint">
+            {trimRangeValid ? t('director.lab.trimHint') : t('director.lab.trimRangeInvalid')}
+          </div>
+        </div>
+      )}
+      {detailVisible && isMotion && (
+        <div className="lab-node-params-popover-hint lab-node-motion-hint">{t('director.lab.motionHint')}</div>
+      )}
+      {detailVisible && !isTranscript && !isUpscale && !isTrim && (
       <div className="lab-node-params" ref={paramsRef}>
         <div className="lab-node-param-row">
           <span>{t('director.lab.model')}</span>
           <span className="lab-node-param-value">
             {isAudio
               ? 'gemini-3.8-flash-lite-tts'
-              : mode === 'video'
+              : isMotion
+                ? 'MiniMax-H3'
+                : mode === 'video'
                 ? 'seedance-2.0-fast'
                 : 'gemini-3.1-flash-image'}{' '}
             {chevronDown}

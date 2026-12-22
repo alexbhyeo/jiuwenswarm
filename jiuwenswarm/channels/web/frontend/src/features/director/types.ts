@@ -89,7 +89,9 @@ export interface GenerateParams {
     | 'video2video'
     | 'video_bridge'
     | 'video_upscale'
-    | 'audio2transcript';
+    | 'audio2transcript'
+    | 'motion_ref2video'
+    | 'video_trim';
   prompt: string;
   aspectRatio: string;
   /** 「自动」画面比例：图生视频 / 视频连视频由服务端读取输入素材（首帧图 /
@@ -98,6 +100,10 @@ export interface GenerateParams {
   resolution: string;
   durationSeconds?: number;
   generateAudio?: boolean;
+  /** 仅 video_trim（视频剪裁）使用：保留的时间段（秒）与可选裁切框 宽:高:x:y（像素）。 */
+  trimStart?: number;
+  trimEnd?: number;
+  crop?: string;
   /** 仅 音频 模式使用：TTS 音色名。 */
   voice?: string;
   /** 仅 音频 模式使用：TTS 风格描述（audioStyles.ts 的 instruction 文本）。

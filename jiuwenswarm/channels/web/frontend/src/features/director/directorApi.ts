@@ -169,6 +169,10 @@ export function directorGenerate(params: GenerateParams): Promise<GenerateResult
     input_video_url: params.inputVideoUrl,
     clip1_asset_id: params.clip1AssetId,
     clip2_asset_id: params.clip2AssetId,
+    trim_start: params.trimStart,
+    trim_end: params.trimEnd,
+    crop: params.crop,
+    keep_audio: params.mode === 'video_trim' ? params.generateAudio : undefined,
   };
   return webRequest<unknown>(METHOD.generate, wire, { timeoutMs: GENERATE_TIMEOUT_MS })
     .then(normalizeGenerateResult)

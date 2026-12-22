@@ -262,6 +262,10 @@ class VideoRequest:
     reference_mode: bool = False
     reference_file_path: str | None = None
     extra: Mapping[str, Any] | None = None
+    # Motion or performance reference clips (https:// URLs or data: URIs). Only
+    # MiniMax (MiniMax-H3) takes them natively, as role="reference_video"; the
+    # provider bills their length as input seconds on top of the output.
+    reference_video_uris: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -372,6 +376,8 @@ async def generate_image(
 async def submit_video(target: GenerationTarget, request: VideoRequest, save_dir: str | None) -> str:
     if request.extra and target.backend != VLLM_OMNI:
         return "[ERROR]: extra video request options are only supported by vLLM-Omni."
+    if request.reference_video_uris and target.backend != MINIMAX:
+        return f"[ERROR]: reference videos are only supported by MiniMax (MiniMax-H3), not {target.backend!r}."
     if target.backend == MINIMAX:  # H3 has no audio switch
         return await _minimax_submit_video(target, request, save_dir)
     if target.backend == MODELARK:
@@ -783,12 +789,17 @@ async def _minimax_submit_video(target: GenerationTarget, request: VideoRequest,
     # 的 first_frame/last_frame 两张，混进 reference_image 对端会按普通参考图
     # 请求处理，等于尾帧被悄悄忽略（正是视频连视频"结尾对不上下一段素材"这个
     # bug 的根因之一）。显式报错，不悄悄退化。
-    if last_frame and (refs or audio):
+    videos = list(request.reference_video_uris)
+    if last_frame and (refs or audio or videos):
         return (
             "[ERROR]: MiniMax first/last-frame video generation cannot be combined with "
-            "reference images or audio in the same request; drop the references or last_frame_path."
+            "reference images, videos or audio in the same request; drop the references or last_frame_path."
         )
+    if videos and frame:
+        # Reference videos belong to reference-to-video, like reference audio.
+        refs, frame = [frame, *refs], None
     content = _video_content(prompt[:_MINIMAX_VIDEO_PROMPT_LIMIT], frame, refs, last_frame)
+    content.extend({"type": "video_url", "video_url": {"url": url}, "role": "reference_video"} for url in videos)
     if audio:
         content.append({"type": "audio_url", "audio_url": {"url": audio}, "role": "reference_audio"})
     body = {

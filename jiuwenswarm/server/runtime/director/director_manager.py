@@ -61,6 +61,11 @@ from jiuwenswarm.server.runtime.director.director_clip_compose import (
     resolve_ffmpeg,
 )
 from jiuwenswarm.server.runtime.director.director_frame_extract import extract_frame
+from jiuwenswarm.server.runtime.director.director_video_trim import (
+    TrimError,
+    parse_trim_spec,
+    trim_video,
+)
 from jiuwenswarm.server.runtime.director.director_transcribe import (
     TranscribeError,
     transcribe_audio,
@@ -128,6 +133,16 @@ _RE_VIDEO_TASK_ID = re.compile(r"^video_(\d+)$")
 _MODE_AUDIO2TRANSCRIPT = "audio2transcript"
 _ASSET_TYPE_TRANSCRIPT = "transcript"
 
+# Motion reference to video: reference stills (who and what), one reference clip
+# whose movement the result follows (e.g. a dance), and optionally a song cut for
+# lip-sync, in one reference-to-video call. MiniMax-H3 only.
+_MODE_MOTION_REF2VIDEO = "motion_ref2video"
+# MiniMax-H3 takes reference clips of 2 to 15 seconds.
+_MOTION_REFERENCE_SECONDS = (2.0, 15.0)
+
+# Trim video: a local ffmpeg cut (and optional crop) of a video asset, no model.
+_MODE_VIDEO_TRIM = "video_trim"
+
 _SUPPORTED_MODES = (
     "video",
     "image",
@@ -139,6 +154,8 @@ _SUPPORTED_MODES = (
     _MODE_VIDEO_BRIDGE,
     _MODE_VIDEO_UPSCALE,
     _MODE_AUDIO2TRANSCRIPT,
+    _MODE_MOTION_REF2VIDEO,
+    _MODE_VIDEO_TRIM,
 )
 
 # 两种"任务还在跑"的文案都要能取回 job_id：generate_video 自己在预算内没等到
@@ -762,6 +779,96 @@ class DirectorManager:
         asset = self._resolve_video_asset(project, asset_id)
         return asset.file_path if asset else None
 
+    async def _run_motion_ref2video(  # pylint: disable=huawei-too-many-arguments
+        self,
+        project: DirectorProject,
+        prompt: str,
+        reference_asset_ids: list[str],
+        motion_asset_id: str,
+        audio_asset_id: str,
+        params: dict,
+        *,
+        aspect_ratio: str,
+        resolution: str,
+        save_dir: str,
+    ) -> tuple[str, dict, str]:
+        """动作参考生视频: stills say who and what, the reference clip says how they move.
+
+        Returns the generate_video result, the params to store and the prompt used.
+        """
+        if not (video_gen_enabled() and video_gen_configured()):
+            raise DirectorRpcError("NOT_CONFIGURED", "视频生成未配置，请先在设置中配置「视频处理」")
+        if not prompt:
+            raise DirectorRpcError("INVALID_PARAMS", "动作参考生视频需要填写提示词，说明谁在什么地方做参考视频里的动作")
+        image_paths = [
+            asset.file_path
+            for asset_id in reference_asset_ids
+            for asset in project.assets
+            if asset.asset_id == asset_id
+            and asset.type in ("image", "character")
+            and asset.status == "ready"
+            and asset.file_path
+        ]
+        if not image_paths:
+            raise DirectorRpcError("INVALID_PARAMS", "动作参考生视频需要先连接至少一张参考图片（人物、服装或场景）")
+        if len(image_paths) > _MAX_VIDEO_REFERENCE_IMAGES:
+            raise DirectorRpcError(
+                "INVALID_PARAMS", f"动作参考生视频最多连接 {_MAX_VIDEO_REFERENCE_IMAGES} 张参考图片"
+            )
+        motion = self._resolve_video_asset(project, motion_asset_id)
+        if motion is None:
+            raise DirectorRpcError("INVALID_PARAMS", "动作参考生视频需要先连接一段已就绪的动作参考视频")
+        try:
+            seconds = (await probe_media(resolve_ffmpeg(), motion.file_path)).duration
+        except ComposeError:
+            seconds = None
+        low, high = _MOTION_REFERENCE_SECONDS
+        if seconds is not None and not low <= seconds <= high + 0.5:
+            raise DirectorRpcError(
+                "INVALID_PARAMS",
+                f"动作参考视频要在 {low:.0f} 到 {high:.0f} 秒之间（现在是 {seconds:.1f} 秒），可以先用「视频剪裁」卡片剪一段",
+            )
+        audio = None
+        if audio_asset_id:
+            audio = next(
+                (
+                    a
+                    for a in project.assets
+                    if a.asset_id == audio_asset_id and a.type == "audio" and a.status == "ready" and a.file_path
+                ),
+                None,
+            )
+            if audio is None:
+                raise DirectorRpcError("INVALID_PARAMS", "连接的参考音频还没有就绪")
+        duration_seconds = int(params.get("duration_seconds") or 5)
+        # The song goes under the picture later, so the default is a silent clip.
+        generate_audio_flag = bool(params.get("generate_audio") or False)
+        gen_params = {
+            "aspect_ratio": aspect_ratio,
+            "resolution": resolution,
+            "duration_seconds": duration_seconds,
+            "generate_audio": generate_audio_flag,
+            "reference_image_path": image_paths[0],
+            "reference_image_paths": image_paths,
+            "input_video_asset_id": motion.asset_id,
+            "input_video_path": motion.file_path,
+            "input_audio_asset_id": audio.asset_id if audio else None,
+            "input_audio_path": audio.file_path if audio else None,
+        }
+        result = await generate_video._func(
+            prompt=prompt,
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            duration_seconds=duration_seconds,
+            reference_image_path=image_paths[0],
+            reference_image_paths=image_paths[1:] or None,
+            reference_audio_path=audio.file_path if audio else None,
+            reference_video_paths=[motion.file_path],
+            generate_audio=generate_audio_flag,
+            save_dir=save_dir,
+        )
+        return result, gen_params, prompt
+
     # 图音生视频的参考音频若走云存储连接器（见下面 _upload_audio_to_cloud_storage），
     # 用这个固定名字去查「我的扩展」里是否已连接——目前只接 Azure 存储这一种
     # 云存储连接器，不是任意 MCP 都能当"云存储"用。
@@ -1048,7 +1155,7 @@ class DirectorManager:
             params.get("resolution")
             or (
                 "720p"
-                if mode in ("video", _MODE_IMAGE_AUDIO2VIDEO, _MODE_VIDEO2VIDEO, _MODE_VIDEO_BRIDGE)
+                if mode in ("video", _MODE_IMAGE_AUDIO2VIDEO, _MODE_VIDEO2VIDEO, _MODE_VIDEO_BRIDGE, _MODE_MOTION_REF2VIDEO)
                 else "512"
             )
         )
@@ -1443,6 +1550,33 @@ class DirectorManager:
             result_str = await generate_audio._func(
                 text=script, voice=voice, style=style, save_dir=save_dir
             )
+        elif mode == _MODE_MOTION_REF2VIDEO:
+            result_str, gen_params, cleaned_prompt = await self._run_motion_ref2video(
+                project, prompt, reference_asset_ids, input_video_asset_id, input_audio_asset_id, params,
+                aspect_ratio=aspect_ratio, resolution=resolution, save_dir=save_dir,
+            )
+        elif mode == _MODE_VIDEO_TRIM:
+            source = self._resolve_video_asset(project, input_video_asset_id)
+            if source is None:
+                raise DirectorRpcError("INVALID_PARAMS", "视频剪裁需要先连接一个已就绪的视频素材")
+            try:
+                spec = parse_trim_spec(
+                    params.get("trim_start", 0), params.get("trim_end"), params.get("crop") or "",
+                    params.get("keep_audio", False),
+                )
+                trimmed = await trim_video(source.file_path, save_dir, spec)
+            except TrimError as exc:
+                raise DirectorRpcError("INVALID_PARAMS", f"视频剪裁失败：{exc}") from exc
+            gen_params = {
+                "input_video_asset_id": source.asset_id,
+                "input_video_path": source.file_path,
+                "trim_start": spec.start,
+                "trim_end": spec.end,
+                "crop": ":".join(map(str, spec.crop)) if spec.crop else "",
+                "keep_audio": spec.keep_audio,
+            }
+            cleaned_prompt = f"{source.name or Path(source.file_path).stem} {spec.start:g}-{spec.end:g}s"
+            result_str = f"Saved to: {trimmed}"
         elif mode == _MODE_AUDIO2TRANSCRIPT:
             if not (transcribe_enabled() and transcribe_configured()):
                 raise DirectorRpcError("TRANSCRIBE_NOT_CONFIGURED", "audio transcription is not configured")
@@ -1524,7 +1658,7 @@ class DirectorManager:
             # 视频生视频的产物当然还是视频——前端按 video/image/audio/character
             # 四类分栏展示，直接拿 mode 当 type 会漏出一类没人认识的素材。
             asset_type = "video"
-        elif mode == _MODE_VIDEO_UPSCALE:
+        elif mode in (_MODE_VIDEO_UPSCALE, _MODE_MOTION_REF2VIDEO, _MODE_VIDEO_TRIM):
             asset_type = "video"
         elif mode == _MODE_VIDEO_BRIDGE:
             # 视频连视频的产物同样是视频——两段源片是输入，桥接片才是产物。

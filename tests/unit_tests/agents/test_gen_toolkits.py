@@ -1226,3 +1226,44 @@ async def test_upscale_is_refused_by_other_backends(monkeypatch, tmp_path):
     target = gt.GenerationTarget("modelark", "k", "https://example.com", "m")
     assert (await gt.upscale_video(target, "475", str(tmp_path))).startswith("[ERROR]")
     assert seen == []
+
+
+async def test_minimax_video_sends_reference_videos_after_the_stills(monkeypatch, tmp_path):
+    seen = _patch_client(monkeypatch, _mm_video_handler(["succeeded"]))
+    request = gt.VideoRequest(
+        "she dances like the mannequin", "9:16", "768P", 5,
+        reference_image_uris=("data:image/png;base64,FACE",),
+        reference_audio_data_uri="data:audio/wav;base64,SONG",
+        reference_video_uris=("data:video/mp4;base64,DANCE",),
+    )
+    result = await gt.submit_video(gt.GenerationTarget("minimax", "k", _MM_GLOBAL, "MiniMax-H3"), request, str(tmp_path))
+    assert result.startswith("Video generated successfully!")
+    content = _body(seen[0])["content"]
+    assert [item.get("role") for item in content] == [None, "reference_image", "reference_video", "reference_audio"]
+    assert content[2] == {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,DANCE"}, "role": "reference_video"}
+
+
+async def test_minimax_reference_video_turns_a_first_frame_into_a_reference(monkeypatch, tmp_path):
+    seen = _patch_client(monkeypatch, _mm_video_handler(["succeeded"]))
+    request = gt.VideoRequest(
+        "p", "9:16", "768P", 5, first_frame_data_uri="data:image/png;base64,F",
+        reference_video_uris=("https://example.com/dance.mp4",),
+    )
+    await gt.submit_video(gt.GenerationTarget("minimax", "k", _MM_GLOBAL, "MiniMax-H3"), request, str(tmp_path))
+    roles = [item.get("role") for item in _body(seen[0])["content"]]
+    assert "first_frame" not in roles and roles.count("reference_image") == 1 and "reference_video" in roles
+
+
+async def test_reference_videos_are_refused_by_other_backends(tmp_path):
+    request = gt.VideoRequest("p", "16:9", "720p", 5, reference_video_uris=("https://example.com/a.mp4",))
+    result = await gt.submit_video(gt.GenerationTarget("modelark", "k", _ARK_INTL, "seedance"), request, str(tmp_path))
+    assert result.startswith("[ERROR]") and "MiniMax" in result
+
+
+async def test_minimax_last_frame_cannot_mix_with_reference_videos(tmp_path):
+    request = gt.VideoRequest(
+        "p", "16:9", "768P", 5, first_frame_data_uri="data:image/png;base64,F",
+        last_frame_data_uri="data:image/png;base64,L", reference_video_uris=("https://example.com/a.mp4",),
+    )
+    result = await gt.submit_video(gt.GenerationTarget("minimax", "k", _MM_GLOBAL, "MiniMax-H3"), request, str(tmp_path))
+    assert result.startswith("[ERROR]") and "videos" in result

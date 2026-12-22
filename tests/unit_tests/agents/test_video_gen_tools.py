@@ -1448,3 +1448,41 @@ async def test_generate_video_local_video_reference_fails_before_submit(
 
     assert result.startswith("[ERROR]: reference_video_path")
     assert submitted == []
+
+
+@pytest.mark.asyncio
+async def test_generate_video_embeds_a_local_motion_reference_for_minimax(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    _set_video_model_config(monkeypatch)
+    monkeypatch.setenv("VIDEO_GEN_PROTOCOL", "minimax")
+    face = tmp_path / "face.png"
+    face.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    dance = tmp_path / "dance.mp4"
+    dance.write_bytes(b"fake-mp4")
+    captured: dict[str, Any] = {}
+
+    async def fake_submit(target: Any, request: Any, save_dir: str | None) -> str:
+        captured.update(request=request)
+        return "Video generated successfully!\nSaved to: /tmp/v.mp4"
+
+    monkeypatch.setattr(vg.gen_toolkits, "submit_video", fake_submit)
+    result = await generate_video(
+        prompt="she dances", reference_image_path=str(face), reference_video_paths=[str(dance), "https://x.example/b.mp4"],
+    )
+    assert result.startswith("Video generated successfully!")
+    uris = captured["request"].reference_video_uris
+    assert uris[0].startswith("data:video/mp4;base64,") and uris[1] == "https://x.example/b.mp4"
+
+
+@pytest.mark.asyncio
+async def test_generate_video_motion_reference_errors(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    _set_video_model_config(monkeypatch)
+    missing = await generate_video(prompt="p", reference_video_paths=[str(tmp_path / "nope.mp4")])
+    assert missing.startswith("[ERROR]: reference_video_paths") and "existing file" in missing
+    dance = tmp_path / "dance.mp4"
+    dance.write_bytes(b"fake-mp4")
+    # The default test configuration is the OpenRouter path, which has no reference videos.
+    refused = await generate_video(prompt="p", reference_video_paths=[str(dance)])
+    assert refused.startswith("[ERROR]: reference_video_paths are only supported by MiniMax")
+    monkeypatch.setattr(vg, "_MAX_MOTION_VIDEO_BYTES", 4)
+    too_big = await generate_video(prompt="p", reference_video_paths=[str(dance)])
+    assert too_big.startswith("[ERROR]: reference video") and "trim it" in too_big
