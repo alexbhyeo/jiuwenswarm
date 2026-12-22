@@ -130,11 +130,29 @@ jiuwenswarm-events notify --title "On battery" "Battery: 80%" "Top CPU:" "python
    - 「买卖」：把同花顺切到前台（未运行则打开），并把第一只股票的代码复制到剪贴板，在交易界面粘贴即可。
      不会向同花顺输入任何内容，也不会下单。
 
+### VS Code 代码检查（macOS）
+
+VS Code 打开后，监听器启动代码检查线程（`code_watch.py`），检查最前面的 VS Code 窗口：
+
+- **找编辑器**：每 5 秒在本机识别窗口文字（只用于定位，不发送），由行号列、面包屑栏、底部面板标签和右侧聊天面板
+  确定编辑器区域。
+- **截图交给视觉模型**：从新截图中裁出编辑器（含行号），发给 `config.yaml` 中的默认对话模型（如 DeepSeek，需支持图片），
+  要求以 JSON 返回明确的错误（最多三条，带行号）；图片发送后即删除。VS Code 刚打开时立即检查；代码变化时立刻隐藏
+  旧弹窗，停止输入一次检查（5 秒）后检查新代码；代码不变时每 `interval_seconds`（默认 30，`code interval` 设置）
+  刷新一次。模型作答期间代码又变了，这次回答作废。
+- **弹窗**：蜜蜂列出当前的错误（同一文件已提醒过时以「还有这些错误」开头），全部修好时提示一次「都改好了」，
+  之后不再弹出，直到出现新错误。
+- **没有视觉模型时**：改由 agent 检查识别出的文字（遮盖疑似密钥），代码停止变化后检查，仍有错误时每次检查都提醒。
+
+截图中的编辑器内容会发给模型。需要与盯盘相同的录屏权限。设置页「VS Code 代码检查」可关闭事件或只关闭提醒弹窗，
+并编辑提醒文字。
+
 ```bash
 jiuwenswarm-events stocks                     # 查看列表、阈值与间隔
 jiuwenswarm-events stocks set 600519 腾讯控股 BABA   # 手动设定列表（代码或名称）
 jiuwenswarm-events stocks threshold 3         # 提醒阈值（%）
 jiuwenswarm-events stocks interval 5          # 行情检查间隔（分钟）
+jiuwenswarm-events code interval 20           # 代码检查：代码不变时的刷新间隔（秒，至少 10）
 jiuwenswarm-events stocks mode every          # 演示用：涨幅% 比上次检查上升 / 下降即提醒（恢复：mode levels）
 jiuwenswarm-events stocks rescan 30           # 重新读取窗口的间隔（秒，最短 10）
 jiuwenswarm-events stocks scan                # 立即从同花顺窗口读一次（只显示，不保存）

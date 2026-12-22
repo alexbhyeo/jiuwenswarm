@@ -225,6 +225,8 @@ flowchart TD
 | `device-added` / `device-removed` | 设备路径或盘符 | 设备插拔通知，2 秒内重复的同一设备会被去重 |
 | `stock-app-opened` / `stock-app-closed` | 语言代码 | macOS：CPU 轮询线程每 5 s 顺带检查同花顺进程（`tracker.watched_app`，监听器启动时已在运行也算打开）；打开时启动 `stocks.StockWatcher`（见 5.4） |
 | `stock-summary` | 语言代码 + 行情与资讯 JSON | 盯盘线程找到自选股后触发；agent 只依据给定资讯汇总并运行 `stock-report` |
+| `code-app-opened` / `code-app-closed` | 语言代码 | macOS：CPU 轮询线程每 5 s 顺带检查 VS Code 进程（`tracker.code_app`）；打开时启动 `code_watch.CodeWatcher` |
+| `code-review` | 语言代码 + 编辑器代码（`行号: 代码`，已还原缩进、遮盖密钥） | 仅在没有视觉模型时：代码变化并稳定一次检查后触发；agent 运行 `code-alert`（有错误列出，无错误加 `--none`）。有视觉模型时由代码检查线程直接把编辑器截图交给默认对话模型，不经事件 |
 | `stock-price-up` / `stock-price-down` | 语言代码 + 上涨（下跌）股票的行情与资讯 JSON | 盯盘线程价格检查时，当日涨幅（跌幅）达到阈值新整数倍；先弹出提醒再运行钩子 |
 | `stock-analysis` | 语言代码 + 点击时重新获取的行情与资讯 JSON | 涨跌提醒弹窗的「分析」按钮（`stock-analyse` 命令）触发；agent 可做网络搜索 |
 | `stock-details` | 语言代码 + 点击时重新获取的行情与资讯 JSON | 开盘概览弹窗的「详情」按钮（`stock-details` 命令）触发 |

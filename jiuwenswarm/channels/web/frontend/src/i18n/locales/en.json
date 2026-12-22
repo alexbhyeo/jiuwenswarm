@@ -2200,6 +2200,10 @@
         "stock-price-down": {
           "title": "Price down",
           "description": "With the 同花顺 stock watch on: an alert each time a stock's fall today reaches a new multiple of the threshold (3% by default), with Analyse and Buy/Sell buttons."
+        },
+        "code-watch": {
+          "title": "VS Code code check",
+          "description": "While VS Code is open, checks the code in its front window: a screenshot of the editor goes to the default chat model (it must read images), and definite errors pop up. When you edit, the old alert goes at once and the new code is checked about 5 seconds after you stop typing; you are told once when all is fixed. The code in the screenshot goes to the model."
         }
       },
       "notifications": {
@@ -2218,6 +2222,10 @@
         "stock_price_down": {
           "title": "Price down",
           "description": "Shown in the Price down event row."
+        },
+        "code_error": {
+          "title": "Code error alert",
+          "description": "Shown in the VS Code code check row."
         },
         "stock_changed": {
           "title": "Watchlist changes",

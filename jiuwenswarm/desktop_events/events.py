@@ -46,6 +46,11 @@ EVENTS: dict[str, str] = {
     "stock-app-opened": "the popup language code: the watched trading app started",
     "stock-app-closed": "the popup language code: the watched trading app quit",
     "stock-summary": "the language code, then JSON quotes of the watchlist (name, symbol, price, change_pct, time)",
+    # The code watch (code_watch.py), macOS: VS Code starts and stops; its code is reviewed.
+    "code-app-opened": "the popup language code: Visual Studio Code started",
+    "code-app-closed": "the popup language code: Visual Studio Code quit",
+    "code-review": "the language code, then the text read from the VS Code window (secrets masked); "
+                   "only without a vision model, which otherwise reviews a screenshot of the editor itself",
     "stock-price-up": "the language code, then JSON quotes and headlines of the stocks that rose past a new threshold level",
     "stock-price-down": "the language code, then JSON quotes and headlines of the stocks that fell past a new threshold level",
     "stock-analysis": "the language code, then JSON quotes and headlines fetched when 分析 was clicked on a price alert",

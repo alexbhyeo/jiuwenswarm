@@ -58,6 +58,8 @@ EVENT_TOGGLES: tuple[EventToggle, ...] = (
     # Raised by that watch when a stock's change today reaches a new multiple of the threshold.
     EventToggle("stock-price-up", ("stock-price-up",), True, frozenset({"darwin"}), "stock-watch"),
     EventToggle("stock-price-down", ("stock-price-down",), True, frozenset({"darwin"}), "stock-watch"),
+    # VS Code: while it is open its window is read and the code reviewed (code_watch.py).
+    EventToggle("code-watch", ("code-app-opened", "code-app-closed"), True, frozenset({"darwin"})),
     EventToggle("battery-low", ("battery-low",), False),
     EventToggle("network-changed", ("network-changed",), False),
     EventToggle("theme-set", ("theme-set",), False),
@@ -116,6 +118,10 @@ NOTIFICATIONS: tuple[Notification, ...] = (
     Notification("stock_closed", "stock-watch", (
         Field("title", "desktop_events.stocks.closed_title"),
         Field("body", "desktop_events.stocks.closed_body"),
+    ), frozenset({"darwin"})),
+    Notification("code_error", "code-watch", (
+        Field("title", "desktop_events.code.error_title"),
+        Field("body", "desktop_events.code.error_lead"),
     ), frozenset({"darwin"})),
     # What the agent (power saving done, CPU optimised, the stock summary) and the user's own
     # hooks show with ``notify`` / ``stock-report``: their text is written by them.

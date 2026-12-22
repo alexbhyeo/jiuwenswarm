@@ -28,11 +28,18 @@ RUN_SECONDS = 60
 
 @dataclass
 class WindowText:
-    """What the helper read: the lines top-down, and why there are none when empty."""
+    """What the helper read: the lines top-down, and why there are none when empty.
+
+    ``boxes`` are the same lines with where each sits, ``(text, x, y, width)`` as fractions of
+    the window from its top-left corner: ``x`` its left edge, ``y`` its vertical middle
+    (steadier than its top, which tall characters raise), for callers that need the layout
+    (``code_watch``).
+    """
 
     lines: list[str] = field(default_factory=list)
     permission: bool = False
     error: str | None = None
+    boxes: list[tuple[str, float, float, float]] = field(default_factory=list)
 
 
 def helper_path() -> Path:
@@ -79,16 +86,27 @@ def _run(*arguments: str) -> WindowText:
         data = json.loads(result.stdout.strip().splitlines()[-1])
     except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as error:
         return WindowText(error=f"OCR helper failed: {error}")
+    found = [line for line in data.get("lines", []) if line.get("text")]
     return WindowText(
-        lines=[str(line.get("text", "")) for line in data.get("lines", []) if line.get("text")],
+        lines=[str(line["text"]) for line in found],
         permission=bool(data.get("permission")),
         error=data.get("error"),
+        boxes=[(str(line["text"]), float(line.get("x", 0)), float(line.get("y", 0)) + float(line.get("h", 0)) / 2,
+                float(line.get("w", 0))) for line in found],
     )
 
 
-def read_window(pid: int) -> WindowText:
-    """The text in process ``pid``'s largest on-screen window."""
-    return _run("window", str(pid))
+def read_window(pid: int, languages: str | None = None) -> WindowText:
+    """The text in process ``pid``'s largest on-screen window. ``languages``: recognition
+    languages in order, comma-separated (default Chinese, then English)."""
+    return _run("window", str(pid), *([languages] if languages else []))
+
+
+def capture_window(pid: int, out: Path, crop: tuple[float, float, float, float]) -> str | None:
+    """Save the ``crop`` ``(x, y, width, height)``, fractions from the top-left, of process
+    ``pid``'s largest window as a PNG at ``out``; None when saved, else why not."""
+    result = _run("capture", str(pid), str(out), ",".join(f"{value:.5f}" for value in crop))
+    return result.error if result.error or not out.is_file() else None
 
 
 def read_image(path: Path) -> WindowText:

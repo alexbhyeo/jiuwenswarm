@@ -151,6 +151,50 @@ def _cmd_notify(args: argparse.Namespace) -> int:
     return 0 if shown else 1
 
 
+def _cmd_code(args: argparse.Namespace) -> int:
+    """Show or change the VS Code code check: how often its window is read."""
+    from jiuwenswarm.desktop_events import code_watch
+
+    if args.action == "interval":
+        if not args.values:
+            print("code interval: give seconds, e.g. 30", file=sys.stderr)
+            return 2
+        try:
+            code_watch.set_interval(int(args.values[0]))
+        except ValueError as error:
+            print(f"code interval: {error}", file=sys.stderr)
+            return 2
+    settings = code_watch.watch_settings()
+    print(f"App: {settings['app']}")
+    print(f"Window read every {settings['interval_seconds']} seconds")
+    return 0
+
+
+def _cmd_code_alert(args: argparse.Namespace) -> int:
+    """Show the bee alert for errors spotted in the code on screen (what the agent runs)."""
+    if sys.platform != "darwin":
+        print("The code alert popup is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import code_watch, events, macos
+
+    lines = [line for line in args.line if line.strip()]
+    if not lines and not args.none:
+        print("Give the errors with --line, or --none when there are none.", file=sys.stderr)
+        return 1
+    outcome = code_watch.record_alert(lines)
+    events.log_line(f"code: alert {outcome}, {len(lines)} error(s)" + "".join(f" | {line}" for line in lines))
+    if outcome == "quiet":
+        print("No errors; nothing to show.")
+        return 0
+    if not events.notification_allowed("code_error"):
+        print("Not shown: the code error notification is turned off in settings.")
+        return 0
+    language = args.language or events.notification_language()
+    shown = macos.show_code_errors(lines, language, outcome)
+    print("Shown." if shown else "The popup could not be shown.")
+    return 0 if shown else 1
+
+
 def _cmd_brightness(args: argparse.Namespace) -> int:
     """Show, dim or restore the main display's brightness (macOS)."""
     if sys.platform != "darwin":
@@ -562,6 +606,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     stocks_parser.add_argument("--image", help="scan: read this image instead of the app's window.")
     stocks_parser.set_defaults(handler=_cmd_stocks)
+
+    code_parser = commands.add_parser("code", help="The VS Code code check (macOS): show it or set how often it reads.")
+    code_parser.add_argument("action", nargs="?", default="show", choices=["show", "interval"])
+    code_parser.add_argument("values", nargs="*", help="interval: seconds (10 or more).")
+    code_parser.set_defaults(handler=_cmd_code)
+
+    code_alert = commands.add_parser("code-alert", help=argparse.SUPPRESS)
+    code_alert.add_argument("--line", action="append", default=[])
+    code_alert.add_argument("--language")
+    code_alert.add_argument("--none", action="store_true", help="No errors: says so if it clears earlier ones.")
+    code_alert.set_defaults(handler=_cmd_code_alert)
 
     report = commands.add_parser("stock-report", help=argparse.SUPPRESS)
     report.add_argument("--title", required=True)

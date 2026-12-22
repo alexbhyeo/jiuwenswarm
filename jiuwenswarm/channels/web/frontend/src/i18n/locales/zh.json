@@ -2200,6 +2200,10 @@
         "stock-price-down": {
           "title": "股价下跌",
           "description": "开启同花顺盯盘后，自选股当日跌幅每到一个新的阈值倍数（默认 3%）时提醒，带「分析」和「买卖」按钮。"
+        },
+        "code-watch": {
+          "title": "VS Code 代码检查",
+          "description": "VS Code 打开后检查最前面窗口里的代码：截取编辑器发给默认对话模型（需支持图片），发现明确的错误时弹窗提醒。代码改动时旧提醒立即消失，停下输入约 5 秒后检查新代码；全部修好时告诉你一次。截图中的代码会发给模型。"
         }
       },
       "notifications": {
@@ -2218,6 +2222,10 @@
         "stock_price_down": {
           "title": "股价下跌",
           "description": "单行显示在股价下跌事件里。"
+        },
+        "code_error": {
+          "title": "代码错误提醒",
+          "description": "单行显示在 VS Code 代码检查事件里。"
         },
         "stock_changed": {
           "title": "自选股变化",

@@ -50,7 +50,7 @@ MODE = "code.normal"
 
 # The commands an event prompt asks the agent to run (see cli.SAMPLE_PROMPTS); a permission
 # card for one of them is allowed once, every other card is rejected.
-ALLOWED_SUBCOMMANDS = frozenset({"brightness", "stop-apps", "optimise", "notify", "stock-report"})
+ALLOWED_SUBCOMMANDS = frozenset({"brightness", "stop-apps", "optimise", "notify", "stock-report", "code-alert"})
 SHELL_TOOLS = frozenset({"bash"})
 ALLOW_ONCE = "allow_once"
 REJECT = "reject"

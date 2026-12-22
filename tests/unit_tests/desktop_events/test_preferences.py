@@ -35,7 +35,7 @@ def test_by_default_only_implemented_events_are_on_with_the_catalog_text(data_ro
     assert preferences.event_enabled("stock-price-up") and preferences.event_enabled("stock-price-down")
     current = preferences.current()
     implemented = {toggle.id for toggle in preferences.EVENT_TOGGLES if toggle.implemented}
-    assert implemented == {"power-changed", "cpu-high", "stock-watch", "stock-price-up", "stock-price-down"}
+    assert implemented == {"power-changed", "cpu-high", "stock-watch", "stock-price-up", "stock-price-down", "code-watch"}
     assert current["events"] == {toggle.id: toggle.implemented for toggle in preferences.EVENT_TOGGLES}
     assert all(entry["enabled"] for entry in current["notifications"].values())
     assert all(entry["text"] == {} for entry in current["notifications"].values())
@@ -105,7 +105,7 @@ def test_the_catalog_marks_mac_only_entries_and_gives_both_defaults(data_root: P
     windows = preferences.catalog("win32")
     assert {item["id"]: item["available"] for item in windows["events"]}["stock-watch"] is False
     assert [item["id"] for item in windows["events"] if item["implemented"]] == [
-        "power-changed", "cpu-high", "stock-watch", "stock-price-up", "stock-price-down",
+        "power-changed", "cpu-high", "stock-watch", "stock-price-up", "stock-price-down", "code-watch",
     ]
     # The price alerts come from the stock watch, so the page locks them while it is off.
     requires = {item["id"]: item["requires"] for item in windows["events"]}
@@ -119,7 +119,7 @@ def test_the_catalog_marks_mac_only_entries_and_gives_both_defaults(data_root: P
     owners = {item["id"]: item["event"] for item in windows["notifications"]}
     assert owners == {
         "unplugged": "power-changed", "cpu_high": "cpu-high",
-        "stock_price_up": "stock-price-up", "stock_price_down": "stock-price-down",
+        "stock_price_up": "stock-price-up", "stock_price_down": "stock-price-down", "code_error": "code-watch",
         "stock_changed": "stock-watch", "stock_closed": "stock-watch", "agent_messages": None,
     }
     assert set(owners.values()) - {None} <= {item["id"] for item in windows["events"]}

@@ -45,7 +45,7 @@ import psutil
 
 from jiuwenswarm.common.i18n import t
 from jiuwenswarm.common.paths import get_user_workspace_dir
-from jiuwenswarm.desktop_events import events, preferences, stocks
+from jiuwenswarm.desktop_events import code_watch, events, preferences, stocks
 from jiuwenswarm.desktop_events.registry import EventSource, sources_for
 from jiuwenswarm.desktop_events.tracker import DEFAULT_BATTERY_THRESHOLD, DEFAULT_CPU_THRESHOLD, EventTracker
 
@@ -301,6 +301,8 @@ class Listener:
         self._app_executables: dict[str, str] = {}
         self._stock_watcher: stocks.StockWatcher | None = None
         self._stock_opened = False
+        self._code_pid: int | None = None
+        self._code_watcher: code_watch.CodeWatcher | None = None
         self._load()
 
     def _load(self) -> None:
@@ -405,6 +407,8 @@ class Listener:
                 if event == stocks.CLOSED_EVENT:
                     self._stop_stock_watch()
                     self._stock_opened = False
+                if event == code_watch.CLOSED_EVENT:
+                    self._stop_code_watch()
                 continue
             if event == stocks.OPENED_EVENT:
                 # Fired once the user has logged in (_stock_logged_in), not when it starts.
@@ -428,6 +432,10 @@ class Listener:
                 self._stop_stock_watch()
                 self._stock_opened = False
                 threading.Thread(target=show_stock_closed, args=(argument,), daemon=True).start()
+            elif event == code_watch.OPENED_EVENT:
+                self._start_code_watch()
+            elif event == code_watch.CLOSED_EVENT:
+                self._stop_code_watch()
             try:
                 self.spawn(event, argument)
             except Exception as error:  # a failed spawn must not end the listener
@@ -645,6 +653,35 @@ class Listener:
             self._last_cpu_processes = processes
             self._emit(self.tracker.cpu(percent))
             self._check_watched_app()
+            self._check_code_app()
+
+    def _check_code_app(self) -> None:
+        """VS Code (code_watch.DEFAULT_APP unless set): opened or closed."""
+        try:
+            app = code_watch.watch_settings()["app"]
+            if app not in self._app_executables:
+                self._app_executables[app] = stocks.app_executable(app)
+            self._code_pid = stocks.app_pid(app, self._app_executables[app])
+        except Exception as error:  # noqa: BLE001 - the CPU poll must keep going
+            events.log_line(f"listener: could not check the code editor: {error}")
+            return
+        language = events.notification_language()
+        self._track(lambda: self.tracker.code_app(self._code_pid is not None, language))
+
+    def _start_code_watch(self) -> None:
+        self._stop_code_watch()
+        if self._code_pid is None:
+            return
+        self._code_watcher = code_watch.CodeWatcher(
+            self._code_pid, events.notification_language(),
+            enabled=lambda: preferences.event_enabled(code_watch.OPENED_EVENT),
+            no_permission=show_code_permission,
+        ).start()
+
+    def _stop_code_watch(self) -> None:
+        if self._code_watcher is not None:
+            self._code_watcher.stop()
+            self._code_watcher = None
 
     def _check_watched_app(self) -> None:
         """The stock watch's trading app (stocks.DEFAULT_APP unless set): opened or closed."""
@@ -801,6 +838,7 @@ def mascot_page(
     title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS,
     *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
     note: str = "", submit: tuple[str, str] | None = None, wrap: bool = False, items: bool = False,
+    spaced: bool = False,
 ) -> str:
     """The mascot popup page: ``assets/mascot_popup.html`` with the escaped ``title``, one
     line of ``body`` per row (the first one emphasized), the buttons (``action_label`` first,
@@ -812,6 +850,8 @@ def mascot_page(
     only while a box is ticked, that sends the ticked values with its target. ``wrap`` lets
     long rows wrap instead of ending in "…". ``items`` makes every line an equal entry (no
     emphasized first line), each set apart by a gap and a thin divider: one stock per line.
+    ``spaced`` keeps the emphasized first line and puts an empty line's gap before each of the
+    others: one suggestion per line (the code alert).
     """
     lines = body.splitlines() or [""]
     row_class = "row wrap" if wrap else "row"
@@ -819,6 +859,7 @@ def mascot_page(
         rows = [f'<div class="{row_class} item">{html.escape(line)}</div>' for line in lines]
     else:
         rows = [f'<div class="lead">{html.escape(lines[0])}</div>']
+        row_class += " spaced" if spaced else ""
         rows += [f'<div class="{row_class}">{html.escape(line)}</div>' for line in lines[1:]]
     if choices:
         rows.append('<div class="choices">' + "".join(
@@ -878,7 +919,7 @@ def show_mascot_notification(
     title: str, body: str, action_label: str = "", action_target: str = "",
     *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
     note: str = "", submit: tuple[str, str] | None = None, seconds: int = MASCOT_POPUP_SECONDS,
-    wrap: bool = False, items: bool = False,
+    wrap: bool = False, items: bool = False, spaced: bool = False,
 ) -> bool:
     """The bee mascot flies in from the bottom-right corner and pops up a card with ``title``
     and ``body``; True once it is on screen, best-effort.
@@ -901,7 +942,7 @@ def show_mascot_notification(
         buttons = _buttons(action_label, action_target, actions)
         page = mascot_page(
             title, body, seconds=seconds, actions=buttons, choices=choices, note=note, submit=submit, wrap=wrap,
-            items=items,
+            items=items, spaced=spaced,
         )
         targets = [target for _label, target in buttons] + ([submit[1]] if submit else [])
         with tempfile.NamedTemporaryFile(
@@ -913,7 +954,7 @@ def show_mascot_notification(
         height += FORM_ROW_HEIGHT * len(choices) + (FORM_NOTE_HEIGHT if note else 0)
         # A long body (a stock summary) grows the card instead of being cut off.
         extra = BODY_ROW_HEIGHT * max(0, _body_rows(body, wrap) - BODY_ROWS_FITTING)
-        if items:
+        if items or spaced:
             extra += ITEM_GAP_HEIGHT * max(0, len(body.splitlines()) - 1)
         height = min(MASCOT_MAX_HEIGHT, height + extra)
         process = subprocess.Popen(
@@ -1174,6 +1215,42 @@ def show_screen_permission(language: str) -> bool:
         ],
         seconds=PERMISSION_POPUP_SECONDS, wrap=True, items=True,
     )
+
+
+def show_code_permission(language: str) -> bool:
+    """Ask for screen recording, without which the code watch cannot read VS Code."""
+    return show_mascot_notification(
+        t("desktop_events.stocks.permission_title", language=language),
+        t("desktop_events.code.permission_body", language=language),
+        actions=[
+            (t("desktop_events.stocks.open_settings", language=language), SCREEN_RECORDING_SETTINGS_URL),
+            (t("desktop_events.stocks.recheck", language=language), f"run:{RECHECK_COMMAND}:{language}"),
+        ],
+    )
+
+
+def show_code_errors(lines: Sequence[str], language: str, outcome: str = "first") -> bool:
+    """The bee alert for errors the agent spotted in the code on screen (``code-alert``).
+
+    ``outcome`` (``code_watch.record_alert``): ``first`` leads with the user's text,
+    ``remaining`` with "still to fix" after an earlier alert, and ``fixed`` (no ``lines``)
+    says the errors shown before are all fixed."""
+    if not events.notification_allowed("code_error") or (not lines and outcome != "fixed"):
+        return False
+    if outcome == "fixed":
+        return show_mascot_notification(
+            t("desktop_events.code.fixed_title", language=language),
+            t("desktop_events.code.fixed_body", language=language),
+        )
+    lead = (t("desktop_events.code.remaining_lead", language=language) if outcome == "remaining"
+            else preferences.message("code_error", "body", language))
+    return show_mascot_notification(
+        preferences.message("code_error", "title", language), "\n".join([lead, *lines]),
+        seconds=CODE_ALERT_SECONDS, wrap=True, spaced=True,
+    )
+
+
+CODE_ALERT_SECONDS = 20  # no longer than the code watch's default refresh
 
 
 def restart_listener() -> bool:

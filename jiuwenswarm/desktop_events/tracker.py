@@ -34,6 +34,7 @@ class EventTracker:
         self._network: str | None = None
         self._devices: dict[tuple[str, str], float] = {}
         self._app_running: bool | None = None
+        self._code_running: bool | None = None
 
     def power_source(self, on_battery: bool) -> Fired:
         """Plugged in or not; the first reading only sets the baseline, as Windows repeats it."""
@@ -80,6 +81,13 @@ class EventTracker:
         if previous == running or (previous is None and not running):
             return []
         return [("stock-app-opened" if running else "stock-app-closed", argument)]
+
+    def code_app(self, running: bool, argument: str = "") -> Fired:
+        """VS Code (code_watch.py) running or not; an editor already open at start counts."""
+        previous, self._code_running = self._code_running, running
+        if previous == running or (previous is None and not running):
+            return []
+        return [("code-app-opened" if running else "code-app-closed", argument)]
 
     def theme(self, light: bool) -> Fired:
         """Light or dark mode as read now; the first reading only sets the baseline."""
