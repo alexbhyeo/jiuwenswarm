@@ -640,8 +640,8 @@ The app to watch is a setting (default `/Applications/同花顺.app`, matched by
 
 #### A.4.2 Finding the watchlist from a screenshot
 
-1. **Find the window:** the helper lists windows with `CGWindowListCopyWindowInfo` and picks the largest on-screen window owned by the 同花顺 process. If there's none within 30 s, it gives up (no list).
-2. **Capture that window only:** `screencapture -x -o -l <windowID> <tmpfile>`. The image goes to a private temp file and is deleted right after OCR. Nothing else on screen is captured, and the image is never sent anywhere.
+1. **Find the window:** the helper lists windows with `CGWindowListCopyWindowInfo` and picks the 同花顺 process's front main-sized window on the current desktop, even when other windows cover it. When there's none there, it takes the app's largest window elsewhere (another desktop, behind another app's full screen, or minimised), counting only windows at least 600×400: 同花顺 keeps its login window and a placeholder hidden after login, and reading the old login window would look like a logout. If there's no window within 30 s, it gives up (no list).
+2. **Capture that window only:** `screencapture -x -o -l <windowID> <tmpfile>`, which draws the window from its own buffer, so covering windows don't show and a minimised window comes out as it last looked. The image goes to a private temp file and is deleted right after OCR. Nothing else on screen is captured, and the image is never sent anywhere.
 3. **OCR:** `VNRecognizeTextRequest`, languages `zh-Hans` and `en-US`, accurate level. The output is text lines with positions.
 4. **Pick stocks:** candidates are 6-digit A-share codes, 5-digit or `HKxxxx` Hong Kong codes, and US tickers on a row with a price. Each candidate is checked against the quote service. It's kept only if the quote's name also appears in the recognised text, which removes prices, volumes and dates that look like codes.
 5. **Result:** a list of `{market, code, name}`, saved to `settings.json` under `stock_watch.stocks` with `source: screenshot` and a time.

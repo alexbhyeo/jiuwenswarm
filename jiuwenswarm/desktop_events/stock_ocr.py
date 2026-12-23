@@ -97,8 +97,10 @@ def _run(*arguments: str) -> WindowText:
 
 
 def read_window(pid: int, languages: str | None = None) -> WindowText:
-    """The text in process ``pid``'s largest on-screen window. ``languages``: recognition
-    languages in order, comma-separated (default Chinese, then English)."""
+    """The text in process ``pid``'s front main-sized window, also when other windows cover
+    it; when none is on this desktop, its largest main-sized window elsewhere (another
+    desktop, minimised). ``languages``: recognition languages in order, comma-separated
+    (default Chinese, then English)."""
     return _run("window", str(pid), *([languages] if languages else []))
 
 

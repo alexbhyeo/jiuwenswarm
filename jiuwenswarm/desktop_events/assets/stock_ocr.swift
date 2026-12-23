@@ -2,8 +2,9 @@
 //
 // Reads text from one app's window for desktop_events' stock watch, all on this Mac.
 //
-//   desktop-events-ocr window <pid> [<languages>]   capture that process's front (main-sized) on-screen
-//                                                   window, OCR it
+//   desktop-events-ocr window <pid> [<languages>]   capture that process's front (main-sized) window,
+//                                                   OCR it; covered windows count, and when none is on
+//                                                   this desktop, its main window on another desktop
 //   desktop-events-ocr image <path> [<languages>]   OCR an image file (tests)
 //   desktop-events-ocr capture <pid> <out.png> <x,y,w,h>   save only that part of the window
 //                                                   (fractions from its top-left) as a PNG,
@@ -52,24 +53,44 @@ func loadImage(_ path: String) -> CGImage? {
     return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
 }
 
-func largestWindow(pid: Int) -> Int? {
-    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-    guard let info = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
-    // The list runs front to back. Take the frontmost window that is at least half the size of
-    // the largest: the one in use when an app has several (two VS Code windows), never a small
-    // dialog in front of the main window (the trading app's).
-    var windows: [(id: Int, area: Double)] = []
+// Off-screen windows count only from this size up: apps keep small ones they no longer show
+// (同花顺 keeps its login window and a 500x500 placeholder after logging in), and reading a
+// stale login window would look like being logged out.
+let offScreenMinWidth = 600.0
+let offScreenMinHeight = 400.0
+
+func appWindows(pid: Int, _ options: CGWindowListOption) -> [(id: Int, width: Double, height: Double)] {
+    guard let info = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
+    var windows: [(id: Int, width: Double, height: Double)] = []
     for window in info {
         guard (window[kCGWindowOwnerPID as String] as? Int) == pid,
               (window[kCGWindowLayer as String] as? Int) == 0,
               let id = window[kCGWindowNumber as String] as? Int,
               let bounds = window[kCGWindowBounds as String] as? [String: Double] else { continue }
-        let area = (bounds["Width"] ?? 0) * (bounds["Height"] ?? 0)
-        if area >= 200 * 150 { windows.append((id, area)) }
+        windows.append((id, bounds["Width"] ?? 0, bounds["Height"] ?? 0))
     }
-    let largest = windows.map { $0.area }.max() ?? 0
-    return windows.first { $0.area >= largest / 2 }?.id
+    return windows
 }
+
+func largestWindow(pid: Int) -> Int? {
+    // The list runs front to back. Take the frontmost window that is at least half the size of
+    // the largest: the one in use when an app has several (two VS Code windows), never a small
+    // dialog in front of the main window (the trading app's).
+    let shown = appWindows(pid: pid, [.optionOnScreenOnly, .excludeDesktopElements])
+        .filter { $0.width * $0.height >= 200 * 150 }
+    let largest = shown.map { $0.width * $0.height }.max() ?? 0
+    if let front = shown.first(where: { $0.width * $0.height >= largest / 2 }) { return front.id }
+    // None on this desktop: the app's main window may be on another desktop (Space), behind
+    // another app's full screen, or minimised. screencapture -l still draws it from the
+    // window's own buffer (a minimised one as it last looked).
+    let away = appWindows(pid: pid, [.optionAll, .excludeDesktopElements])
+        .filter { $0.width >= offScreenMinWidth && $0.height >= offScreenMinHeight }
+    return away.max { $0.width * $0.height < $1.width * $1.height }?.id
+}
+
+// Run in the background band (low CPU priority, throttled disk): the reading happens while the
+// user works in other apps (browser, editor), and must never slow them down.
+setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)
 
 let arguments = CommandLine.arguments
 let usage = "usage: window <pid> [<languages>] | image <path> [<languages>] | capture <pid> <out.png> <x,y,w,h>"
