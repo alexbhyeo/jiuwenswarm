@@ -138,3 +138,11 @@ test('the form marks its required fields and gives every field a grey guide', ()
     assert.match(custom.dialogDescription, /\*/);
   }
 });
+
+test('field titles in the custom event form are black, hints stay grey', () => {
+  const source = read('../src/features/settings/modules/systemMonitor/CustomEventsSettings.tsx');
+  assert.match(source, /<span className="settings-custom-event__label">\s*\{label\}/);
+  const css = read('../src/features/settings/modules/systemMonitor/SystemMonitorSettings.css');
+  assert.match(css, /\.settings-custom-event__label \{\s*color: var\(--color-text-primary\);/);
+  assert.match(css, /\.settings-system-monitor__hint \{[^}]*color: var\(--color-text-secondary\)/);
+});

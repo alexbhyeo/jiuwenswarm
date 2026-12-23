@@ -129,6 +129,11 @@
   color: var(--color-text-secondary);
 }
 
+/* Field titles in the custom event dialogs read as titles, not hints. */
+.settings-custom-event__label {
+  color: var(--color-text-primary);
+}
+
 .settings-custom-event__required {
   color: var(--color-danger, #d92d20);
 }

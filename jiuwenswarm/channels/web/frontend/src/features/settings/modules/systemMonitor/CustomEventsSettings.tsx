@@ -242,7 +242,7 @@ function Field({
   const { t } = useTranslation();
   return (
     <label className="settings-system-monitor__field">
-      <span>
+      <span className="settings-custom-event__label">
         {label}
         {required ? (
           <span className="settings-custom-event__required" title={t('settingsPanel.systemMonitor.custom.required')} data-testid="settings-custom-event-required">
