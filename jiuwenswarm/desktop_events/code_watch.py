@@ -1,90 +1,97 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Watching the code the user writes in Visual Studio Code, and pointing out errors. macOS.
+"""Watching what the user runs in Visual Studio Code's terminal, and telling them when a run
+fails. macOS.
 
 When the listener sees VS Code start it fires ``code-app-opened`` and starts a
-``CodeWatcher`` thread. Every ``interval_seconds`` (default 30, ``code interval``) it:
+``CodeWatcher`` thread. Every ``QUICK_CHECK_SECONDS`` it captures each of VS Code's windows on
+this desktop (``stock_ocr.list_windows``, ``capture_window_number``; also those behind other
+windows; no text recognition), and for each:
 
-1. reads the text of VS Code's front window on this Mac (``stock_ocr``), only to find the
-   editor: the line-number gutter, the breadcrumb bar above, the panel tabs below and any
-   side panel (a chat) to the right (``editor_lines``, ``editor_area``). No editor on screen:
-   nothing else happens;
-2. with a vision model (the default chat model in ``config.yaml``, ``vision_model``): crops
-   the editor, line numbers included, from a fresh screenshot and asks the model for the
-   errors in it (``review_image``). Every check sends the code as it is now; while one answer
-   is pending the next check is skipped. The bee shows what was found (``report``): the
-   errors, led by "still to fix" after an earlier alert for the same file; once they are all
-   gone, "all fixed" once; then nothing until errors appear again. The picture is deleted as
-   soon as it is sent. The screenshot of the editor goes to the model;
-3. without one: waits until the recognised text has changed and then stayed the same for a
-   check (the user paused typing; a saved change counts too, ``saved_digest``), masks what
-   looks like a secret and fires ``code-review``; the agent reviews that text and runs
-   ``code-alert``. While errors are left they are shown again at every check.
+1. until it knows where the terminal panel is, sends the whole window to the vision model
+   (``config.yaml``: the ``vision`` model when set up, else the default chat model), which
+   answers where the terminal is. That place, widened (``widen``: the model puts its top too
+   low), is sent again on its own, seen larger, which narrows its sides and says how the
+   latest finished command ended (``ask_model``). No terminal on screen: it looks again every
+   ``interval_seconds`` (default 30, ``code interval``) while the window keeps changing, and
+   every three intervals when it does not. A failure the terminal already shows when it is
+   found pops up too (the bee asks first);
+2. then compares only the terminal's part of each capture, as a small grey thumbnail
+   (``thumbnail``, ``difference``). Once that part has changed and then stayed the same for one
+   check (the output stopped), it is sent to the model;
+3. the model says whether the latest finished command failed (a traceback, an uncaught
+   exception, an error message, VS Code's failure mark at its prompt): the command, the error
+   line as shown, and where. A failure not shown yet pops up the bee (``report``), which asks
+   whether the user wants help analysing it: 要 runs ``code-analyse`` (``analyse_failure``: the
+   model reads the kept terminal picture and the code around the error, and the bee shows the
+   cause and fixes), 不用 runs ``code-ignore`` (nothing more; the kept picture is deleted). The same
+   failure again pops up only for a new run: since the popup, at least ``NEW_RUN_ROWS`` of the
+   terminal's rows changed (new output or scrolling; typing at the prompt changes one line,
+   ``rows_changed``). A run that ends well clears it.
+   The model's answer never analyses the code or suggests a fix: it copies the error.
 
-It stops when the listener sees VS Code quit (``code-app-closed``).
+A window that changes size (resized, or moved to a screen of another resolution) has its terminal
+found again at once; the failure already shown stays shown, a different one pops up.
+
+All of this is kept per VS Code window (``TerminalView``, by the window's number), so a run in
+a window the user has since left (to another VS Code window on another display) is still seen.
+
+Each picture is deleted once sent; the terminal's picture goes to the model. It stops when the
+listener sees VS Code quit (``code-app-closed``).
 """
 
 from __future__ import annotations
 
-import difflib
-import hashlib
+import io
 import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
-import unicodedata
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable
 
 from jiuwenswarm.desktop_events import events
 
 DEFAULT_APP = "/Applications/Visual Studio Code.app"
 DEFAULT_INTERVAL_SECONDS = 30
-CODE_LANGUAGES = "en-US"
 MIN_INTERVAL_SECONDS = 10
-STARTUP_POLL_SECONDS = 3
-# With the vision review, the editor's text is read this often on this Mac: a change hides the
-# popup at once (it may show what is already fixed) and, once the code has stayed the same for
-# one such check, a fresh screenshot is reviewed; unchanged code is reviewed every interval.
-QUICK_CHECK_SECONDS = 5
+# The window is captured this often; only a changed terminal goes to the model.
+QUICK_CHECK_SECONDS = 8
 OPENED_EVENT = "code-app-opened"
 CLOSED_EVENT = "code-app-closed"
-REVIEW_EVENT = "code-review"
-# Fewer editor rows than this are not worth a review.
-MIN_LINES = 5
-# Readings of the editor alone, in English, are identical while it does not change (measured:
-# 0 of 188 characters over five readings), so any change counts: fixing = to == is reviewed.
-JITTER_CHARS = 0
-# Layout, in fractions of the window. A line number, or a diff view's "85+" mark.
-_LINE_NUMBER = re.compile(r"^(\d{1,5})\+?$")
-_COLUMN = 0.01  # line numbers this close in x form one gutter column
-_GUTTER_WIDTH = 0.015  # code starts this far right of the gutter column's left edge
-_ROW = 0.006  # pieces this close in y are one row
-_PANEL_OFFSET = 0.2  # a side panel starts at least this far right of the gutter
-_PANEL_ROWS = 4  # ... with at least this many rows, over the whole window, starting at one x
-_MAX_BLANK_LINES = 2  # more empty lines than this between rows (PEP 8 allows two): not the same code
-_PANEL_MARGIN = 0.015  # the panel's own tab title starts a little left of its text
-_PANEL_GAP = 0.03  # a blank this wide inside a row: what follows is another panel's text
-_INDENT_JITTER = 0.004  # rows starting this close in x are at the same indentation
-# The tabs of VS Code's bottom panel: the editor ends above them.
-_PANEL_TABS = frozenset({"PROBLEMS", "OUTPUT", "DEBUG CONSOLE", "TERMINAL", "PORTS", "GITLENS", "COMMENTS"})
-# The most text sent for one review; the window rarely shows more.
-MAX_CHARS = 8000
-# Secrets that may sit in an open file, masked before the text leaves this Mac: keys and
-# tokens by their shape, and the value of anything assigned to a key, secret or password.
-_SECRET_VALUES = (
-    re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}"),
-    re.compile(r"\b(?:ghp|gho|ghs|github_pat|xox[abp]|AKIA)[A-Za-z0-9_]{10,}"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-)
-# A quoted value, or a bare one that ends the assignment (a .env line), never a call such as
-# ``token = get_token(user)``.
-_SECRET_ASSIGNMENT = re.compile(
-    r"(?im)((?:api[_-]?key|secret|token|password|passwd)\w*['\"]?\s*[:=]\s*)"
-    r"(?:(['\"])[^'\"\n]{6,}\2|[^\s'\",;()]{6,}(?=$|[\s,;]))",
-)
+WHOLE_WINDOW = (0.0, 0.0, 1.0, 1.0)
+# Thumbnails for spotting a change: this many pixels wide, grey; a mean difference above
+# CHANGE_LEVEL (0..1) counts as changed, below it is rendering noise.
+THUMB_WIDTH = 160
+CHANGE_LEVEL = 0.002
+# A row of the terminal's thumbnail differing by more than ROW_LEVEL counts as changed; the same
+# failure is a new run when at least NEW_RUN_ROWS of the rows changed since its popup (measured
+# on a real terminal: typing a command 0.06, a new run's output 0.42 and more).
+ROW_LEVEL = 0.01
+NEW_RUN_ROWS = 0.15
+# The terminal's place is raised this much (fractions of the window) above where the model put it
+# (measured on 1440x814 windows: its top 0.03 to 0.07 low, cutting off the command line or, with
+# only a prompt on screen, all of the text). A panel reaching below BOTTOM_PANEL is taken down to
+# STATUS_BAR above the window's bottom.
+TOP_MARGIN = 0.08
+BOTTOM_PANEL = 0.85
+STATUS_BAR = 0.035
+# A window that has not changed is searched for the terminal again after this many intervals.
+UNCHANGED_SEARCH_INTERVALS = 3
+# The panel's edge above the model's top: looked for this far up (fractions of the window), a row
+# whose pixels across the panel vary less than EDGE_SPREAD and whose mean differs from the row above
+# by more than EDGE_STEP (grey levels, 0..255), ignoring EDGE_INSET pixels at each side.
+EDGE_SEARCH = 0.25
+EDGE_SPREAD = 4.0
+EDGE_STEP = 3.0
+EDGE_INSET = 10
+# A terminal box smaller than this (fractions of the window) is not taken.
+MIN_BOX = 0.05
+VISION_SECONDS = 90
 
 
 def watch_settings() -> dict:
@@ -102,9 +109,10 @@ def watch_settings() -> dict:
 
 
 def set_interval(seconds: int) -> int:
-    """How often VS Code's window is read (``interval_seconds``); at least ``MIN_INTERVAL_SECONDS``."""
+    """How often to look for the terminal panel while none is on screen
+    (``interval_seconds``); at least ``MIN_INTERVAL_SECONDS``."""
     if seconds < MIN_INTERVAL_SECONDS:
-        raise ValueError(f"the window can be read every {MIN_INTERVAL_SECONDS} seconds at most")
+        raise ValueError(f"the window can be searched every {MIN_INTERVAL_SECONDS} seconds at most")
     settings = events._read_settings()
     current = settings.get("code_watch") if isinstance(settings.get("code_watch"), dict) else {}
     settings["code_watch"] = {**current, "interval_seconds": seconds}
@@ -112,206 +120,7 @@ def set_interval(seconds: int) -> int:
     return seconds
 
 
-def mask_secrets(text: str) -> str:
-    """``text`` with keys, tokens and passwords replaced by ``***``."""
-    for pattern in _SECRET_VALUES:
-        text = pattern.sub("***", text)
-    return _SECRET_ASSIGNMENT.sub(lambda match: f"{match.group(1)}{match.group(2) or ''}***{match.group(2) or ''}", text)
-
-
-Box = tuple  # (text, x, y) or (text, x, y, width): fractions of the window, y the middle
-
-
-def _boxes(boxes: Sequence[Box]) -> list[tuple[str, float, float, float]]:
-    """Every box as ``(text, x, y, width)``; a box without its width has 0."""
-    return [(str(b[0]), float(b[1]), float(b[2]), float(b[3]) if len(b) > 3 else 0.0) for b in boxes]
-
-
-def _editor(boxes: Sequence[Box]) -> tuple[dict[int, list[tuple[str, float, float, float]]], tuple] | None:
-    """The editor's rows by line number, and its area ``(left, top, right, bottom)``; None
-    when no line-number gutter is found.
-
-    Text recognition drops many line numbers (short ones especially), so the ones it does read
-    set a grid: their spacing is the line height, and every row is numbered by its height. The
-    editor runs from the breadcrumb bar (or line 1) to the panel tabs (Problems, Terminal),
-    from the gutter to any side panel; a row ends at a wide blank gap, past which is another
-    panel's text on the same height.
-    """
-    boxes = _boxes(boxes)
-    numbers = [(int(match.group(1)), x, y) for text, x, y, _w in boxes
-               for match in [_LINE_NUMBER.match(text.strip())] if match]
-    columns: list[list[tuple[int, float, float]]] = []
-    for number in sorted(numbers, key=lambda item: item[1]):
-        if columns and number[1] - columns[-1][0][1] <= _COLUMN:
-            columns[-1].append(number)
-        else:
-            columns.append([number])
-    gutters = [sorted(column, key=lambda item: item[2]) for column in columns if len(column) >= 2]
-    gutter = next((column for column in reversed(gutters) if _line_height(column)), None)
-    if gutter is None:  # a diff view has two gutters: the right one numbers the code shown
-        return None
-    height = _line_height(gutter)
-    gutter_x = max(x for _number, x, _y in gutter)
-    first_number, _x, first_y = gutter[0]
-
-    def line_of(y: float) -> int:
-        return first_number + round((y - first_y) / height)
-
-    crumbs = [y for text, x, y, _w in boxes if y < first_y and x <= gutter_x + _GUTTER_WIDTH and "›" in text]
-    top = max(crumbs) + height / 2 if crumbs else first_y - (first_number - 0.5) * height
-    tabs = [y for text, _x, y, _w in boxes if y > first_y and text.strip().upper() in _PANEL_TABS]
-    bottom = min(tabs) - height / 2 if tabs else gutter[-1][2] + 3.5 * height
-    pieces = [box for box in boxes if box[1] > gutter_x + _GUTTER_WIDTH and top <= box[2] <= bottom and line_of(box[2]) >= 1]
-    # A side panel (a chat, the outline): rows starting at one x, well right of the gutter,
-    # counted over the whole window, as a short file leaves few of them beside the code.
-    starts = sorted(x for _text, x, _y, _w in boxes if x >= gutter_x + _PANEL_OFFSET)
-    panel = next((x for x in starts if sum(abs(other - x) <= _ROW for other in starts) >= _PANEL_ROWS), None)
-    if panel is not None:
-        pieces = [piece for piece in pieces if piece[1] < panel - _PANEL_MARGIN]
-    rows: dict[int, list[tuple[str, float, float, float]]] = {}
-    for piece in pieces:
-        rows.setdefault(line_of(piece[2]), []).append(piece)
-    for number, row in rows.items():
-        row.sort(key=lambda item: item[1])
-        kept = row[:1]
-        for piece in row[1:]:
-            previous = kept[-1]
-            if previous[3] and piece[1] - (previous[1] + previous[3]) > _PANEL_GAP:
-                break  # another panel's text on the same height
-            kept.append(piece)
-        rows[number] = kept
-    if not rows:
-        return None
-    # Keep the rows that hang together with the numbered ones: a gap of more than
-    # _MAX_BLANK_LINES empty lines ends the code (a tab bar above it, when there is no
-    # breadcrumb bar to mark the top).
-    numbered = sorted(rows)
-    anchor = min(numbered, key=lambda number: abs(number - first_number))
-    keep = {anchor}
-    for direction in (-1, 1):
-        index = numbered.index(anchor)
-        while 0 <= index + direction < len(numbered):
-            following = numbered[index + direction]
-            if abs(following - numbered[index]) > _MAX_BLANK_LINES + 1:
-                break
-            keep.add(following)
-            index += direction
-    rows = {number: row for number, row in rows.items() if number in keep}
-    ends = [x + w for row in rows.values() for _t, x, _y, w in row]
-    right = max(ends) + _GUTTER_WIDTH if any(w for row in rows.values() for *_rest, w in row) else (
-        panel - _PANEL_MARGIN if panel is not None else 1.0)
-    left = min(x for _number, x, _y in gutter) - _GUTTER_WIDTH / 2
-    first_row, last_row = min(rows), max(rows)
-    area = (max(0.0, left), max(0.0, first_y + (first_row - first_number - 1) * height),
-            min(1.0, right), min(1.0, first_y + (last_row - first_number + 1) * height))
-    return rows, area
-
-
-def editor_lines(boxes: Sequence[Box]) -> list[str]:
-    """The code in the editor, ``"<line number>: <code>"`` per row with its indentation (from
-    how far right a row starts); empty when no line-number gutter is found. See ``_editor``."""
-    found = _editor(boxes)
-    if found is None:
-        return []
-    rows, _area = found
-    starts_x = sorted({round(row[0][1], 3) for row in rows.values()})
-    left = starts_x[0]
-    steps = [b - a for a, b in zip(starts_x, starts_x[1:]) if b - a > _INDENT_JITTER]
-    unit = min(steps) if steps else 0.0
-    lines = []
-    for number in sorted(rows):
-        row = rows[number]
-        level = round((row[0][1] - left) / unit) if unit else 0
-        text = " ".join(text for text, *_rest in row).strip()
-        lines.append(f"{number}: {'    ' * level}{text}")
-    return lines
-
-
-def editor_area(boxes: Sequence[Box]) -> tuple[float, float, float, float] | None:
-    """Where the editor's code and its line numbers are, ``(x, y, width, height)`` as
-    fractions of the window, with a line's margin; None when there is no editor."""
-    found = _editor(boxes)
-    if found is None:
-        return None
-    left, top, right, bottom = found[1]
-    return left, top, max(0.0, right - left), max(0.0, bottom - top)
-
-
-def vscode_folders() -> list[Path]:
-    """The folders open in VS Code's windows, from its own list of them (``storage.json``)."""
-    from urllib.parse import unquote, urlparse
-
-    storage = Path.home() / "Library" / "Application Support" / "Code" / "User" / "globalStorage" / "storage.json"
-    try:
-        data = json.loads(storage.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    windows = data.get("windowsState") or {}
-    uris = [window.get("folder") for window in [windows.get("lastActiveWindow") or {}, *(windows.get("openedWindows") or [])]]
-    uris += [item.get("folderUri") for item in (data.get("backupWorkspaces") or {}).get("folders") or []]
-    folders: list[Path] = []
-    for uri in uris:
-        if isinstance(uri, str) and uri.startswith("file://"):
-            folder = Path(unquote(urlparse(uri).path))
-            if folder not in folders:
-                folders.append(folder)
-    return folders
-
-
-_FILE_NAME = re.compile(r"\S+\.[A-Za-z0-9]{1,8}")
-
-
-def locate(crumb: str, folders: Sequence[Path]) -> Path | None:
-    """The file the breadcrumb bar names (``jiuwenswarm › desktop_events › test_script.py``),
-    found in one of the open ``folders``; None when it is not there."""
-    parts = []
-    for part in crumb.split("›"):
-        words = part.split()
-        if len(words) > 1 and len(words[0]) == 1:  # the file-type icon, read as a letter
-            words = words[1:]
-        parts.append(" ".join(words))
-    named = [index for index, part in enumerate(parts) if _FILE_NAME.fullmatch(part)]
-    if not named:
-        return None
-    file_index = named[-1]  # after it come symbols (a class, a function), not folders
-    folders_in_crumb = [part for part in parts[:file_index] if part and part != "..."]
-    # The fullest match first, in any folder: jiuwenswarm/desktop_events/test_script.py beats
-    # another folder's test_script.py. The crumb may start with the folder's own name.
-    for skip in range(len(folders_in_crumb) + 1):
-        for folder in folders:
-            candidate = folder.joinpath(*folders_in_crumb[skip:], parts[file_index])
-            if candidate.is_file():
-                return candidate
-    return None
-
-
-def saved_digest(boxes: Sequence[Box], folders: Sequence[Path] | None = None) -> str:
-    """A fingerprint of the saved file on screen, so saving a change the screen reading misses
-    (text recognition reads == as =) still counts as a change; empty when not found."""
-    crumb = editor_file(boxes)
-    path = locate(crumb, vscode_folders() if folders is None else folders) if crumb else None
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest() if path else ""
-    except OSError:
-        return ""
-
-
-# ── the vision review ───────────────────────────────────────────────────────────────────
-
-VISION_PROMPT = (
-    "This is a screenshot of the code editor in Visual Studio Code, with the line numbers on the "
-    "left. Find definite errors in the code: a syntax error, an undefined or misspelt name, a call "
-    "with the wrong arguments, a type mismatch, wrong indentation, or an obvious logic bug (an "
-    "off-by-one, a condition that is always true, a missing return). Only part of the file may be "
-    "visible: a name or a function defined outside the screenshot is fine. Do not report style, "
-    "naming or possible improvements.\n\n"
-    "Reply with JSON only, no other text: {{\"errors\": [{{\"line\": <line number>, \"message\": "
-    "\"<the error and the fix>\"}}]}}, at most three errors, most serious first; {{\"errors\": []}} "
-    "when there are none. Write each message in {language_name}, in at most {length}."
-)
-_LANGUAGE_NAMES = {"zh": ("Simplified Chinese", "40 Chinese characters"), "en": ("English", "25 words")}
-VISION_SECONDS = 90
-
+# ── the model ───────────────────────────────────────────────────────────────────────────
 
 def _resolve(value: object, env: dict) -> str:
     """A config value with ``${NAME}`` / ``${NAME:-default}`` filled in from ``env``."""
@@ -320,9 +129,10 @@ def _resolve(value: object, env: dict) -> str:
 
 
 def vision_model() -> tuple[str, str, str] | None:
-    """``(api_base, api_key, model_name)`` of the model that reviews the screenshot: the default
-    chat model in ``config.yaml`` (it reads images), with ``${...}`` values from ``.env`` and the
-    environment; None when it is not set up."""
+    """``(api_base, api_key, model_name)`` of the model that reads the screenshots: the
+    ``vision`` model in ``config.yaml`` when it is set up, else the default chat model (it
+    must read images), with ``${...}`` values from ``.env`` and the environment; None when
+    neither is set up."""
     import yaml
     from dotenv import dotenv_values
 
@@ -332,225 +142,426 @@ def vision_model() -> tuple[str, str, str] | None:
     except (OSError, yaml.YAMLError):
         return None
     env = {**dotenv_values(config_file.parent / ".env"), **os.environ}
-    models = ((config.get("models") or {}).get("defaults")) or []
-    chosen = next((item for item in models if isinstance(item, dict) and item.get("is_default")), None)
-    chosen = chosen or next((item for item in models if isinstance(item, dict)), None)
-    client = (chosen or {}).get("model_client_config") or {}
-    base, key, name = (_resolve(client.get(field), env) for field in ("api_base", "api_key", "model_name"))
-    return (base, key, name) if base and key and name else None
+    models = config.get("models") or {}
+    vision = models.get("vision") if isinstance(models.get("vision"), dict) else {}
+    defaults = models.get("defaults") or []
+    chosen = next((item for item in defaults if isinstance(item, dict) and item.get("is_default")), None)
+    chosen = chosen or next((item for item in defaults if isinstance(item, dict)), None)
+    for entry in (vision, chosen or {}):
+        client = entry.get("model_client_config") or {}
+        base, key, name = (_resolve(client.get(field), env) for field in ("api_base", "api_key", "model_name"))
+        if base and key and name:
+            return base, key, name
+    return None
 
 
-def review_image(image: Path, language: str, model: tuple[str, str, str]) -> list[str]:
-    """Ask the vision ``model`` for the errors in the editor screenshot ``image``; one line per
-    error (``第 4 行：...`` / ``Line 4: ...``). Raises on a failed call or an unreadable reply."""
+TERMINAL_PROMPT = (
+    "{picture}\n\n"
+    "Find Visual Studio Code's integrated terminal: the TERMINAL tab of its bottom (or side) panel, "
+    "showing shell prompts, the commands typed after them and their output. Ignore the code editor, "
+    "the Output, Problems and Debug Console tabs, and any chat panel.\n\n"
+    "Then take the latest command in the terminal that has finished: a new shell prompt follows its "
+    "output. A command still running does not count. Decide whether it failed: a traceback, an "
+    "uncaught exception, a compiler or interpreter error, \"command not found\", a non-zero exit, or "
+    "VS Code's failure mark before its prompt (a red circle or cross). An error the program printed "
+    "and then carried on from, ending normally, is not a failure.\n\n"
+    "Reply with JSON only, no other text: {{\"terminal\": [x, y, width, height] or null, "
+    "\"last_run\": null or {{\"command\": \"<the command typed after the prompt>\", \"failed\": true or "
+    "false, \"error\": \"<the final error line, copied exactly, such as ZeroDivisionError: division by "
+    "zero>\", \"where\": \"<the file and line of the error, with the file's full path when the terminal shows it, such as /Users/me/app.py:12, or empty>\"}}}}. "
+    "\"terminal\": the whole terminal area below its tab row, empty space included, as fractions "
+    "(0 to 1) of this picture from its top-left corner; null when no terminal is visible. \"last_run\": null "
+    "when the terminal shows no finished command. Copy text exactly as shown. Do not explain the error "
+    "or suggest a fix."
+)
+_WINDOW = "This is a screenshot of a Visual Studio Code window."
+_PART = "This is a part of a Visual Studio Code window, cut where its terminal panel was."
+
+
+@dataclass(frozen=True)
+class Run:
+    """The latest finished command in the terminal, as the model read it."""
+
+    command: str
+    failed: bool
+    error: str = ""
+    where: str = ""
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (" ".join(self.command.split()), " ".join(self.error.split()))
+
+
+@dataclass(frozen=True)
+class Answer:
+    """The terminal's place (fractions of the picture sent) and its latest finished run."""
+
+    terminal: tuple[float, float, float, float] | None
+    run: Run | None
+
+
+def parse_answer(content: str) -> Answer:
+    """The model's JSON reply as an ``Answer``. Raises ValueError when it has no JSON."""
+    match = re.search(r"\{.*\}", content or "", re.S)
+    if match is None:
+        raise ValueError(f"no JSON in the reply: {(content or '')[:200]!r}")
+    data = json.loads(match.group(0))
+    if not isinstance(data, dict):
+        raise ValueError("the reply is not a JSON object")
+    box = data.get("terminal")
+    terminal = None
+    if isinstance(box, list) and len(box) == 4 and all(isinstance(value, (int, float)) for value in box):
+        x, y, width, height = (min(1.0, max(0.0, float(value))) for value in box)
+        width, height = min(width, 1.0 - x), min(height, 1.0 - y)
+        if width >= MIN_BOX and height >= MIN_BOX:
+            terminal = (x, y, width, height)
+    last = data.get("last_run")
+    run = None
+    if isinstance(last, dict) and str(last.get("command") or "").strip():
+        run = Run(
+            command=" ".join(str(last["command"]).split()),
+            failed=last.get("failed") is True,
+            error=" ".join(str(last.get("error") or "").split()),
+            where=" ".join(str(last.get("where") or "").split()),
+        )
+    return Answer(terminal, run)
+
+
+def ask_model(picture: bytes, model: tuple[str, str, str], *, whole: bool) -> Answer:
+    """Ask the vision ``model`` about a PNG ``picture``: the whole window (``whole``) or the
+    terminal's part. Raises on a failed call or an unreadable reply."""
     import base64
 
     from openai import OpenAI
 
+    content = [
+        {"type": "text", "text": TERMINAL_PROMPT.format(picture=_WINDOW if whole else _PART)},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(picture).decode("ascii")}},
+    ]
     api_base, api_key, model_name = model
-    language_name, length = _LANGUAGE_NAMES.get(language, _LANGUAGE_NAMES["en"])
-    picture = base64.b64encode(image.read_bytes()).decode("ascii")
     reply = OpenAI(api_key=api_key, base_url=api_base, timeout=VISION_SECONDS).chat.completions.create(
         model=model_name,
         response_format={"type": "json_object"},
-        messages=[{"role": "user", "content": [
-            {"type": "text", "text": VISION_PROMPT.format(language_name=language_name, length=length)},
-            {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{picture}"}},
-        ]}],
+        messages=[{"role": "user", "content": content}],
     )
-    content = reply.choices[0].message.content or ""
-    match = re.search(r"\{.*\}", content, re.S)
+    return parse_answer(reply.choices[0].message.content or "")
+
+
+# ── pictures ────────────────────────────────────────────────────────────────────────────
+
+def crop(image, box: tuple[float, float, float, float]):
+    """The ``box`` part (fractions from the top-left) of a PIL ``image``."""
+    width, height = image.size
+    x, y, w, h = box
+    left, top = int(round(x * width)), int(round(y * height))
+    right, bottom = max(left + 1, int(round((x + w) * width))), max(top + 1, int(round((y + h) * height)))
+    return image.crop((left, top, min(width, right), min(height, bottom)))
+
+
+def within(outer: tuple[float, float, float, float], inner: tuple[float, float, float, float] | None,
+           ) -> tuple[float, float, float, float] | None:
+    """``inner`` (fractions of the ``outer`` part) as fractions of the whole window; None
+    when there is no ``inner``."""
+    if inner is None:
+        return None
+    x, y, width, height = outer
+    ix, iy, iwidth, iheight = inner
+    return (x + ix * width, y + iy * height, iwidth * width, iheight * height)
+
+
+def widen(box: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    """``box`` raised by ``TOP_MARGIN`` (not above the window), and, for a panel at the bottom
+    (its bottom below ``BOTTOM_PANEL``), taken down to just above the status bar: the model
+    puts the terminal's top up to several lines low, which cuts off a short run's command and
+    can leave only empty space; new output appears at the bottom."""
+    x, y, width, height = box
+    top = max(0.0, y - TOP_MARGIN)
+    bottom = y + height
+    if bottom >= BOTTOM_PANEL:
+        bottom = max(bottom, 1.0 - STATUS_BAR)
+    return (x, top, width, min(1.0, bottom) - top)
+
+
+def panel_edge(window, box: tuple[float, float, float, float], rough_top: float) -> float | None:
+    """The nearest horizontal edge above ``rough_top`` (fractions of the window), within
+    ``EDGE_SEARCH`` and across ``box``'s width: a row of one colour below another row of one
+    colour that differs from it, such as the panel's top border or the bottom of its tab row
+    (the background under a line of text does not count: the text row varies). The model puts the
+    terminal's top up to a fifth of the window too low; the panel's own edge is exact. None
+    when there is no such row."""
+    import numpy as np
+
+    grey = np.asarray(window.convert("L"), dtype=float)
+    height, width = grey.shape
+    left = int(box[0] * width) + EDGE_INSET
+    right = int((box[0] + box[2]) * width) - EDGE_INSET
+    if right - left < 20:
+        return None
+    band = grey[:, left:right]
+    means, spreads = band.mean(axis=1), band.std(axis=1)
+    start = min(height - 1, int(rough_top * height))
+    stop = max(1, int((rough_top - EDGE_SEARCH) * height))
+    for row in range(start, stop - 1, -1):
+        # Both rows of one colour: a band meets another (a line of text above would not be).
+        if spreads[row] < EDGE_SPREAD and spreads[row - 1] < EDGE_SPREAD and abs(means[row] - means[row - 1]) > EDGE_STEP:
+            return row / height
+    return None
+
+
+def png(image) -> bytes:
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def thumbnail(image) -> tuple[tuple[int, int], bytes]:
+    """A small grey copy of a PIL ``image`` for spotting changes: ``(size, pixels)``."""
+    width, height = image.size
+    size = (THUMB_WIDTH, max(1, round(height * THUMB_WIDTH / max(1, width))))
+    small = image.convert("L").resize(size)
+    return size, small.tobytes()
+
+
+def difference(first: tuple[tuple[int, int], bytes] | None, second: tuple[tuple[int, int], bytes] | None) -> float:
+    """How different two thumbnails are, 0..1 (mean pixel difference); 1 when either is
+    missing or their sizes differ (the window was resized)."""
+    if first is None or second is None or first[0] != second[0]:
+        return 1.0
+    a, b = first[1], second[1]
+    return sum(abs(x - y) for x, y in zip(a, b)) / (255 * max(1, len(a)))
+
+
+def rows_changed(first: tuple[tuple[int, int], bytes] | None, second: tuple[tuple[int, int], bytes] | None) -> float:
+    """The share of thumbnail rows that differ (mean difference above ``ROW_LEVEL``), 0..1;
+    1 when either is missing or their sizes differ."""
+    if first is None or second is None or first[0] != second[0]:
+        return 1.0
+    (width, height), a = first
+    b = second[1]
+    changed = 0
+    for row in range(height):
+        start = row * width
+        level = sum(abs(x - y) for x, y in zip(a[start:start + width], b[start:start + width])) / (255 * width)
+        changed += level > ROW_LEVEL
+    return changed / max(1, height)
+
+
+# ── the popup ───────────────────────────────────────────────────────────────────────────
+
+def short_where(where: str) -> str:
+    """``where`` as the popup shows it: the file's name and line, without its folders."""
+    return Path(where).name if "/" in where or "\\" in where else where
+
+
+def report(run: Run, language: str, picture: bytes = b"") -> bool:
+    """Show the bee for a failed run, asking whether the user wants help analysing it; the run
+    and the terminal's ``picture`` are kept for ``analyse_failure``. True when it was shown."""
+    events.log_line(f"code: run failed: {run.command} | {run.error}" + (f" | {run.where}" if run.where else ""))
+    if sys.platform != "darwin" or not events.notification_allowed("code_error"):
+        return False
+    from jiuwenswarm.desktop_events import macos
+
+    keep_failure(run, picture)
+    shown = macos.show_run_failed(run.command, run.error, short_where(run.where), language)
+    events.log_line("code: the bee showed the failure" if shown else "code: the bee could not be shown")
+    return shown
+
+
+# ── the analysis, when the user asks for it ──────────────────────────────────────────────
+
+def failure_paths() -> tuple[Path, Path]:
+    """Where the last failure waits for 要 / 不用: its details and the terminal's picture."""
+    folder = events.get_user_workspace_dir() / "run"
+    return folder / "desktop-events-code-failure.json", folder / "desktop-events-code-failure.png"
+
+
+def keep_failure(run: Run, picture: bytes) -> None:
+    """Keep the failed run and its terminal picture (private to the user) until 要 / 不用;
+    a newer failure replaces it."""
+    details, image = failure_paths()
+    details.parent.mkdir(parents=True, exist_ok=True)
+    details.write_text(json.dumps(
+        {"command": run.command, "error": run.error, "where": run.where}, ensure_ascii=False) + "\n", encoding="utf-8")
+    if picture:
+        image.write_bytes(picture)
+        os.chmod(image, 0o600)
+    else:
+        image.unlink(missing_ok=True)
+
+
+def forget_failure() -> None:
+    """Delete the kept failure (after 要 has used it, or on 不用)."""
+    for path in failure_paths():
+        path.unlink(missing_ok=True)
+
+
+_WHERE = re.compile(r"^(?P<file>.+?):(?P<line>\d+)(?::\d+)?$")
+SOURCE_LINES = 15  # lines of code on each side of the error's line sent with the analysis
+
+
+def source_around(where: str) -> str:
+    """The code around ``where`` (``/path/app.py:12``), numbered, when that file is on this
+    Mac; empty otherwise."""
+    match = _WHERE.match(where.strip())
     if match is None:
-        raise ValueError(f"no JSON in the reply: {content[:200]!r}")
-    found = json.loads(match.group(0)).get("errors") or []
-    lines = []
-    for error in found[:3]:
-        if not isinstance(error, dict) or not str(error.get("message", "")).strip():
-            continue
-        number, message = error.get("line"), " ".join(str(error["message"]).split())
-        prefix = (f"第 {number} 行：" if language == "zh" else f"Line {number}: ") if number else ""
-        lines.append(prefix + message)
-    return lines
-
-
-def report(lines: list[str], language: str) -> str:
-    """Show what a review found, as ``code-alert`` does; returns the outcome (``first``,
-    ``remaining``, ``fixed`` or ``quiet``)."""
-    outcome = record_alert(lines)
-    events.log_line(f"code: alert {outcome}, {len(lines)} error(s)" + "".join(f" | {line}" for line in lines))
-    if outcome != "quiet" and sys.platform == "darwin" and events.notification_allowed("code_error"):
-        from jiuwenswarm.desktop_events import macos
-
-        macos.show_code_errors(lines, language, outcome)
-    return outcome
-
-
-def _line_height(column: Sequence[tuple[int, float, float]]) -> float:
-    """The height of one line, across the line numbers read (top to bottom, by height); 0 when
-    they do not count up, so they are not a gutter."""
-    (first, _x1, top), (last, _x2, bottom) = column[0], column[-1]
-    if last <= first or any(n2 <= n1 for (n1, _a, _b), (n2, _c, _d) in zip(column, column[1:])):
-        return 0.0
-    return (bottom - top) / (last - first)
-
-
-# Cyrillic letters OCR returns for Latin ones that look the same (y read as У).
-_LOOKALIKES = str.maketrans("АВЕКМНОРСТУХаеорсухі", "ABEKMHOPCTYXaeopcyxi")
-
-
-def editor_file(boxes: Sequence[Box]) -> str:
-    """The open file as the breadcrumb bar shows it (``desktop_events › test_script.py``);
-    empty when there is none. It tells one file's errors from another's."""
-    boxes = _boxes(boxes)
-    crumbs = sorted((y, x) for text, x, y, _w in boxes if "›" in text)
-    if not crumbs:
         return ""
-    row_y = crumbs[0][0]  # the bar may be read in pieces: join everything on its row
-    row = sorted((x, text) for text, x, y, _w in boxes if abs(y - row_y) <= _ROW and x >= crumbs[0][1] - _ROW)
-    joined = " ".join(text for _x, text in row).replace(">", "›")
-    return " ".join(joined.split())
-
-
-def file_key(boxes: Sequence[Box], folders: Sequence[Path] | None = None) -> str:
-    """Which file is on screen, to keep its errors apart from other files': its path when it
-    is found in VS Code's folders, else the breadcrumb as read."""
-    crumb = editor_file(boxes)
-    path = locate(crumb, vscode_folders() if folders is None else folders) if crumb else None
-    return str(path) if path else crumb
-
-
-def alert_state_path() -> Path:
-    return events.get_user_workspace_dir() / "run" / "desktop-events-code-alert.json"
-
-
-def alert_state() -> dict:
-    """``{"file": the file under review, "errors_in": the file last shown with errors}``."""
+    path, line = Path(match.group("file")).expanduser(), int(match.group("line"))
+    if not path.is_absolute() or not path.is_file():
+        return ""
     try:
-        state = json.loads(alert_state_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return state if isinstance(state, dict) else {}
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    start, end = max(1, line - SOURCE_LINES), min(len(lines), line + SOURCE_LINES)
+    return "\n".join(f"{number}: {lines[number - 1]}" for number in range(start, end + 1))
 
 
-def save_alert_state(**changes: object) -> None:
-    state = {**alert_state(), **changes}
-    path = alert_state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
-
-
-def record_alert(lines: Sequence[str]) -> str:
-    """Remember what a review found and say what its popup is: ``first`` (errors, none shown
-    for this file before), ``remaining`` (errors still left after an earlier alert),
-    ``fixed`` (no errors left in a file shown with errors) or ``quiet`` (no errors, nothing to
-    say). The errors stay remembered for the reminders (``open_errors``)."""
-    state = alert_state()
-    current = state.get("file") or ""
-    shown_before = state.get("errors_in") is not None and state.get("errors_in") == current
-    found_errors = bool(lines)
-    save_alert_state(errors_in=current if found_errors else None, errors=list(lines))
-    if found_errors:
-        return "remaining" if shown_before else "first"
-    return "fixed" if shown_before else "quiet"
-
-
-def open_errors(file: str) -> list[str]:
-    """The errors last found in ``file`` and not fixed since: what the reminders show."""
-    state = alert_state()
-    errors = state.get("errors") if state.get("errors_in") == file else None
-    return [str(line) for line in errors] if isinstance(errors, list) else []
-
-
-def _dismiss_popup() -> None:
-    """Close the bee's notification on screen (not an open form)."""
-    if sys.platform == "darwin":
-        from jiuwenswarm.desktop_events import macos
-
-        macos.dismiss_mascot_popups(include_forms=False)
-
-
-def remind(lines: list[str], language: str) -> None:
-    """Show the errors still left again (``remaining``), as long as the popup is on."""
-    if lines and sys.platform == "darwin" and events.notification_allowed("code_error"):
-        from jiuwenswarm.desktop_events import macos
-
-        macos.show_code_errors(lines, language, "remaining")
-
-
-def _fold(line: str) -> str:
-    """Full-width and look-alike characters OCR mixes into code, as ASCII (``（`` -> ``(``,
-    Cyrillic ``У`` -> ``Y``)."""
-    return unicodedata.normalize("NFKC", line).replace("〉", ">").replace("〈", "<").translate(_LOOKALIKES)
-
-
-def _normal(lines: Sequence[str]) -> str:
-    """The text as compared: folded, spaces collapsed."""
-    return " ".join(_fold("\n".join(lines)).split())
-
-
-def changed_chars(first: str, second: str) -> int:
-    """How many characters differ between two readings (the longer side of each change)."""
-    matcher = difflib.SequenceMatcher(None, first, second, autojunk=False)
-    return sum(max(i2 - i1, j2 - j1) for tag, i1, i2, j1, j2 in matcher.get_opcodes() if tag != "equal")
-
-
-def review_argument(language: str, lines: list[str]) -> str:
-    """``<language> <text>``: what the ``code-review`` prompt gets as ``{{argument}}``."""
-    return f"{language} {mask_secrets(chr(10).join(_fold(line) for line in lines))[:MAX_CHARS]}"
-
-
-REVIEW_PROMPT = (
-    "The user is writing code in Visual Studio Code. This is the code in the editor, recognised just "
-    "now from a screenshot of the VS Code window: {{argument}}\n\n"
-    "The first word is the popup language code (zh or en); the rest is the visible code, one row per "
-    "line as <line number>: <code>; missing numbers are blank lines. Indentation is rebuilt from where each row starts on screen (four spaces a level); "
-    "trust it only for a clear block error, such as nothing indented after a line ending in a "
-    "colon. It is OCR, so characters are sometimes misread: = as a, 0 as 8 "
-    "or a symbol, 10 as 18, l as 1 or I, underscores dropped or merged (__name__ as _name_, cart_total "
-    "as cart total), quotes and brackets, and the case of letters that look alike in both cases (x and "
-    "X, s and S, o and O, c and C, v and V, w and W, z and Z). Treat those as the valid code. Otherwise "
-    "letters inside names are read reliably: a name spelled differently from the one defined or used "
-    "nearby (itemz where the parameter is items) is a real error, not a misreading. Never "
-    "report a number or string value as wrong. Only part of the file is visible: a name may be "
-    "defined above or below what is shown, and a function or class whose definition is not visible "
-    "may take any arguments, so judge a call only against a definition you can see.\n\n"
-    "Find definite errors in that code only: a syntax error, an undefined or misspelt name, a call "
-    "with the wrong arguments, a type mismatch, or an obvious logic bug (an off-by-one, a condition "
-    "that is always true, a missing return). Do not report style, naming or possible improvements, "
-    "and do not guess about code you cannot see. Do not open files, search the web or run any other "
-    "command.\n\n"
-    "Then run exactly one command. If you find no definite error:\n"
-    "{python} -m jiuwenswarm.desktop_events code-alert --language <code> --none\n"
-    "(it tells the user only when this clears errors reported before). If you find errors, report at "
-    "most three, most serious first:\n"
-    "{python} -m jiuwenswarm.desktop_events code-alert --language <code> --line \"<line>\" "
-    "--line \"<line>\" ...\n\n"
-    "One --line per error: the line number (like 第 12 行 or Line 12) then a colon, the "
-    "error and the fix, in at most 50 Chinese characters or 30 English words. If the language code is "
-    "zh, write in Simplified Chinese; otherwise in English. Keep every argument free of double quotes, "
-    "backticks and $( ."
+ANALYSIS_PROMPT = (
+    "The user ran a command in Visual Studio Code's terminal and it failed. The picture is the "
+    "terminal. Command: {command}\nError: {error}\nWhere: {where}\n{source}\n"
+    "Explain why it failed and give fixes the user can copy and paste into the file. Reply with JSON "
+    "only, no other text: {{\"cause\": \"<why it failed>\", \"fixes\": [{{\"change\": \"<what to change: the "
+    "file, the line, and which lines this code replaces>\", \"code\": \"<the corrected code to paste in "
+    "their place, exactly as it should read in the file, with its indentation>\"}}]}}, at most three "
+    "fixes, most likely first. Each code: whole lines only, at most 15 lines, no Markdown fences, no "
+    "explanation inside it. Write the cause and each change in {language_name}: the cause in at most "
+    "{cause_length}, each change in at most {change_length}."
 )
+_ANALYSIS_LANGUAGES = {
+    "zh": ("Simplified Chinese", "60 Chinese characters", "40 Chinese characters"),
+    "en": ("English", "35 words", "25 words"),
+}
+CODE_LINES = 15
 
 
-def ensure_prompt() -> None:
-    """Write the review prompt on first use; an edited or ``.md.disabled`` one is kept."""
-    path = events.prompt_path(REVIEW_EVENT)
-    if path.exists() or path.with_name(f"{REVIEW_EVENT}.md.disabled").exists():
-        return
+def analysis_path() -> Path:
+    """The last analysis, for 复制 (each fix's code)."""
+    return events.get_user_workspace_dir() / "run" / "desktop-events-code-analysis.json"
+
+
+def _clean_code(text: str) -> str:
+    """A fix's code as the model wrote it, without Markdown fences or trailing blank lines."""
+    lines = str(text or "").replace("\r\n", "\n").split("\n")
+    if lines and lines[0].strip().startswith("```"):
+        lines = lines[1:]
+    if lines and lines[-1].strip().startswith("```"):
+        lines = lines[:-1]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    return "\n".join(line.rstrip() for line in lines[:CODE_LINES])
+
+
+def analyse_failure(language: str, model: tuple[str, str, str] | None = None) -> dict | None:
+    """要 on the run error alert: the vision model reads the kept terminal picture and the code
+    around the error, and says why it failed and how to fix it, each fix with code to paste.
+    ``{"cause", "fixes": [{"change", "code"}], "where"}``, also saved for 复制
+    (``analysis_path``); None when there is nothing to analyse or the call failed. The kept
+    failure is deleted afterwards."""
+    import base64
+
+    details_path, image_path = failure_paths()
+    try:
+        details = json.loads(details_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        events.log_line("code: nothing to analyse (no failure kept)")
+        return None
+    model = model or vision_model()
+    if model is None:
+        events.log_line("code: no model set up to analyse the failure")
+        return None
+    from openai import OpenAI
+
+    language_name, cause_length, change_length = _ANALYSIS_LANGUAGES.get(language, _ANALYSIS_LANGUAGES["en"])
+    where = str(details.get("where") or "")
+    source = source_around(where)
+    text = ANALYSIS_PROMPT.format(
+        command=details.get("command") or "", error=details.get("error") or "", where=where or "unknown",
+        source=f"The code around that line:\n{source}\n" if source else "",
+        language_name=language_name, cause_length=cause_length, change_length=change_length,
+    )
+    content = [{"type": "text", "text": text}]
+    if image_path.is_file():
+        picture = base64.b64encode(image_path.read_bytes()).decode("ascii")
+        content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{picture}"}})
+    started = time.monotonic()
+    try:
+        api_base, api_key, model_name = model
+        reply = OpenAI(api_key=api_key, base_url=api_base, timeout=VISION_SECONDS).chat.completions.create(
+            model=model_name, response_format={"type": "json_object"},
+            messages=[{"role": "user", "content": content}],
+        )
+        match = re.search(r"\{.*\}", reply.choices[0].message.content or "", re.S)
+        if match is None:
+            raise ValueError("no JSON in the reply")
+        found = json.loads(match.group(0))
+    except Exception as error:  # noqa: BLE001 - a failed analysis is said in the popup
+        events.log_line(f"code: the analysis failed ({error})")
+        return None
+    finally:
+        forget_failure()
+    fixes = []
+    for fix in found.get("fixes") or []:
+        if not isinstance(fix, dict):
+            continue
+        change, code = " ".join(str(fix.get("change") or "").split()), _clean_code(fix.get("code"))
+        if change or code:
+            fixes.append({"change": change, "code": code})
+    analysis = {"cause": " ".join(str(found.get("cause") or "").split()), "fixes": fixes[:3], "where": where}
+    if not analysis["cause"] and not analysis["fixes"]:
+        events.log_line("code: the analysis came back empty")
+        return None
+    path = analysis_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(REVIEW_PROMPT.replace("{python}", sys.executable) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(analysis, ensure_ascii=False) + "\n", encoding="utf-8")
+    events.log_line(f"code: analysed in {time.monotonic() - started:.1f}s"
+                    + (" with the code around the error" if source else "") + f": {len(analysis['fixes'])} fix(es)")
+    return analysis
+
+
+def saved_analysis() -> dict | None:
+    """The last analysis (what 复制 copies from), or None."""
+    try:
+        analysis = json.loads(analysis_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return analysis if isinstance(analysis, dict) else None
 
 
 # What the log says when a check's outcome differs from the last one's.
 _OUTCOME_NOTES = {
-    "changed": "the code is changing; waiting until it stays the same for one check",
-    "same": "no change since the last review",
-    "busy": "the last review is still running; the next check takes a new screenshot",
-    "no-editor": "no code editor with line numbers on screen",
-    "little": "too little code on screen to review",
+    "changed": "the terminal is changing; waiting until it stays the same for one check",
+    "same": "the terminal has not changed",
+    "no-terminal": "no terminal panel on screen",
+    "no-model": "no model set up to read the screenshots",
     "off": "turned off in settings",
     "no-permission": "screen recording not allowed",
+    "ok": "the latest run did not fail",
+    "same-failure": "the latest run is the failure already shown",
+    "start": "found the terminal; no failure on it to show",
+    "waiting": "the last model call failed; trying again later",
 }
+
+
+@dataclass
+class TerminalView:
+    """What the watch knows about one VS Code window's terminal; kept per window, so switching
+    windows resumes where each left off."""
+
+    box: tuple[float, float, float, float] | None = None  # the terminal, fractions of the window
+    window_thumb: tuple | None = None  # the window when last searched for the terminal
+    searched_at: float | None = None
+    last: tuple | None = None  # the terminal's thumbnail at the last check
+    sent: tuple | None = None  # ... when last sent to the model
+    shown: tuple[str, str] | None = None  # the failure last shown (or found at the start)
+    shown_thumb: tuple | None = None  # the terminal's thumbnail then
+    size: tuple[int, int] | None = None  # the window's size (pixels) when the terminal was found
+
+
+# Which outcome a check reports when its windows differ: the most notable first.
+_PRIORITY = {outcome: rank for rank, outcome in enumerate(
+    ("failed", "ok", "same-failure", "start", "waiting", "changed", "no-terminal", "same"))}
 
 
 class CodeWatcher:
@@ -561,53 +572,33 @@ class CodeWatcher:
         pid: int,
         language: str,
         *,
-        read_window: Callable[[int], object] | None = None,
-        fire: Callable[[str, str], object] | None = None,
         enabled: Callable[[], bool] | None = None,
         no_permission: Callable[[str], object] | None = None,
-        review_at_start: bool = True,
-        digest: Callable[[Sequence[Box]], str] | None = None,
         model: Callable[[], tuple[str, str, str] | None] | None = None,
-        capture: Callable[[int, Path, tuple], str | None] | None = None,
-        review: Callable[[Path, str, tuple[str, str, str]], list[str]] | None = None,
-        show: Callable[[list[str], str], object] | None = None,
-        reminder: Callable[[list[str], str], object] | None = None,
-        dismiss: Callable[[], object] | None = None,
+        windows: Callable[[int], tuple[list[int], str | None]] | None = None,
+        capture: Callable[[int, Path], str | None] | None = None,
+        ask: Callable[..., Answer] | None = None,
+        show: Callable[[Run, str, bytes], object] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         from jiuwenswarm.desktop_events import stock_ocr
 
         self.pid = pid
         self.language = language
-        # English recognition reads code's symbols far better (+= not +a, 100 not 188).
-        self.read_window = read_window or (lambda window_pid: stock_ocr.read_window(window_pid, CODE_LANGUAGES))
-        # The saved file's fingerprint: a saved change the screen reading misses still counts.
-        self.digest = digest or saved_digest
-        # The review: a screenshot of the editor to the vision model, else the agent on its text.
-        self.model = model or vision_model
-        self.capture = capture or stock_ocr.capture_window
-        self.review = review or review_image
-        self.show = show or report
-        # While errors are left, they are shown again at every check, without a new review.
-        self.reminder = reminder or remind
-        self._file = ""  # the file on screen at the last check (its breadcrumb)
-        self._reminded: list[str] = []
-        self.reviewing = threading.Event()
-        self.thread_review: threading.Thread | None = None  # the last screenshot review
-        self.dismiss = dismiss or _dismiss_popup
-        self._reviewed_code: str | None = None  # the editor text when the last screenshot was taken
-        self._reviewed_at = 0.0  # time.monotonic() of that screenshot
-        self._popup_up = False  # an error popup from the last review may still be on screen
-        self.fire = fire or events.fire_in_background
         self.enabled = enabled or (lambda: True)
         self.no_permission = no_permission
-        # VS Code just started: review the first code seen at once, without waiting for it
-        # to stay the same for a check (what changes while it loads are its panels, which
-        # are not read). Later edits wait until the user pauses.
-        self._review_now = review_at_start
+        self.model = model or vision_model
+        self.windows = windows or stock_ocr.list_windows
+        self.capture = capture or stock_ocr.capture_window_number
+        self.ask = ask or ask_model
+        self.show = show or report
+        self.clock = clock
+        self._views: dict[int, TerminalView] = {}  # by window number
+        self.view = TerminalView()  # the window being checked
+        self._outcomes: dict[int, str] = {}  # each window's last outcome, for the log
+        self._retry_at = 0.0  # after a failed model call
         self.stopped = threading.Event()
         self.thread: threading.Thread | None = None
-        self._seen: str | None = None  # the code at the last check
-        self._last: str | None = None  # the code last reviewed or shown
 
     def start(self) -> "CodeWatcher":
         self.thread = threading.Thread(target=self._run_logged, name="code-watch", daemon=True)
@@ -623,151 +614,178 @@ class CodeWatcher:
         except Exception as error:  # noqa: BLE001 - a watch failure must not end the listener
             events.log_line(f"code: the watch stopped after an error: {error}")
 
+    @property
+    def box(self) -> tuple[float, float, float, float] | None:
+        """The terminal of the window checked last, fractions of the window."""
+        return self.view.box
+
+    def _capture(self, window: int):
+        """Window ``window`` as a PIL image, or why not (a string)."""
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory(prefix="desktop-events-code-") as folder:
+            path = Path(folder) / "window.png"
+            error = self.capture(window, path)
+            if error or not path.is_file():
+                return error or "capture failed"
+            with Image.open(path) as image:
+                return image.convert("RGB")
+
     def check_once(self) -> str:
-        """Read the window once; what happened: ``reviewed``, ``changed`` (wait for it to
-        settle), ``same``, ``no-editor`` (no line numbers on screen), ``little`` (too few rows),
-        ``off``, ``no-permission``, or the reading's error."""
+        """Capture every VS Code window on this desktop once and check its terminal; the most
+        notable outcome: ``failed`` (the bee was shown), ``ok``, ``same-failure``, ``start``,
+        ``waiting``, ``changed``, ``no-terminal``, ``same``; or for the whole check ``no-model``,
+        ``off``, ``no-permission``, ``no window on screen``, or the helper's error. Each window's
+        own outcome is logged when it changes."""
         if not self.enabled():
             return "off"
-        text = self.read_window(self.pid)
-        error = getattr(text, "error", None)
-        if error == "screen recording not allowed":
-            return "no-permission"
-        boxes = getattr(text, "boxes", None) or []
-        if error and not boxes:
-            return error
-        lines = editor_lines(boxes)
-        if not lines:
-            return "no-editor"
-        self._file = file_key(boxes)
         model = self.model()
-        area = editor_area(boxes)
-        if model is not None and area is not None and len(lines) >= MIN_LINES:
-            return self._check_vision(lines, area, model)
-        if len(lines) < MIN_LINES:
-            return "little"
-        code = _normal(lines) + "\n" + self.digest(boxes)
-        settled = self._seen is not None and changed_chars(code, self._seen) <= JITTER_CHARS
-        self._seen = code
-        if self._review_now:
-            self._review_now = False
-            settled = True
-        if not settled:
+        if model is None:
+            return "no-model"
+        if self.clock() < self._retry_at:
+            return "waiting"
+        windows, error = self.windows(self.pid)
+        if error:
+            return "no-permission" if error == "screen recording not allowed" else error
+        if not windows:
+            return "no window on screen"
+        outcomes = []
+        for window in windows:
+            image = self._capture(window)
+            if isinstance(image, str):
+                outcome = image
+            else:
+                self.view = self._views.setdefault(window, TerminalView())
+                outcome = self._check_window(image, model)
+            if outcome != self._outcomes.get(window) and outcome != "failed":  # a failure logs itself
+                events.log_line(f"code: window {window}: {_OUTCOME_NOTES.get(outcome, outcome)}")
+            self._outcomes[window] = outcome
+            outcomes.append(outcome)
+            if outcome == "waiting":  # the model failed: the rest wait too
+                break
+        return min(outcomes, key=lambda outcome: _PRIORITY.get(outcome, len(_PRIORITY)))
+
+    def _check_window(self, window, model: tuple[str, str, str]) -> str:
+        """One window's check (``self.view`` is its state)."""
+        view = self.view
+        if view.box is not None and view.size != window.size:
+            # Resized (or moved to a screen of another resolution): the panel keeps its height in
+            # pixels, so its place as fractions of the window changed. Find it again now.
+            events.log_line(f"code: the window changed size ({view.size} to {window.size}); finding the terminal again")
+            view.box, view.searched_at, view.window_thumb = None, None, None
+        if view.box is None:
+            return self._search(window, model)
+        part = crop(window, view.box)
+        thumb = thumbnail(part)
+        previous, view.last = view.last, thumb
+        if difference(thumb, previous) > CHANGE_LEVEL:
             return "changed"
-        if self._last is not None and changed_chars(code, self._last) <= JITTER_CHARS:
+        if difference(thumb, view.sent) <= CHANGE_LEVEL:
             return "same"
-        self._last = code
-        save_alert_state(file=self._file)
-        self._review_text(lines)
-        return "reviewed"
-
-    def remind_once(self) -> bool:
-        """Show the errors still left in the file on screen again; True when there were some.
-        Not while a review is out: its answer replaces them."""
-        if self.reviewing.is_set():
-            return False
-        errors = open_errors(self._file)
-        if not errors:
-            self._reminded = []
-            return False
-        if errors != self._reminded:
-            events.log_line(f"code: reminding of {len(errors)} error(s) at every check until fixed")
-            self._reminded = errors
-        self.reminder(errors, self.language)
-        return True
-
-    def _check_vision(self, lines: list[str], area: tuple, model: tuple[str, str, str]) -> str:
-        """One quick check with the vision review (see ``QUICK_CHECK_SECONDS``)."""
-        code = _normal(lines)
-        steady = self._seen is not None and changed_chars(code, self._seen) <= JITTER_CHARS
-        self._seen = code
-        edited = self._reviewed_code is not None and changed_chars(code, self._reviewed_code) > JITTER_CHARS
-        if edited and self._popup_up:
-            self._popup_up = False
-            events.log_line("code: the code changed; hiding the popup until the new review")
-            self.dismiss()
-        due = time.monotonic() - self._reviewed_at >= watch_settings()["interval_seconds"]
-        first = self._review_now
-        self._review_now = False
-        if not (first or due or (edited and steady)):
-            return "changed" if edited else "same"
-        if self.reviewing.is_set():
-            return "busy"
-        save_alert_state(file=self._file)
-        events.log_line(f"code: reviewing a fresh screenshot of {len(lines)} line(s) with {model[2]}")
-        self._reviewed_code, self._reviewed_at = code, time.monotonic()
-        self.reviewing.set()
-        self.thread_review = threading.Thread(
-            target=self._review_screenshot, args=(area, model, lines, code), daemon=True,
-        )
-        self.thread_review.start()
-        return "reviewed"
-
-    def _review_text(self, lines: list[str]) -> None:
-        """The agent reviews the recognised text and runs ``code-alert``."""
-        ensure_prompt()
-        events.log_line(f"code: reviewing {len(lines)} line(s) of recognised text with the agent")
-        self.fire(REVIEW_EVENT, review_argument(self.language, lines))
-
-    def _review_screenshot(self, area: tuple, model: tuple[str, str, str], lines: list[str], code: str = "") -> None:
-        """Crop the editor from a fresh capture, have the vision model read it, show what it
-        found now; the picture is deleted at once. A failed round is retried once and then
-        skipped: the next check takes a new screenshot (the recognised text is no substitute,
-        as it reads == as =)."""
-        import tempfile
-
+        picture = png(part)
+        started = self.clock()
         try:
-            with tempfile.TemporaryDirectory(prefix="desktop-events-code-") as folder:
-                image = Path(folder) / "editor.png"
-                error = self.capture(self.pid, image, area)
-                if error:
-                    raise RuntimeError(f"capture failed: {error}")
-                started = time.monotonic()
-                try:
-                    found = self.review(image, self.language, model)
-                except (ValueError, KeyError) as unreadable:
-                    events.log_line(f"code: unreadable answer ({unreadable}); asking once more")
-                    found = self.review(image, self.language, model)
-            events.log_line(f"code: {model[2]} answered in {time.monotonic() - started:.1f}s")
-            if code and self._seen is not None and changed_chars(self._seen, code) > JITTER_CHARS:
-                # Edited while the model was reading: this answer is about older code.
-                events.log_line("code: the code changed during the review; reviewing the new code instead")
-                self._reviewed_code = None
-                self._reviewed_at = 0.0
-                return
-            self.show(found, self.language)
-            self._popup_up = bool(found) or self._popup_up
-        except Exception as error:  # noqa: BLE001 - a failed round: the next check tries again
-            events.log_line(f"code: screenshot review failed ({error}); trying again at the next check")
-        finally:
-            self.reviewing.clear()
+            answer = self.ask(picture, model, whole=False)
+        except Exception as error:  # noqa: BLE001 - a failed call: try again later
+            return self._failed_call(error)
+        events.log_line(f"code: {model[2]} read the terminal in {self.clock() - started:.1f}s")
+        view.sent = thumb
+        if answer.terminal is None:
+            events.log_line("code: the terminal is no longer where it was; looking for it again")
+            view.box, view.window_thumb, view.searched_at = None, None, None
+            return "no-terminal"
+        return self._judge(answer.run, thumb, picture)
+
+    def _search(self, window, model: tuple[str, str, str]) -> str:
+        """Look for the terminal in the whole window: at once, then every interval while the
+        window changes."""
+        view = self.view
+        thumb = thumbnail(window)
+        if view.searched_at is not None:
+            # Again once an interval has passed and the window changed; an unchanged window too,
+            # less often, as the model may have missed a terminal that was there.
+            waited = self.clock() - view.searched_at
+            interval = watch_settings()["interval_seconds"]
+            changed = difference(thumb, view.window_thumb) > CHANGE_LEVEL
+            if waited < interval or (not changed and waited < UNCHANGED_SEARCH_INTERVALS * interval):
+                return "no-terminal"
+        try:
+            answer = self.ask(png(window), model, whole=True)
+            box = widen(answer.terminal) if answer.terminal is not None else None
+            if box is not None:
+                # The panel's own edge above the model's top, when one is found, is the top.
+                edge = panel_edge(window, box, answer.terminal[1])
+                if edge is not None:
+                    box = (box[0], edge, box[2], box[1] + box[3] - edge)
+            if box is not None:
+                # The place read from the whole window is rough: ask again about that part
+                # alone, seen larger. Its answer narrows the sides (a side bar or chat panel
+                # taken in); the top and bottom stay, as it may see only empty space there.
+                closer = self.ask(png(crop(window, box)), model, whole=False)
+                inner = within(box, closer.terminal)
+                if inner is not None:
+                    box = (inner[0], box[1], inner[2], box[3])
+                answer = Answer(box, closer.run if closer.terminal is not None else answer.run)
+        except Exception as error:  # noqa: BLE001 - a failed call: try again later
+            return self._failed_call(error)
+        view.searched_at, view.window_thumb = self.clock(), thumb
+        if answer.terminal is None:
+            events.log_line("code: looked for the terminal in the window; none found")
+            return "no-terminal"
+        view.box, view.size = answer.terminal, window.size
+        part = crop(window, view.box)
+        view.last = view.sent = thumbnail(part)
+        events.log_line("code: found the terminal at " + ", ".join(f"{value:.2f}" for value in view.box))
+        run = answer.run
+        # A failure on screen pops up, also the first time this terminal is seen (the user may have
+        # run the code just before switching the check on): the bee asks first, so one left over
+        # from before is a click away. One already shown (found again after a resize) stays shown.
+        if run is not None and run.failed and run.key != view.shown:
+            view.shown, view.shown_thumb = run.key, view.sent
+            self.show(run, self.language, png(part))
+            return "failed"
+        if view.shown is not None:
+            view.shown_thumb = view.sent
+        return "start"
+
+    def _failed_call(self, error: Exception) -> str:
+        events.log_line(f"code: the model call failed ({error}); trying again in "
+                        f"{watch_settings()['interval_seconds']}s")
+        self._retry_at = self.clock() + watch_settings()["interval_seconds"]
+        return "waiting"
+
+    def _judge(self, run: Run | None, thumb: tuple, picture: bytes = b"") -> str:
+        """Show a failure not shown yet, or a new run of the one shown; forget it once a run
+        ends well."""
+        view = self.view
+        if run is None or not run.failed:
+            if run is not None:
+                events.log_line(f"code: the latest run did not fail: {run.command}")
+            if view.shown is not None:
+                events.log_line("code: a run ended well; the failure shown before is cleared")
+            view.shown, view.shown_thumb = None, None
+            return "ok"
+        if run.key == view.shown and rows_changed(view.shown_thumb, thumb) < NEW_RUN_ROWS:
+            return "same-failure"
+        view.shown, view.shown_thumb = run.key, thumb
+        self.show(run, self.language, picture)
+        return "failed"
 
     def run(self) -> None:
         events.log_line("code: watch started")
-        save_alert_state(file="", errors_in=None)  # a new session: nothing reported yet
         asked = False
         previous = None
         while not self.stopped.is_set():
             outcome = self.check_once()
-            if outcome != previous and outcome != "reviewed":  # a review logs itself
+            # Windows log their own outcomes; the whole check's are logged here.
+            if outcome != previous and outcome not in _PRIORITY:
                 events.log_line(f"code: {_OUTCOME_NOTES.get(outcome, outcome)}")
             previous = outcome
-            # Only the text review reminds: the screenshot review shows the current errors itself,
-            # and a reminder would bring back errors already fixed.
-            if outcome in ("same", "changed") and self.model() is None:
-                self.remind_once()
             if outcome == "no-permission" and not asked:
                 asked = True
                 events.log_line("code: screen recording not allowed; asked for it")
                 if self.no_permission is not None:
                     self.no_permission(self.language)
-            # Until the first review, look again every few seconds for VS Code's window to load.
-            if self._review_now:
-                wait = STARTUP_POLL_SECONDS
-            elif self.model() is not None:
-                wait = QUICK_CHECK_SECONDS
-            else:
-                wait = watch_settings()["interval_seconds"]
-            if self.stopped.wait(wait):
+            if self.stopped.wait(QUICK_CHECK_SECONDS):
                 break
         events.log_line("code: watch stopped")

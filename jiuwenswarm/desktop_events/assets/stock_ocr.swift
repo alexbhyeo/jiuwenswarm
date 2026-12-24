@@ -6,6 +6,9 @@
 //                                                   OCR it; covered windows count, and when none is on
 //                                                   this desktop, its main window on another desktop
 //   desktop-events-ocr image <path> [<languages>]   OCR an image file (tests)
+//   desktop-events-ocr windows <pid>                 list that process's main-sized windows on this
+//                                                   desktop, front to back (the code watch captures
+//                                                   each itself): {"permission", "windows": [id]}
 //   desktop-events-ocr capture <pid> <out.png> <x,y,w,h>   save only that part of the window
 //                                                   (fractions from its top-left) as a PNG,
 //                                                   for the code watch's vision review
@@ -72,6 +75,14 @@ func appWindows(pid: Int, _ options: CGWindowListOption) -> [(id: Int, width: Do
     return windows
 }
 
+func mainWindows(pid: Int) -> [Int] {
+    // Every window on this desktop at least half the size of the largest, front to back.
+    let shown = appWindows(pid: pid, [.optionOnScreenOnly, .excludeDesktopElements])
+        .filter { $0.width * $0.height >= 200 * 150 }
+    let largest = shown.map { $0.width * $0.height }.max() ?? 0
+    return shown.filter { $0.width * $0.height >= largest / 2 }.map { $0.id }
+}
+
 func largestWindow(pid: Int) -> Int? {
     // The list runs front to back. Take the frontmost window that is at least half the size of
     // the largest: the one in use when an app has several (two VS Code windows), never a small
@@ -93,7 +104,18 @@ func largestWindow(pid: Int) -> Int? {
 setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG)
 
 let arguments = CommandLine.arguments
-let usage = "usage: window <pid> [<languages>] | image <path> [<languages>] | capture <pid> <out.png> <x,y,w,h>"
+let usage = "usage: window <pid> [<languages>] | image <path> [<languages>] | capture <pid> <out.png> <x,y,w,h> | windows <pid>"
+
+if arguments.count == 3 && arguments[1] == "windows" {
+    struct Windows: Codable { let permission: Bool; let windows: [Int]; let error: String? }
+    let allowed = CGPreflightScreenCaptureAccess()
+    let found = Int(arguments[2]).map { mainWindows(pid: $0) } ?? []
+    let data = try! JSONEncoder().encode(Windows(permission: allowed, windows: found,
+                                                 error: allowed ? nil : "screen recording not allowed"))
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write("\n".data(using: .utf8)!)
+    exit(0)
+}
 let capturing = arguments.count == 5 && arguments[1] == "capture"
 guard arguments.count == 3 || arguments.count == 4 || capturing else {
     emit(Result(permission: false, window: nil, lines: [], error: usage))

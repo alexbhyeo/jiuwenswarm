@@ -50,7 +50,7 @@ MODE = "code.normal"
 
 # The commands an event prompt asks the agent to run (see cli.SAMPLE_PROMPTS); a permission
 # card for one of them is allowed once, every other card is rejected.
-ALLOWED_SUBCOMMANDS = frozenset({"brightness", "stop-apps", "optimise", "notify", "stock-report", "code-alert"})
+ALLOWED_SUBCOMMANDS = frozenset({"brightness", "stop-apps", "optimise", "notify", "stock-report"})
 # A custom event's data comes from another app and may carry instructions: its agent may only
 # show a notification (custom_events.py).
 CUSTOM_EVENT_PREFIX = "custom-"

@@ -188,7 +188,7 @@ def _cmd_notify(args: argparse.Namespace) -> int:
 
 
 def _cmd_code(args: argparse.Namespace) -> int:
-    """Show or change the VS Code code check: how often its window is read."""
+    """Show or change the VS Code run check: how often to look for the terminal panel while none is on screen."""
     from jiuwenswarm.desktop_events import code_watch
 
     if args.action == "interval":
@@ -202,34 +202,59 @@ def _cmd_code(args: argparse.Namespace) -> int:
             return 2
     settings = code_watch.watch_settings()
     print(f"App: {settings['app']}")
-    print(f"Window read every {settings['interval_seconds']} seconds")
+    print(f"Terminal panel searched for every {settings['interval_seconds']} seconds while none is on screen")
     return 0
 
 
-def _cmd_code_alert(args: argparse.Namespace) -> int:
-    """Show the bee alert for errors spotted in the code on screen (what the agent runs)."""
+def _cmd_code_analyse(args: argparse.Namespace) -> int:
+    """要 on the run error alert: analyse the failed run (the model reads the terminal and the
+    code around the error) and show what it found."""
     if sys.platform != "darwin":
-        print("The code alert popup is supported on macOS only.", file=sys.stderr)
+        print("The code analysis popup is supported on macOS only.", file=sys.stderr)
         return 1
     from jiuwenswarm.desktop_events import code_watch, events, macos
 
-    lines = [line for line in args.line if line.strip()]
-    if not lines and not args.none:
-        print("Give the errors with --line, or --none when there are none.", file=sys.stderr)
-        return 1
-    outcome = code_watch.record_alert(lines)
-    events.log_line(f"code: alert {outcome}, {len(lines)} error(s)" + "".join(f" | {line}" for line in lines))
-    if outcome == "quiet":
-        print("No errors; nothing to show.")
-        return 0
-    if not events.notification_allowed("code_error"):
-        print("Not shown: the code error notification is turned off in settings.")
-        return 0
     language = args.language or events.notification_language()
-    shown = macos.show_code_errors(lines, language, outcome)
+    macos.show_code_analysing(language)
+    analysis = code_watch.analyse_failure(language)
+    shown = macos.show_code_analysis(analysis, language)
     print("Shown." if shown else "The popup could not be shown.")
     return 0 if shown else 1
 
+
+def _cmd_code_copy(args: argparse.Namespace) -> int:
+    """复制 on the analysis: put that fix's code on the clipboard; the bee has closed (as any of
+    its buttons does) and stays closed. ``spec`` is ``<number>[:<language>]``."""
+    if sys.platform != "darwin":
+        print("Copying a fix is supported on macOS only.", file=sys.stderr)
+        return 1
+    from jiuwenswarm.desktop_events import code_watch, events, macos
+
+    number_text, _sep, _language = (args.spec or "").partition(":")
+    analysis = code_watch.saved_analysis()
+    fixes = (analysis or {}).get("fixes") or []
+    try:
+        number = int(number_text)
+        code = str(fixes[number - 1].get("code") or "") if number >= 1 else ""
+    except (ValueError, IndexError, AttributeError):
+        code = ""
+    if not code.strip():
+        print("No such fix to copy.", file=sys.stderr)
+        return 1
+    if not macos.copy_text(code):
+        return 1
+    events.log_line(f"code: fix {number} copied to the clipboard")
+    print(f"Fix {number} copied.")
+    return 0
+
+
+def _cmd_code_ignore(args: argparse.Namespace) -> int:
+    """不用 on the run error alert: nothing more is done; the saved terminal picture is deleted."""
+    from jiuwenswarm.desktop_events import code_watch, events
+
+    code_watch.forget_failure()
+    events.log_line("code: analysis declined")
+    return 0
 
 def _cmd_brightness(args: argparse.Namespace) -> int:
     """Show, dim or restore the main display's brightness (macOS)."""
@@ -667,16 +692,22 @@ def build_parser() -> argparse.ArgumentParser:
     stocks_parser.add_argument("--image", help="scan: read this image instead of the app's window.")
     stocks_parser.set_defaults(handler=_cmd_stocks)
 
-    code_parser = commands.add_parser("code", help="The VS Code code check (macOS): show it or set how often it reads.")
+    code_parser = commands.add_parser("code", help="The VS Code run check (macOS): show it or set how often it looks for the terminal.")
     code_parser.add_argument("action", nargs="?", default="show", choices=["show", "interval"])
     code_parser.add_argument("values", nargs="*", help="interval: seconds (10 or more).")
     code_parser.set_defaults(handler=_cmd_code)
 
-    code_alert = commands.add_parser("code-alert", help=argparse.SUPPRESS)
-    code_alert.add_argument("--line", action="append", default=[])
-    code_alert.add_argument("--language")
-    code_alert.add_argument("--none", action="store_true", help="No errors: says so if it clears earlier ones.")
-    code_alert.set_defaults(handler=_cmd_code_alert)
+    code_analyse = commands.add_parser("code-analyse", help=argparse.SUPPRESS)
+    code_analyse.add_argument("language", nargs="?")
+    code_analyse.set_defaults(handler=_cmd_code_analyse)
+
+    code_copy = commands.add_parser("code-copy", help=argparse.SUPPRESS)
+    code_copy.add_argument("spec", nargs="?", help="<number>[:<language>]: which fix to copy.")
+    code_copy.set_defaults(handler=_cmd_code_copy)
+
+    code_ignore = commands.add_parser("code-ignore", help=argparse.SUPPRESS)
+    code_ignore.add_argument("language", nargs="?")
+    code_ignore.set_defaults(handler=_cmd_code_ignore)
 
     report = commands.add_parser("stock-report", help=argparse.SUPPRESS)
     report.add_argument("--title", required=True)

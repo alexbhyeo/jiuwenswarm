@@ -743,6 +743,7 @@ generated: true
 | [F_20261209_1122_plugin-package-api-v2](features/F_20261209_1122_plugin-package-api-v2.md) | F | Agent 插件接口 v2 | 待确认 | 无独立 D：— |
 | [F_20261221_1040_desktop-events-settings-page](features/F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
 | [F_20261222_1112_custom-desktop-events](features/F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
+| [F_20261223_1322_vscode-run-errors](features/F_20261223_1322_vscode-run-errors.md) | F | VS Code 代码检查改为终端运行出错提醒 | alexbhyeo | 无独立 D：用户在会话中直接指定行为（运行代码后出错才提醒，不再分析代码；读屏幕上的终端，不做 OCR，直接把截图交给模型），无独立 D；本记录承载方案与取舍。 |
 | [B_20261030_1250_org-snapshot-removes-mirrored-workers](bugfix/jiuwenswarm/channels/web/frontend/B_20261030_1250_org-snapshot-removes-mirrored-workers.md) | B | 组织 UI 快照投影整表覆盖导致镜像 workflow worker 从成员面板消失 | xiajing | 无独立 D：对既有"快照完整替换"契约（跨 Team 切换不串数据）的成员级例外修复，属 F_20261027_1026 特性线的验证期 bugfix，无独立设计文档。 |
 | [B_20261103_1112_raw-file-range-seek](bugfix/jiuwenswarm/channels/web/B_20261103_1112_raw-file-range-seek.md) | B | /file-api/raw-file 不支持 Range 请求导致 design 模式视频预览进度条不可快进 | openjiuwen_ai | 无独立 D：根因与修法均为标准 HTTP 单区间 Range 语义（对齐 gateway 既有 serve_file_chunks 实现），无独立设计。 |
 | [B_20261105_0941_app-stop-graceful-and-page-close](bugfix/jiuwenswarm/extensions/app_market/app-stop-graceful-and-page-close.md) | B | 应用市场停止强杀跳过应用清理与页面关闭无感知 | kdgmpw | 无独立 D：修复依据既有契约（app-builder SKILL.md 的"应用负责优雅退出和会话清理、市场只终止进程"与扩展 README 的运行描述），无独立 D；新增契约已固化为 specs/jiuwenswarm/extensions/app_market/S_02_app-market-stop-and-page-lifecycle.md。 |
@@ -1172,6 +1173,7 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
+| [F_20261223_1322_vscode-run-errors](features/F_20261223_1322_vscode-run-errors.md) | F | VS Code 代码检查改为终端运行出错提醒 | alexbhyeo | 无独立 D：用户在会话中直接指定行为（运行代码后出错才提醒，不再分析代码；读屏幕上的终端，不做 OCR，直接把截图交给模型），无独立 D；本记录承载方案与取舍。 |
 | [B_20261201_2100_turn-language-follows-query](bugfix/jiuwenswarm/enterprise/config/B_20261201_2100_turn-language-follows-query.md) | B | 会话语言跟随请求 query，界面语言只控制界面 | whds5279 | 无独立 D：无独立 D；修复既有「UI 语言 / 会话语言」双轨契约的分叉，沿用既有 preferred_language 请求 memo 契约与 UserTurn 信封契约，不新增设计方案。 |
 
 <a id="module-jiuwenswarm-common-schema"></a>
@@ -1206,6 +1208,7 @@ generated: true
 | [F_20261217_1702_ths-stock-watch](features/F_20261217_1702_ths-stock-watch.md) | F | 同花顺自选股盯盘（截图识别自选股、开盘概览、异动提醒） | alexbhyeo | D-20261217-1639-ths-stock-watch（非本仓或待定位） |
 | [F_20261221_1040_desktop-events-settings-page](features/F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
 | [F_20261222_1112_custom-desktop-events](features/F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
+| [F_20261223_1322_vscode-run-errors](features/F_20261223_1322_vscode-run-errors.md) | F | VS Code 代码检查改为终端运行出错提醒 | alexbhyeo | 无独立 D：用户在会话中直接指定行为（运行代码后出错才提醒，不再分析代码；读屏幕上的终端，不做 OCR，直接把截图交给模型），无独立 D；本记录承载方案与取舍。 |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 

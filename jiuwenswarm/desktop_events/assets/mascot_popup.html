@@ -126,6 +126,23 @@
   /* A list of equal entries (one stock each): same font, set apart by a gap and a divider. */
   .body .item { font-size: 14px; font-weight: 400; }
   .body .item + .item { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
+  /* Code to copy (the run error analysis): kept as written, selectable, scrolling sideways. */
+  .body .code {
+    margin: 4px 0 0;
+    padding: 6px 10px;
+    font: 12px/1.5 Menlo, Monaco, monospace;
+    white-space: pre;
+    overflow-x: auto;
+    background: rgba(0, 0, 0, 0.05);
+    border-radius: 8px;
+    -webkit-user-select: text;
+    user-select: text;
+    cursor: text;
+  }
+  /* A button that belongs to the code block above it (copy this fix), inside the card. */
+  .body .inline-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
+  /* The next fix after a code block: the same gap and divider as between two items. */
+  .body .code + .item, .body .inline-actions + .item { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(0, 0, 0, 0.08); }
 
   .body::-webkit-scrollbar { width: 6px; }
   .body::-webkit-scrollbar-thumb { background: rgba(31, 31, 36, 0.25); border-radius: 3px; }
@@ -226,8 +243,9 @@
     setTimeout(() => { document.title = 'done'; }, 950);
   }
 
-  const buttons = document.querySelectorAll('#actions .action');
-  if (!buttons.length) {
+  // Buttons in the row at the foot, and any placed in the body beside what they act on.
+  const buttons = document.querySelectorAll('.action');
+  if (!document.querySelectorAll('#actions .action').length) {
     document.getElementById('actions').remove();
   }
   const choices = document.querySelectorAll('.choice input');

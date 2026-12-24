@@ -667,6 +667,12 @@ class Listener:
             return
         language = events.notification_language()
         self._track(lambda: self.tracker.code_app(self._code_pid is not None, language))
+        # Switched on in settings while VS Code was already open: its opening went by with the
+        # check off, so start the watch now.
+        if (self._code_pid is not None and self._code_watcher is None
+                and preferences.event_enabled(code_watch.OPENED_EVENT)):
+            events.log_line("listener: the code check was switched on while VS Code is open; starting it")
+            self._start_code_watch()
 
     def _start_code_watch(self) -> None:
         self._stop_code_watch()
@@ -695,6 +701,12 @@ class Listener:
             return
         language = events.notification_language()
         self._track(lambda: self.tracker.watched_app(self._watched_pid is not None, language))
+        # Switched on in settings while the app was already open: start the watch now (it
+        # still waits for the login before stock-app-opened).
+        if (self._watched_pid is not None and self._stock_watcher is None
+                and preferences.event_enabled(stocks.OPENED_EVENT)):
+            events.log_line("listener: the stock watch was switched on while the app is open; starting it")
+            self._start_stock_watch()
 
     def _start_stock_watch(self) -> None:
         self._stop_stock_watch()
@@ -807,6 +819,9 @@ FORM_NOTE_HEIGHT = 24
 BODY_ROW_HEIGHT = 22
 BODY_ROWS_FITTING = 4
 ITEM_GAP_HEIGHT = 17  # the gap and divider between two items (mascot_popup.html .item + .item)
+CODE_LINE_HEIGHT = 18  # a line of a code block (12 px at 1.5)
+CODE_BLOCK_PADDING = 16  # a code block's padding and margin
+INLINE_BUTTON_HEIGHT = 40  # a button under a code block, with its margin
 # Characters of a 14 px row in the card (CJK counts double): how long rows wrap.
 BODY_ROW_WIDTH = 44
 # The title: characters per line at 19 px beside the icon and the close button (CJK counts
@@ -843,7 +858,7 @@ def mascot_page(
     title: str, body: str, action_label: str = "", seconds: int = MASCOT_POPUP_SECONDS,
     *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
     note: str = "", submit: tuple[str, str] | None = None, wrap: bool = False, items: bool = False,
-    spaced: bool = False,
+    spaced: bool = False, code: Sequence[tuple[str, str, int | None]] = (),
 ) -> str:
     """The mascot popup page: ``assets/mascot_popup.html`` with the escaped ``title``, one
     line of ``body`` per row (the first one emphasized), the buttons (``action_label`` first,
@@ -866,6 +881,17 @@ def mascot_page(
         rows = [f'<div class="lead">{html.escape(lines[0])}</div>']
         row_class += " spaced" if spaced else ""
         rows += [f'<div class="{row_class}">{html.escape(line)}</div>' for line in lines[1:]]
+    buttons = _buttons(action_label, "", actions)
+    inline = {index for _caption, _text, index in code if index is not None}
+    for caption, text, index in code:
+        # A captioned block of code, kept as written (the run error analysis's fixes), with the
+        # button that acts on it (``index`` into the buttons) right under it, inside the card.
+        rows.append(f'<div class="row wrap item">{html.escape(caption)}</div>')
+        rows.append(f'<pre class="code">{html.escape(text)}</pre>')
+        if index is not None and 0 <= index < len(buttons):
+            label, target = buttons[index]
+            rows.append(f'<div class="inline-actions"><button class="action{" agent" if _is_agent_target(target) else ""}"'
+                        f' data-index="{index}">{html.escape(label)}</button></div>')
     if choices:
         rows.append('<div class="choices">' + "".join(
             f'<label class="choice"><input type="checkbox" value="{html.escape(value)}">'
@@ -874,11 +900,10 @@ def mascot_page(
         ) + "</div>")
     if note:
         rows.append(f'<div class="note">{html.escape(note)}</div>')
-    buttons = _buttons(action_label, "", actions)
     button_html = [
         f'<button class="action{" agent" if _is_agent_target(target) else ""}" data-index="{index}">'
         f"{html.escape(label)}</button>"
-        for index, (label, target) in enumerate(buttons)
+        for index, (label, target) in enumerate(buttons) if index not in inline
     ]
     if submit is not None:
         button_html.append(
@@ -929,7 +954,7 @@ def show_mascot_notification(
     title: str, body: str, action_label: str = "", action_target: str = "",
     *, actions: Sequence[tuple[str, str]] = (), choices: Sequence[tuple[str, str, str]] = (),
     note: str = "", submit: tuple[str, str] | None = None, seconds: int = MASCOT_POPUP_SECONDS,
-    wrap: bool = False, items: bool = False, spaced: bool = False,
+    wrap: bool = False, items: bool = False, spaced: bool = False, code: Sequence[tuple[str, str, int | None]] = (),
 ) -> bool:
     """The bee mascot flies in from the bottom-right corner and pops up a card with ``title``
     and ``body``; True once it is on screen, best-effort.
@@ -952,7 +977,7 @@ def show_mascot_notification(
         buttons = _buttons(action_label, action_target, actions)
         page = mascot_page(
             title, body, seconds=seconds, actions=buttons, choices=choices, note=note, submit=submit, wrap=wrap,
-            items=items, spaced=spaced,
+            items=items, spaced=spaced, code=code,
         )
         targets = [target for _label, target in buttons] + ([submit[1]] if submit else [])
         with tempfile.NamedTemporaryFile(
@@ -967,6 +992,10 @@ def show_mascot_notification(
         extra += TITLE_ROW_HEIGHT * (_title_rows(title) - 1)
         if items or spaced:
             extra += ITEM_GAP_HEIGHT * max(0, len(body.splitlines()) - 1)
+        for caption, text, index in code:
+            extra += ITEM_GAP_HEIGHT + BODY_ROW_HEIGHT * _body_rows(caption, True)
+            extra += CODE_BLOCK_PADDING + CODE_LINE_HEIGHT * len(text.splitlines() or [""])
+            extra += INLINE_BUTTON_HEIGHT if index is not None else 0
         height = min(MASCOT_MAX_HEIGHT, height + extra)
         process = subprocess.Popen(
             [
@@ -1240,28 +1269,82 @@ def show_code_permission(language: str) -> bool:
     )
 
 
-def show_code_errors(lines: Sequence[str], language: str, outcome: str = "first") -> bool:
-    """The bee alert for errors the agent spotted in the code on screen (``code-alert``).
-
-    ``outcome`` (``code_watch.record_alert``): ``first`` leads with the user's text,
-    ``remaining`` with "still to fix" after an earlier alert, and ``fixed`` (no ``lines``)
-    says the errors shown before are all fixed."""
-    if not events.notification_allowed("code_error") or (not lines and outcome != "fixed"):
+def show_run_failed(command: str, error: str, where: str, language: str) -> bool:
+    """The bee alert for a command that failed in VS Code's terminal (``code_watch``): the
+    user's lead text, the command, the error as shown and where, then whether they want help
+    analysing it; 要 runs ``code-analyse``, 不用 runs ``code-ignore``."""
+    if not events.notification_allowed("code_error"):
         return False
-    if outcome == "fixed":
-        return show_mascot_notification(
-            t("desktop_events.code.fixed_title", language=language),
-            t("desktop_events.code.fixed_body", language=language),
-        )
-    lead = (t("desktop_events.code.remaining_lead", language=language) if outcome == "remaining"
-            else preferences.message("code_error", "body", language))
+    lines = [t("desktop_events.code.command", language=language, command=command)]
+    if error:
+        lines.append(t("desktop_events.code.error", language=language, error=error))
+    if where:
+        lines.append(t("desktop_events.code.where", language=language, where=where))
     return show_mascot_notification(
-        preferences.message("code_error", "title", language), "\n".join([lead, *lines]),
+        preferences.message("code_error", "title", language),
+        "\n".join([preferences.message("code_error", "body", language), *lines,
+                   t("desktop_events.code.ask", language=language)]),
+        actions=[
+            (t("desktop_events.code.analyse_yes", language=language), f"run:{ANALYSE_CODE_COMMAND}:{language}"),
+            (t("desktop_events.code.analyse_no", language=language), f"run:{IGNORE_CODE_COMMAND}:{language}"),
+        ],
         seconds=CODE_ALERT_SECONDS, wrap=True, spaced=True,
     )
 
 
-CODE_ALERT_SECONDS = 20  # no longer than the code watch's default refresh
+def show_code_analysing(language: str) -> bool:
+    """Shown at once when 要 is clicked, while the model reads the error."""
+    return show_mascot_notification(
+        t("desktop_events.code.analysing_title", language=language),
+        t("desktop_events.code.analysing_body", language=language),
+    )
+
+
+def show_code_analysis(analysis: dict | None, language: str) -> bool:
+    """The bee with what the analysis found: the cause, then each fix (what to change, and its
+    code shown as written, selectable), with a 复制 button per fix that has code (``code-copy``
+    puts it on the clipboard; the bee closes); or that it found nothing."""
+    title = t("desktop_events.code.analysis_title", language=language)
+    if not analysis:
+        return show_mascot_notification(title, t("desktop_events.code.analysis_failed", language=language))
+    body = []
+    if analysis.get("cause"):
+        body.append(t("desktop_events.code.cause", language=language, text=analysis["cause"]))
+    fixes = [fix for fix in analysis.get("fixes") or [] if isinstance(fix, dict)]
+    # Each fix with code gets its copy button right under the code, inside the card.
+    actions: list[tuple[str, str]] = []
+    code: list[tuple[str, str, int | None]] = []
+    for number, fix in enumerate(fixes, 1):
+        text = str(fix.get("code") or "")
+        index = None
+        if text.strip():
+            index = len(actions)
+            actions.append((t("desktop_events.code.copy", language=language, number=number),
+                            f"run:{COPY_CODE_COMMAND}:{number}:{language}"))
+        code.append((t("desktop_events.code.fix_caption", language=language, number=number,
+                       text=fix.get("change") or ""), text, index))
+    return show_mascot_notification(
+        title, "\n".join(body), actions=actions, code=code,
+        seconds=CODE_ANALYSIS_SECONDS, wrap=True, items=True,
+    )
+
+
+def copy_text(text: str) -> bool:
+    """Put ``text`` on the clipboard; True when it worked."""
+    try:
+        subprocess.run(["pbcopy"], input=text.encode("utf-8"), check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
+        events.log_line(f"code: could not copy to the clipboard: {error}")
+        return False
+    return True
+
+
+# Long enough to read the error and answer; the analysis stays up a little longer.
+CODE_ALERT_SECONDS = 60
+CODE_ANALYSIS_SECONDS = 120
+ANALYSE_CODE_COMMAND = "code-analyse"
+IGNORE_CODE_COMMAND = "code-ignore"
+COPY_CODE_COMMAND = "code-copy"
 
 
 def restart_listener() -> bool:

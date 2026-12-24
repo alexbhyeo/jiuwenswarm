@@ -49,6 +49,7 @@ generated: true
 | [jiuwenswarm/common](#module-jiuwenswarm-common) |
 | [jiuwenswarm/common/config_panel](#module-jiuwenswarm-common-config_panel) |
 | [jiuwenswarm/common/e2a](#module-jiuwenswarm-common-e2a) |
+| [jiuwenswarm/common/i18n](#module-jiuwenswarm-common-i18n) |
 | [jiuwenswarm/common/schema](#module-jiuwenswarm-common-schema) |
 | [jiuwenswarm/desktop_events](#module-jiuwenswarm-desktop_events) |
 | [jiuwenswarm/enterprise](#module-jiuwenswarm-enterprise) |
@@ -377,6 +378,7 @@ generated: true
 | [F_20261209_1122_plugin-package-api-v2](F_20261209_1122_plugin-package-api-v2.md) | F | Agent 插件接口 v2 | 待确认 | 无独立 D：— |
 | [F_20261221_1040_desktop-events-settings-page](F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
 | [F_20261222_1112_custom-desktop-events](F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](../designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
+| [F_20261223_1322_vscode-run-errors](F_20261223_1322_vscode-run-errors.md) | F | VS Code 代码检查改为终端运行出错提醒 | alexbhyeo | 无独立 D：用户在会话中直接指定行为（运行代码后出错才提醒，不再分析代码；读屏幕上的终端，不做 OCR，直接把截图交给模型），无独立 D；本记录承载方案与取舍。 |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-applicationPlugins"></a>
 
@@ -451,6 +453,14 @@ generated: true
 |---|---|---|---|---|
 | [F_20261116_2021_local-req-method](F_20261116_2021_local-req-method.md) | F | ReqMethod 本地维护与 E2A 字符串边界 | mingo007 | 无独立 D：按用户明确要求迁移现有枚举并独立提交 PR，保持线协议兼容，未单独建立设计文档。 |
 
+<a id="module-jiuwenswarm-common-i18n"></a>
+
+## jiuwenswarm/common/i18n
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261223_1322_vscode-run-errors](F_20261223_1322_vscode-run-errors.md) | F | VS Code 代码检查改为终端运行出错提醒 | alexbhyeo | 无独立 D：用户在会话中直接指定行为（运行代码后出错才提醒，不再分析代码；读屏幕上的终端，不做 OCR，直接把截图交给模型），无独立 D；本记录承载方案与取舍。 |
+
 <a id="module-jiuwenswarm-common-schema"></a>
 
 ## jiuwenswarm/common/schema
@@ -472,6 +482,7 @@ generated: true
 | [F_20261217_1702_ths-stock-watch](F_20261217_1702_ths-stock-watch.md) | F | 同花顺自选股盯盘（截图识别自选股、开盘概览、异动提醒） | alexbhyeo | D-20261217-1639-ths-stock-watch（非本仓或待定位） |
 | [F_20261221_1040_desktop-events-settings-page](F_20261221_1040_desktop-events-settings-page.md) | F | 系统监控设置页：开关桌面事件与通知，自定义通知文字 | alexbhyeo | 无独立 D：用户直接提出的需求，放置位置与多语言方式由用户在实施前选定，无独立设计文档。 |
 | [F_20261222_1112_custom-desktop-events](F_20261222_1112_custom-desktop-events.md) | F | 自定义桌面事件与动作实施记录 | alexbhyeo | [D-20261222-1017-custom-desktop-events](../designs/proposals/D-20261222-1017-custom-desktop-events/design.md) |
+| [F_20261223_1322_vscode-run-errors](F_20261223_1322_vscode-run-errors.md) | F | VS Code 代码检查改为终端运行出错提醒 | alexbhyeo | 无独立 D：用户在会话中直接指定行为（运行代码后出错才提醒，不再分析代码；读屏幕上的终端，不做 OCR，直接把截图交给模型），无独立 D；本记录承载方案与取舍。 |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 

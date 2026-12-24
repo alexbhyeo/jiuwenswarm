@@ -58,7 +58,7 @@ EVENT_TOGGLES: tuple[EventToggle, ...] = (
     # Raised by that watch when a stock's change today reaches a new multiple of the threshold.
     EventToggle("stock-price-up", ("stock-price-up",), True, frozenset({"darwin"}), "stock-watch"),
     EventToggle("stock-price-down", ("stock-price-down",), True, frozenset({"darwin"}), "stock-watch"),
-    # VS Code: while it is open its window is read and the code reviewed (code_watch.py).
+    # VS Code: while it is open its terminal is watched for failed runs (code_watch.py).
     EventToggle("code-watch", ("code-app-opened", "code-app-closed"), True, frozenset({"darwin"})),
     EventToggle("battery-low", ("battery-low",), False),
     EventToggle("network-changed", ("network-changed",), False),

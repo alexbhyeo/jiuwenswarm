@@ -40,6 +40,7 @@ class WindowText:
     permission: bool = False
     error: str | None = None
     boxes: list[tuple[str, float, float, float]] = field(default_factory=list)
+    window: int | None = None  # the window read (its macOS window number)
 
 
 def helper_path() -> Path:
@@ -93,6 +94,7 @@ def _run(*arguments: str) -> WindowText:
         error=data.get("error"),
         boxes=[(str(line["text"]), float(line.get("x", 0)), float(line.get("y", 0)) + float(line.get("h", 0)) / 2,
                 float(line.get("w", 0))) for line in found],
+        window=data.get("window") if isinstance(data.get("window"), int) else None,
     )
 
 
@@ -104,11 +106,45 @@ def read_window(pid: int, languages: str | None = None) -> WindowText:
     return _run("window", str(pid), *([languages] if languages else []))
 
 
-def capture_window(pid: int, out: Path, crop: tuple[float, float, float, float]) -> str | None:
+def capture_window(pid: int, out: Path, crop: tuple[float, float, float, float]) -> tuple[int | None, str | None]:
     """Save the ``crop`` ``(x, y, width, height)``, fractions from the top-left, of process
-    ``pid``'s largest window as a PNG at ``out``; None when saved, else why not."""
+    ``pid``'s front main-sized window as a PNG at ``out``. Returns ``(window, error)``: the
+    window's number, and None when saved, else why not."""
     result = _run("capture", str(pid), str(out), ",".join(f"{value:.5f}" for value in crop))
-    return result.error if result.error or not out.is_file() else None
+    error = result.error if result.error or not out.is_file() else None
+    return result.window, error
+
+
+def list_windows(pid: int) -> tuple[list[int], str | None]:
+    """Process ``pid``'s main-sized windows on this desktop, front to back (their macOS window
+    numbers), and why there are none when that is an error."""
+    command = _command()
+    if command is None:
+        return [], "no Swift toolchain (install the Xcode command line tools)"
+    try:
+        result = subprocess.run(
+            [*command, "windows", str(pid)], capture_output=True, text=True, timeout=RUN_SECONDS, check=False,
+        )
+        data = json.loads(result.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as error:
+        return [], f"OCR helper failed: {error}"
+    windows = [number for number in data.get("windows") or [] if isinstance(number, int)]
+    return windows, data.get("error")
+
+
+def capture_window_number(window: int, out: Path) -> str | None:
+    """Save window ``window`` (a macOS window number) as a PNG at ``out``, as it looks even
+    behind other windows; None when saved, else why not."""
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/screencapture", "-x", "-o", "-l", str(window), str(out)],
+            capture_output=True, text=True, timeout=RUN_SECONDS, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return f"screencapture failed: {error}"
+    if result.returncode != 0 or not out.is_file():
+        return f"screencapture failed: {(result.stderr or '').strip()[:200] or result.returncode}"
+    return None
 
 
 def read_image(path: Path) -> WindowText:

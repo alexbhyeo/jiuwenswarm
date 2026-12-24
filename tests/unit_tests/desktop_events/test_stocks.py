@@ -680,6 +680,30 @@ def test_the_listener_fires_opened_only_after_the_login(monkeypatch, tmp_path) -
     assert ("stock-app-closed", "zh") in spawned and ("closed popup", "zh") in spawned
 
 
+def test_switching_the_watch_on_while_the_app_is_open_starts_it(monkeypatch, data_root: Path) -> None:
+    import threading
+
+    from jiuwenswarm.desktop_events import preferences
+    from jiuwenswarm.desktop_events.tracker import EventTracker
+
+    monkeypatch.setattr(events, "notification_language", lambda: "zh")
+    monkeypatch.setattr(stocks, "app_executable", lambda app: "THS")
+    monkeypatch.setattr(stocks, "app_pid", lambda app, executable: 4242)
+    listener, spawned, started = _bare_listener(monkeypatch)
+    listener.tracker, listener._lock, listener._app_executables = EventTracker(), threading.Lock(), {}
+    # Off when the listener saw the app open: no watch.
+    preferences.apply({"events": {"stock-watch": False}})
+    listener._check_watched_app()
+    assert started == []
+    listener._check_watched_app()
+    assert started == []
+    # Switched on: the next check starts it, once.
+    preferences.apply({"events": {"stock-watch": True}})
+    listener._check_watched_app()
+    listener._check_watched_app()
+    assert len(started) == 1 and spawned == []  # stock-app-opened still waits for the login
+
+
 def test_quitting_before_the_login_fires_no_event_and_no_popup(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(events, "get_logs_dir", lambda: tmp_path / "logs")
     listener, spawned, started = _bare_listener(monkeypatch)
