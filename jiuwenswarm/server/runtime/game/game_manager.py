@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from jiuwenswarm.server.runtime.game.game_item_decompose import (
+    MAX_FACE_LIMIT,
+    MIN_FACE_LIMIT,
     GameItemDecompose,
     GameItemDecomposeError,
 )
@@ -67,6 +69,28 @@ class GameRpcError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+def _parse_face_limit(value: Any) -> int | None:
+    """Read the optional 2D-to-3D ``face_limit``; empty means adaptive.
+
+    Raises:
+        GameRpcError: The value is not a whole number within Tripo3D's range.
+    """
+    if value in (None, "", 0):
+        return None
+    try:
+        face_limit = int(value)
+    except (TypeError, ValueError) as exc:
+        raise GameRpcError("INVALID_PARAMS", f"face_limit 必须是整数: {value!r}") from exc
+    if isinstance(value, float) and value != face_limit:
+        raise GameRpcError("INVALID_PARAMS", f"face_limit 必须是整数: {value!r}")
+    if not MIN_FACE_LIMIT <= face_limit <= MAX_FACE_LIMIT:
+        raise GameRpcError(
+            "INVALID_PARAMS",
+            f"face_limit 需在 {MIN_FACE_LIMIT} 到 {MAX_FACE_LIMIT} 之间: {face_limit}",
+        )
+    return face_limit
 
 
 class GameManager:
@@ -410,17 +434,22 @@ class GameManager:
                 "INVALID_PARAMS", "2D 转 3D 需要先选中一个已就绪的「角色」或「世界」类目图片素材"
             )
 
+        face_limit = _parse_face_limit(params.get("face_limit"))
+
         try:
-            task_id = await self._decompose.submit_to_model(source.file_path)
+            task_id = await self._decompose.submit_to_model(source.file_path, face_limit=face_limit)
         except GameItemDecomposeError as exc:
             raise GameRpcError(exc.code, str(exc)) from exc
 
+        placeholder_params: dict[str, Any] = {"source": "to_model", "job_id": task_id}
+        if face_limit is not None:
+            placeholder_params["face_limit"] = face_limit
         placeholder = GameAsset(
             asset_id=f"gasset_{secrets.token_hex(4)}",
             type="model",
             name=f"2D转3D 中…（来自 {source.name}）",
             status="pending",
-            params={"source": "to_model", "job_id": task_id},
+            params=placeholder_params,
             source_asset_id=source_asset_id,
         )
         project = self._store.append_asset(project.project_id, placeholder)
@@ -450,18 +479,22 @@ class GameManager:
         )
         source_asset_id = source.source_asset_id if source else None
         source_name = source.name.removeprefix("2D转3D 中…（来自 ").removesuffix("）") if source else ""
+        face_limit = (source.params or {}).get("face_limit") if source else None
         project = self._store.delete_asset(project.project_id, placeholder_asset_id)
 
         if status.status == "failed":
             return {"project": project.to_dict(), "status": "failed", "error": status.error}
 
+        result_params: dict[str, Any] = {"source": "to_model"}
+        if face_limit is not None:
+            result_params["face_limit"] = face_limit
         asset = GameAsset(
             asset_id=f"gasset_{secrets.token_hex(4)}",
             type="model",
             name=f"{source_name} · 2D转3D" if source_name else "2D转3D 模型",
             file_path=status.model_file_path,
             status="ready",
-            params={"source": "to_model"},
+            params=result_params,
             source_asset_id=source_asset_id,
         )
         project = self._store.append_asset(project.project_id, asset)
@@ -890,10 +923,14 @@ class GameManager:
         if status.status == "failed":
             return {"project": project.to_dict(), "status": "failed", "error": status.error}
 
+        # Name the clip ("· 动画 walk") so several animations of one rigged
+        # model can be told apart in the asset list and by the lab assistant.
+        clip = animation.removeprefix("preset:")
+        label = f"动画 {clip}" if clip else "动画"
         asset = GameAsset(
             asset_id=f"gasset_{secrets.token_hex(4)}",
             type="model",
-            name=f"{source_name} · 动画" if source_name else "动画模型",
+            name=f"{source_name} · {label}" if source_name else (f"动画模型 {clip}" if clip else "动画模型"),
             file_path=status.model_file_path,
             status="ready",
             params={
@@ -926,7 +963,7 @@ class GameManager:
         """实验室助手：一条用户消息 + 处理卡片工具循环。
 
         与导演模式 ``director.edit_chat.send`` 同构（无状态直连模型 + tools/
-        tool_calls 循环），区别只在工具集：这里只暴露游戏模式的四张处理卡片，
+        tool_calls 循环），区别只在工具集：这里只暴露游戏模式的七张处理卡片，
         生成类能力（角色/世界/视频）不在实验室助手的权限内。
         """
         project = self._require_project(str(params.get("project_id") or "").strip())

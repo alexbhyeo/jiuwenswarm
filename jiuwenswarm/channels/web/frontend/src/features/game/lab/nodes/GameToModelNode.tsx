@@ -1,7 +1,7 @@
 import { Handle, Position, useNodeConnections, useNodesData, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useGameLabActions } from '../GameLabActionsContext';
-import type { GameImageNodeData, GameToModelNodeData } from '../labTypes';
+import { GAME_READY_FACE_LIMIT, type GameImageNodeData, type GameToModelNodeData } from '../labTypes';
 
 const trashIcon = (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -48,6 +48,18 @@ export function GameToModelNode({ id, data }: NodeProps & { data: GameToModelNod
             ? t('gameWorkshop.lab.toModel.sourceConnected', { name: connectedImage.name })
             : t('gameWorkshop.lab.toModel.sourceMissing')}
         </div>
+        <select
+          className="game-lab-node-granularity"
+          value={data.faceLimit ? String(data.faceLimit) : ''}
+          disabled={busy}
+          onChange={(e) =>
+            actions.patchToModelNode(id, { faceLimit: e.target.value ? Number(e.target.value) : undefined })
+          }
+          data-testid="game-workshop-lab-to-model-node-face-limit"
+        >
+          <option value="">{t('gameWorkshop.lab.toModel.faceAuto')}</option>
+          <option value={String(GAME_READY_FACE_LIMIT)}>{t('gameWorkshop.lab.toModel.faceGameReady')}</option>
+        </select>
         <button
           type="button"
           className="game-lab-node-decompose-button"

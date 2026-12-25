@@ -10002,6 +10002,8 @@
         "title": "2D to 3D",
         "sourceConnected": "Source: {{name}}",
         "sourceMissing": "Connect a \"Character\" or \"World\" image from the left",
+        "faceAuto": "Faces: automatic (most detail)",
+        "faceGameReady": "Faces: game-ready (50,000, faster to rig)",
         "action": "Convert",
         "statusRunning": "Converting…",
         "statusSuccess": "3D model generated — see \"3D models\" in the Create panel",

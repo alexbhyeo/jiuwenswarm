@@ -497,9 +497,10 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
       const sourceNode = connection ? nodes.find((n) => n.id === connection.source) : null;
       const assetId = (sourceNode?.data as { assetId?: string } | undefined)?.assetId;
       if (!assetId) return;
+      const faceLimit = (node.data as GameToModelNodeData).faceLimit;
       patchToModelNode(nodeId, { status: 'submitting', error: undefined });
       void gameApi
-        .toModel(projectIdRef.current, assetId)
+        .toModel(projectIdRef.current, assetId, faceLimit)
         .then((result) => {
           onProjectUpdate(result.project);
           patchToModelNode(nodeId, {

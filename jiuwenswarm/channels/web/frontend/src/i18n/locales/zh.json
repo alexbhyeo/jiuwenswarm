@@ -10001,6 +10001,8 @@
         "title": "2D 转 3D",
         "sourceConnected": "源图：{{name}}",
         "sourceMissing": "请从左侧连一张「角色」或「世界」图片",
+        "faceAuto": "面数：自动（细节最多）",
+        "faceGameReady": "面数：适合游戏（5 万面，绑定更快）",
         "action": "转换",
         "statusRunning": "转换中…",
         "statusSuccess": "已生成 3D 模型，可在创作面板「3D 模型」里查看",

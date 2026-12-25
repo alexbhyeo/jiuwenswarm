@@ -66,6 +66,16 @@ _POLL_INTERVAL_SECONDS = 5
 # 成用户可选参数——多一个下拉就多一种"选了不存在的版本号"的失败模式，
 # 而这个功能目前没有谁会需要切版本。
 _TO_MODEL_VERSION = "v3.1-20260211"
+# An uncapped image-to-model result is often over a million triangles (one
+# chibi character came back at 1,463,738 triangles and 47 MB), far too heavy
+# for a real-time game and slow to rig (8 minutes for that one). Tripo3D's rig
+# docs also list a 100,000-face limit, though that model was still rigged. The
+# 2D-to-3D card offers this cap as its "game-ready" choice; the docs advise
+# against going below 20,000 faces for v3.x models, and the v3.1 triangle cap
+# is 1,500,000.
+GAME_READY_FACE_LIMIT = 50_000
+MIN_FACE_LIMIT = 20_000
+MAX_FACE_LIMIT = 1_500_000
 
 
 class GameItemDecomposeError(Exception):
@@ -183,8 +193,14 @@ class GameItemDecompose:
             )
         return DecomposeStatus(status="success", parts=parts)
 
-    async def submit_to_model(self, image_path: str) -> str:
-        """上传源图并提交 2D 转 3D（单体模型）任务，返回 Tripo3D 的 task_id。"""
+    async def submit_to_model(self, image_path: str, *, face_limit: int | None = None) -> str:
+        """上传源图并提交 2D 转 3D（单体模型）任务，返回 Tripo3D 的 task_id。
+
+        Args:
+            image_path: Local path of the source image.
+            face_limit: Optional triangle cap passed to Tripo3D as ``face_limit``;
+                ``None`` keeps Tripo3D's adaptive face count.
+        """
         if not tripo_configured():
             raise GameItemDecomposeError(
                 "NOT_CONFIGURED", "Tripo3D 2D 转 3D 未配置，请先在设置中配置「3D 分解」。"
@@ -196,7 +212,7 @@ class GameItemDecompose:
         try:
             async with httpx.AsyncClient(timeout=60, verify=get_requests_verify()) as client:
                 file_token = await self._upload_image(client, path)
-                task_id = await self._submit_image_to_model(client, file_token)
+                task_id = await self._submit_image_to_model(client, file_token, face_limit)
         except _TRANSIENT_HTTP_ERRORS as exc:
             raise GameItemDecomposeError("UNREACHABLE", f"连接 Tripo3D 失败: {exc!r}") from exc
         except httpx.HTTPError as exc:
@@ -253,10 +269,17 @@ class GameItemDecompose:
         dest.write_bytes(model_bytes)
         return ToModelStatus(status="success", model_file_path=str(dest))
 
-    async def _submit_image_to_model(self, client: httpx.AsyncClient, file_token: str) -> str:
+    async def _submit_image_to_model(
+        self,
+        client: httpx.AsyncClient,
+        file_token: str,
+        face_limit: int | None = None,
+    ) -> str:
         # 与 smartsegment 一致：input 是裸字符串（file_token），不是对象
         # 包装；这次直接照文档实现，文档对这个端点的请求体给得很明确。
         body: dict[str, Any] = {"input": file_token, "model": _TO_MODEL_VERSION}
+        if face_limit is not None:
+            body["face_limit"] = face_limit
         resp = await client.post(f"{_api_base()}/generation/image-to-model", headers=_headers(), json=body)
         payload = resp.json() if resp.content else {}
         if resp.status_code not in (200, 201, 202) or _error_detail(payload):

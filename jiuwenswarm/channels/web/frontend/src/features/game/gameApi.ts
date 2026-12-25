@@ -319,10 +319,18 @@ export const gameApi = {
     ),
   /** 提交一次 2D 转 3D（源素材须是已就绪的「角色」或「世界」图片）；产出
    *  一个单体模型，不分部件，真正的产物由 checkToModelStatus 轮询拿回来。 */
-  toModel: async (projectId: string, sourceAssetId: string): Promise<GameToModelSubmitResult> =>
+  toModel: async (
+    projectId: string,
+    sourceAssetId: string,
+    faceLimit?: number
+  ): Promise<GameToModelSubmitResult> =>
     webRequest<GameToModelSubmitResult>(
       METHOD.assetsToModel,
-      { project_id: projectId, source_asset_id: sourceAssetId },
+      {
+        project_id: projectId,
+        source_asset_id: sourceAssetId,
+        ...(faceLimit ? { face_limit: faceLimit } : {}),
+      },
       { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
     ),
   checkToModelStatus: async (

@@ -267,6 +267,23 @@ test('2D 转 3D 与网格处理：卡片带 resultAssetId，下游排到右边�
   assert.equal(completeIn.sourceHandle, 'out');
 });
 
+test('2D 转 3D：选了「适合绑定」的卡片还原时带回面数，未选的不带', () => {
+  const flow = buildLabFlow({
+    assets: [
+      image('img'),
+      image('img2', '配角图'),
+      produced('m1', '主角 · 2D转3D', 'to_model', 'img', { params: { source: 'to_model', face_limit: 50000 } }),
+      produced('m2', '配角 · 2D转3D', 'to_model', 'img2'),
+    ],
+  });
+
+  const cards = flow.nodes.filter((n) => n.type === 'to_model');
+  const capped = cards.find((n) => n.data.resultAssetId === 'm1');
+  const adaptive = cards.find((n) => n.data.resultAssetId === 'm2');
+  assert.equal(capped.data.faceLimit, 50000);
+  assert.equal('faceLimit' in adaptive.data, false);
+});
+
 test('未知来源、pending 素材、指向已删素材的卡片都按规则跳过容错', () => {
   const flow = buildLabFlow({
     assets: [

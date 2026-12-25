@@ -4,7 +4,7 @@
 
 三件事必须钉住，否则"和剪辑助手一样但只能调处理卡片"这条要求会在别处悄悄失效：
 
-1. 工具表里**只有**游戏模式的四张处理卡片——多一个 ``generate_design_image``
+1. 工具表里**只有**游戏模式的七张处理卡片——多一个 ``generate_design_image``
    就等于把导演模式的生成能力漏进游戏实验室。
 2. 素材名称只通过 system 上下文给出，不额外开"读素材"工具，权限边界才清晰。
 3. 一轮对话要真的落盘（用户消息 + 助手消息），且卡片产出的名称要能回到模型
@@ -70,6 +70,8 @@ class _FakeCards:
         self.calls: list[str] = []
         # 记录每次 check_status 收到的参数：卡片契约要求哪些字段靠这里钉住。
         self.check_params: dict[str, list[dict[str, Any]]] = {}
+        self.submit_params: dict[str, list[dict[str, Any]]] = {}
+        self.riggable: bool = True
 
     async def handle_game_assets_decompose(self, params: dict) -> dict:
         self.calls.append("decompose")
@@ -99,6 +101,7 @@ class _FakeCards:
 
     async def handle_game_assets_to_model(self, params: dict) -> dict:
         self.calls.append("to_model")
+        self.submit_params.setdefault("to_model", []).append(dict(params))
         return {"placeholder_asset_id": "ph_2", "job_id": "job_2"}
 
     async def handle_game_assets_to_model_check_status(self, params: dict) -> dict:
@@ -120,6 +123,32 @@ class _FakeCards:
     async def handle_game_assets_mesh_decimate_check_status(self, params: dict) -> dict:
         self._record("mesh_decimate", params)
         return {"status": "success", "asset": {"name": "主角 · 拓扑重构"}}
+
+    async def handle_game_assets_rig_check(self, params: dict) -> dict:
+        self.calls.append("rig_check")
+        return {"job_id": "job_5"}
+
+    async def handle_game_assets_rig_check_status(self, params: dict) -> dict:
+        self._record("rig_check", params)
+        return {"status": "success", "riggable": self.riggable, "rig_type": "biped"}
+
+    async def handle_game_assets_rig(self, params: dict) -> dict:
+        self.calls.append("rig")
+        self.submit_params.setdefault("rig", []).append(dict(params))
+        return {"placeholder_asset_id": "ph_6", "job_id": "job_6"}
+
+    async def handle_game_assets_rig_status(self, params: dict) -> dict:
+        self._record("rig", params)
+        return {"status": "success", "asset": {"name": "主角 · 自动绑定"}}
+
+    async def handle_game_assets_retarget(self, params: dict) -> dict:
+        self.calls.append("retarget")
+        self.submit_params.setdefault("retarget", []).append(dict(params))
+        return {"placeholder_asset_id": "ph_7", "job_id": "job_7"}
+
+    async def handle_game_assets_retarget_status(self, params: dict) -> dict:
+        self._record("retarget", params)
+        return {"status": "success", "asset": {"name": "主角 · 动画"}}
 
     # GameLabChat 通过 manager._store 读写对话
     @property
@@ -156,11 +185,19 @@ def _deps(complete: _TurnScript, *, timeout: float = 5.0) -> LabChatDeps:
 
 
 def test_tool_schema_contains_only_game_process_cards() -> None:
-    assert LAB_TOOL_NAMES == {"decompose_asset", "image_to_model", "mesh_complete", "mesh_decimate"}
+    assert LAB_TOOL_NAMES == {
+        "decompose_asset",
+        "image_to_model",
+        "mesh_complete",
+        "mesh_decimate",
+        "rig_check",
+        "auto_rig",
+        "retarget_animation",
+    }
     serialized = json.dumps(LAB_TOOLS_SCHEMA, ensure_ascii=False)
     for director_tool in ("generate_design_image", "generate_shot_video", "generate_video_bridge"):
         assert director_tool not in serialized
-    assert len(LAB_TOOLS_SCHEMA) == 4
+    assert len(LAB_TOOLS_SCHEMA) == 7
 
 
 def test_asset_context_lists_ready_assets(isolated_root: Path, store: GameStore) -> None:
@@ -355,3 +392,124 @@ async def test_card_failure_cleans_up_placeholder(isolated_root: Path, store: Ga
 
     assert errors, "check_status 应该被调用"
     assert not any(a.asset_id == "ph_1" for a in store.get_project(project.project_id).assets)
+
+
+def _add_model(store: GameStore, project_id: str, asset_id: str, name: str) -> Any:
+    store.append_asset(
+        project_id,
+        GameAsset(asset_id=asset_id, type="model", name=name, file_path=f"/tmp/{asset_id}.glb", status="ready", params={}),
+    )
+    return store.get_project(project_id)
+
+
+@pytest.mark.asyncio
+async def test_image_to_model_game_ready_caps_faces(isolated_root: Path, store: GameStore) -> None:
+    """game_ready=true asks Tripo3D for a light, game-sized model."""
+    project = _project(store)
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [
+            {"content": "", "tool_calls": [_tool_call("image_to_model", {"asset_name": "主角", "game_ready": True})]},
+            {"content": "好了。"},
+        ]
+    )
+
+    await GameLabChat(_deps(script)).run_turn(cards, project, "把主角转成可绑定的 3D 模型")
+
+    assert cards.submit_params["to_model"][0]["face_limit"] == glc.GAME_READY_FACE_LIMIT
+
+
+@pytest.mark.asyncio
+async def test_image_to_model_without_game_ready_keeps_adaptive_faces(isolated_root: Path, store: GameStore) -> None:
+    project = _project(store)
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [
+            {"content": "", "tool_calls": [_tool_call("image_to_model", {"asset_name": "主角"})]},
+            {"content": "好了。"},
+        ]
+    )
+
+    await GameLabChat(_deps(script)).run_turn(cards, project, "把主角转成 3D")
+
+    assert "face_limit" not in cards.submit_params["to_model"][0]
+
+
+@pytest.mark.asyncio
+async def test_rig_chain_runs_check_rig_and_retarget(isolated_root: Path, store: GameStore) -> None:
+    """The assistant can run rig-check, auto-rig and retarget, each fed back by name."""
+    project = _project(store)
+    project = _add_model(store, project.project_id, "gasset_m", "主角模型")
+    project = _add_model(store, project.project_id, "gasset_r", "主角模型 · 自动绑定")
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [
+            {"content": "", "tool_calls": [_tool_call("rig_check", {"asset_name": "主角模型"})]},
+            {"content": "", "tool_calls": [_tool_call("auto_rig", {"asset_name": "主角模型", "rig_type": "biped"})]},
+            {
+                "content": "",
+                "tool_calls": [
+                    _tool_call(
+                        "retarget_animation",
+                        {"asset_name": "主角模型 · 自动绑定", "animation": "preset:walk", "animate_in_place": True},
+                    )
+                ],
+            },
+            {"content": "主角已经会走路了。"},
+        ]
+    )
+
+    result = await GameLabChat(_deps(script)).run_turn(cards, project, "把主角模型做成会走路的角色")
+
+    assert cards.calls == ["rig_check", "rig", "retarget"]
+    assert cards.check_params["rig_check"][0]["job_id"] == "job_5"
+    assert cards.submit_params["rig"][0]["source_asset_id"] == "gasset_m"
+    assert cards.submit_params["rig"][0]["rig_type"] == "biped"
+    assert cards.check_params["rig"][0] == {
+        "project_id": project.project_id,
+        "placeholder_asset_id": "ph_6",
+        "job_id": "job_6",
+    }
+    assert cards.submit_params["retarget"][0]["source_asset_id"] == "gasset_r"
+    assert cards.submit_params["retarget"][0]["animation"] == "preset:walk"
+    assert cards.submit_params["retarget"][0]["animate_in_place"] is True
+    assert result["reply"] == "主角已经会走路了。"
+    assert any("推荐骨架 biped" in note for note in result["applied"])
+    assert any("主角 · 动画" in note for note in result["applied"])
+
+
+@pytest.mark.asyncio
+async def test_rig_check_reports_model_that_cannot_be_rigged(isolated_root: Path, store: GameStore) -> None:
+    project = _project(store)
+    project = _add_model(store, project.project_id, "gasset_m", "主角模型")
+    cards = _FakeCards(store)
+    cards.riggable = False
+    script = _TurnScript(
+        [
+            {"content": "", "tool_calls": [_tool_call("rig_check", {"asset_name": "主角模型"})]},
+            {"content": "这个模型不能绑定。"},
+        ]
+    )
+
+    await GameLabChat(_deps(script)).run_turn(cards, project, "检查主角模型能不能绑定")
+
+    tool_messages = [m for m in script.seen[1] if m.get("role") == "tool"]
+    assert "不能自动绑定" in tool_messages[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_retarget_defaults_to_idle(isolated_root: Path, store: GameStore) -> None:
+    project = _project(store)
+    project = _add_model(store, project.project_id, "gasset_r", "主角模型 · 自动绑定")
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [
+            {"content": "", "tool_calls": [_tool_call("retarget_animation", {"asset_name": "主角模型 · 自动绑定"})]},
+            {"content": "好了。"},
+        ]
+    )
+
+    await GameLabChat(_deps(script)).run_turn(cards, project, "给主角加个待机动画")
+
+    assert cards.submit_params["retarget"][0]["animation"] == "preset:idle"
+    assert cards.submit_params["retarget"][0]["animate_in_place"] is False

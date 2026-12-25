@@ -75,7 +75,12 @@ export type GameDecomposeNodeData = {
   resultCount?: number;
 };
 
-export type GameToModelNodeData = {
+/** An uncapped 2D-to-3D model is often over a million triangles, too heavy
+ *  for a game and slow to rig; the card's "game-ready" choice caps it at this
+ *  many (matches GAME_READY_FACE_LIMIT in game_item_decompose.py). */
+export const GAME_READY_FACE_LIMIT = 50_000;
+
+type GameSingleResultNodeData = {
   status: 'idle' | 'submitting' | 'pending' | 'success' | 'failed';
   error?: string;
   placeholderAssetId?: string;
@@ -83,10 +88,16 @@ export type GameToModelNodeData = {
   resultAssetId?: string;
 };
 
-/** 网格补全/拓扑重构卡片共用的数据形状——跟 GameToModelNodeData 完全一样
+export type GameToModelNodeData = GameSingleResultNodeData & {
+  /** Face cap sent as Tripo3D `face_limit`; absent means adaptive (often over
+   *  a million faces). */
+  faceLimit?: number;
+};
+
+/** 网格补全/拓扑重构卡片共用的数据形状——跟 GameToModelNodeData 一样
  *  （都是"接一个输入节点、提交一次、轮询到成功产出一个结果"），只是输入
- *  节点换成了模型而不是图片，见 GameMeshOpNode.tsx。*/
-export type GameMeshOpNodeData = GameToModelNodeData;
+ *  节点换成了模型而不是图片，也没有面数选项，见 GameMeshOpNode.tsx。*/
+export type GameMeshOpNodeData = GameSingleResultNodeData;
 
 /** 纹理贴图卡片的数据形状：与网格处理同为"接一个模型、提交一次、轮询到
  *  成功产出一个模型"，只是多了可选的风格提示词与贴图质量两个参数。 */

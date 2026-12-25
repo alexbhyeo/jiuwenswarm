@@ -224,3 +224,5 @@ async def test_retarget_uses_rig_task_id_and_creates_animated_model(
     assert asset["params"]["animation"] == "preset:walk"
     assert asset["params"]["animate_in_place"] is True
     assert asset["source_asset_id"] == "gasset_rigged"
+    # The clip is in the name so several animations of one model can be told apart.
+    assert asset["name"] == "主角模型 · 自动绑定 · 动画 walk"

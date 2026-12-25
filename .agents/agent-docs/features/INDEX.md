@@ -526,6 +526,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261120_1601_game-lab-chat-agent](F_20261120_1601_game-lab-chat-agent.md) | F | 游戏工坊实验室助手——只调处理卡片的对话智能体 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261224_1618_game-lab-rigged-characters](F_20261224_1618_game-lab-rigged-characters.md) | F | 游戏工坊实验室——从海报做出带骨骼和动画的游戏角色 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-settings"></a>
 
@@ -938,6 +939,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261120_1601_game-lab-chat-agent](F_20261120_1601_game-lab-chat-agent.md) | F | 游戏工坊实验室助手——只调处理卡片的对话智能体 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261224_1618_game-lab-rigged-characters](F_20261224_1618_game-lab-rigged-characters.md) | F | 游戏工坊实验室——从海报做出带骨骼和动画的游戏角色 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-gateway_adapter"></a>
 

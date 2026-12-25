@@ -102,6 +102,12 @@ export function assetNodeType(type: string): 'image' | 'model' | 'model_part' {
   return type === 'model_part' ? 'model_part' : 'model';
 }
 
+/** The 2D-to-3D card's face cap, read back from its output's params. */
+function faceLimitOf(asset: FlowAsset | undefined): { faceLimit?: number } {
+  const value = Number(((asset?.params ?? {}) as Record<string, unknown>).face_limit);
+  return Number.isFinite(value) && value > 0 ? { faceLimit: value } : {};
+}
+
 function sourceOf(asset: FlowAsset): string {
   const params = asset.params ?? {};
   return String((params as Record<string, unknown>).source ?? '');
@@ -366,7 +372,13 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
                     status: 'success',
                     resultAssetId: card.outputAssetIds[0],
                   }
-                : { status: 'success', resultAssetId: card.outputAssetIds[0] };
+                : card.nodeType === 'to_model'
+                  ? {
+                      status: 'success',
+                      resultAssetId: card.outputAssetIds[0],
+                      ...faceLimitOf(outputAsset),
+                    }
+                  : { status: 'success', resultAssetId: card.outputAssetIds[0] };
     nodes.push({ id: card.key, type: card.nodeType, position: positionOf(card.key), data });
   }
 

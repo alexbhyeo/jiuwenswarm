@@ -382,6 +382,7 @@
     "test:video-frame-encoding": "node --test ../../../extensions/video_duplex/tests/frontend/frameEncoding.test.mjs",
     "test:game-lab-flow": "esbuild src/features/game/lab/labFlow.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/game-lab-flow/labFlow.js && node --test tests/gameLabFlow.test.mjs",
     "test:game-lab-skeleton": "esbuild src/features/game/lab/nodes/skeletonOverlay.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/game-lab-skeleton/skeletonOverlay.js && node --test tests/gameLabSkeleton.test.mjs",
+    "test:game-lab-viewer-slots": "esbuild src/features/game/lab/nodes/viewerSlots.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/game-lab-viewer-slots/viewerSlots.js && node --test tests/gameLabViewerSlots.test.mjs",
     "test:lab-media-ratio": "esbuild src/features/director/lab/labMediaRatio.ts --bundle --packages=external --platform=node --format=esm --outfile=node_modules/.cache/lab-media-ratio/labMediaRatio.js && node --test tests/labMediaRatio.test.mjs",
     "test:team-leader-messages": "esbuild src/features/teamLeaderMessages.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/team-leader-messages/teamLeaderMessages.mjs --define:import.meta.env.DEV=false && node --test tests/teamLeaderMessages.test.mjs",
     "test:member-process-dedup": "node tests/fixtures/buildMemberProcess.mjs && node --import ./tests/fixtures/browserGlobals.mjs --test tests/memberProcessMessageDedup.test.mjs",
