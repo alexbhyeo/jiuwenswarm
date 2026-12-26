@@ -165,6 +165,34 @@
   cursor: pointer;
 }
 
+/* Model lighting switch (labLighting.ts): toolrail button and the enlarged viewer. */
+.game-lab-toolrail-btn.game-lab-lighting--on {
+  border-color: var(--color-warning, #f59e0b);
+  color: var(--color-warning, #f59e0b);
+  background: var(--color-warning-subtle, #fffbeb);
+}
+
+.game-lab-model-viewer-lighting {
+  position: absolute;
+  top: 10px;
+  right: 50px;
+  z-index: 1;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-overlay, rgba(0, 0, 0, 0.5));
+  color: rgba(255, 255, 255, 0.6);
+  cursor: pointer;
+}
+
+.game-lab-model-viewer-lighting.game-lab-lighting--on {
+  color: #fcd34d;
+}
+
 .game-lab-node-media-actions {
   position: absolute;
   top: 4px;

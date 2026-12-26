@@ -15,6 +15,8 @@ declare global {
         poster?: string;
         exposure?: string | number;
         'shadow-intensity'?: string | number;
+        'shadow-softness'?: string | number;
+        'environment-image'?: string;
         'camera-controls'?: boolean;
         'auto-rotate'?: boolean;
         'disable-zoom'?: boolean;

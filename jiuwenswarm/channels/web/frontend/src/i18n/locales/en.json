@@ -10092,6 +10092,10 @@
         "statusSuccess": "3D model ready; see 3D models in the Create panel",
         "statusFailedGeneric": "Couldn't convert"
       },
+      "lighting": {
+        "turnOn": "Turn model lighting on",
+        "turnOff": "Turn model lighting off"
+      },
       "refine": {
         "engineBlender": "Engine: {{version}} (local, free)"
       },

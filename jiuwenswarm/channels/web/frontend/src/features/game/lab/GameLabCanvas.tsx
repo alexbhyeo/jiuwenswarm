@@ -63,6 +63,7 @@ import {
   GameMeshyTo3dNode,
 } from './nodes/GameMeshyNodes';
 import { GameVideoNode } from './nodes/GameVideoNode';
+import { LightingToggle } from './nodes/LightingToggle';
 import { GameActionMergeNode, GameBlenderCleanupNode } from './nodes/GameRefineNodes';
 import './gameLab.css';
 
@@ -1654,6 +1655,10 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
                 ))}
               </div>
             )}
+          </div>
+          <div className="game-lab-toolrail-item">
+            {/* Model lighting for every 3D preview on the canvas (labLighting.ts). */}
+            <LightingToggle className="game-lab-toolrail-btn game-lab-toolrail-btn--lighting" testId="game-workshop-lab-lighting-toggle" />
           </div>
         </div>
 

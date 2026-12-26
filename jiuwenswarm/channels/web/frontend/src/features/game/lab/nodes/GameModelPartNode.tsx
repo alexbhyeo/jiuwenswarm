@@ -3,6 +3,7 @@ import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useGameLabActions } from '../GameLabActionsContext';
+import { modelViewerLighting, useLabLighting } from '../labLighting';
 import type { GameModelPartNodeData } from '../labTypes';
 import { rawFileUrl } from './gameRawFileUrl';
 import { ModelViewerModal } from './ModelViewerModal';
@@ -33,6 +34,7 @@ export function GameModelPartNode({ id, type, data }: NodeProps & { data: GameMo
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(data.name);
   const [viewerOpen, setViewerOpen] = useState(false);
+  const [lighting] = useLabLighting();
   const modelUrl = rawFileUrl(data.filePath);
   const variant = type === 'model' ? 'model' : 'model-part';
   const testid = (suffix: string) => `game-workshop-lab-${variant}-node${suffix}`;
@@ -71,6 +73,7 @@ export function GameModelPartNode({ id, type, data }: NodeProps & { data: GameMo
             className="nodrag game-lab-node-model-thumb"
             onClick={() => setViewerOpen(true)}
             data-testid={testid('-thumb')}
+            {...modelViewerLighting(lighting)}
           />
         )}
         {rigged && (

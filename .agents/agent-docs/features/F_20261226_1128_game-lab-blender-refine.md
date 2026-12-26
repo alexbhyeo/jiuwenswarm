@@ -5,7 +5,7 @@ type: F
 author: alexbhyeo
 author_email: alexbhyeo@users.noreply.github.com
 created: 2026-12-26 11:28
-updated: 2026-12-26 11:51
+updated: 2026-12-26 12:13
 designs:
   - D-20261116-1047-game-workshop-lab
 modules:
@@ -34,6 +34,11 @@ files:
   - jiuwenswarm/channels/web/frontend/src/features/game/lab/nodes/GameRefineNodes.tsx
   - jiuwenswarm/channels/web/frontend/src/features/game/lab/nodes/GameMeshyNodes.tsx
   - jiuwenswarm/channels/web/frontend/src/features/game/lab/nodes/GameModelPartNode.tsx
+  - jiuwenswarm/channels/web/frontend/src/features/game/lab/labLighting.ts
+  - jiuwenswarm/channels/web/frontend/src/features/game/lab/modelViewerJsx.d.ts
+  - jiuwenswarm/channels/web/frontend/src/features/game/lab/nodes/LightingToggle.tsx
+  - jiuwenswarm/channels/web/frontend/src/features/game/lab/nodes/ModelViewerModal.tsx
+  - jiuwenswarm/channels/web/frontend/src/features/game/lab/nodes/SkeletonModelViewer.tsx
   - jiuwenswarm/channels/web/frontend/src/features/settings/modules/agent/AgentSettings.tsx
   - jiuwenswarm/channels/web/frontend/src/features/settings/modules/agent/definition.ts
   - jiuwenswarm/channels/web/frontend/src/features/settings/services/settingsContract.ts
@@ -158,6 +163,27 @@ Meshy 图转3D、绑定、动作库已经能做出带骨骼和动作的角色（
   动作合并仍可用。
 - 网页实验室（Playwright）：模型清理、动作合并都在卡片上点击提交并成功；合并产出带
   "骨骼动画"标记并播放动作。设置页显示"已找到 Blender 5.3.1 / 路径：自动查找"。
+
+## 模型预览光照开关（2026-12-26）
+
+用户反馈 Meshy 图转3D 的模型"没有光照效果"。检查 GLB：材质是普通的 PBR（metallic 0、
+roughness 0.8、只有颜色贴图），带法线，本身能受光；看起来平，是因为实验室缩略图和大图
+用的是 `<model-viewer>` 默认的 neutral 环境光，各方向均匀，没有主光和阴影。所以没有改
+模型文件，也没有用 Blender，只调整了预览。
+
+- `lab/labLighting.ts`：实验室级的"模型光照"开关，存在 localStorage
+  （`jiuwen.gameLab.modelLighting`，默认开），用 `useSyncExternalStore` 让页面上所有预览同步。
+- 开启时，`<model-viewer>` 使用一张在浏览器里用 canvas 画出的等距柱状环境图：右上前方一盏暖色主光、
+  左侧一盏冷色补光、背后一盏轮廓光，并设 exposure 1.2、地面软阴影。
+  内置的 legacy 环境实测几乎和 neutral 一样平，所以不用。
+  关闭时恢复 neutral 环境，无阴影，用来核对贴图原色。
+- 绑定或带动作的模型走 three.js 预览（`SkeletonModelViewer`）：开启时用主光 + 补光 + 半球光，
+  关闭时只用均匀的半球光。缩略图静帧缓存的键里加入了光照状态，切换后会按新光照重新出图。
+- 开关有两处：画布左侧工具栏底部的灯泡按钮，以及大图弹窗右上角；两处共享同一个状态。
+- 验证：`tsc` 通过，`test:i18n-locales` 8/8，`test:game-lab-viewer-slots` 4/4，
+  `test:game-lab-flow` 20/20。在 my_game 实验室用 Playwright 对比了 Hang Tuah 图转3D 与
+  绑定模型的大图：开启时脸、手臂、衣褶有明暗并有地面阴影，关闭时恢复原来的平光；
+  在弹窗里切换后，工具栏状态与 localStorage 同步变为 off。
 
 ## 遗留与限制
 

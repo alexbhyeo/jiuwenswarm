@@ -2,6 +2,8 @@ import '@google/model-viewer';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { SkeletonModelViewer } from './SkeletonModelViewer';
+import { modelViewerLighting, useLabLighting } from '../labLighting';
+import { LightingToggle } from './LightingToggle';
 
 const closeIcon = (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -27,6 +29,7 @@ export function ModelViewerModal({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const [lighting] = useLabLighting();
   return createPortal(
     <div
       className="game-lab-model-viewer-overlay"
@@ -43,6 +46,7 @@ export function ModelViewerModal({
         >
           {closeIcon}
         </button>
+        <LightingToggle className="game-lab-model-viewer-lighting" testId="game-workshop-lab-model-viewer-modal-lighting" />
         {showSkeleton ? (
           <SkeletonModelViewer
             src={src}
@@ -53,7 +57,13 @@ export function ModelViewerModal({
             testId="game-workshop-lab-model-viewer-modal-skeleton"
           />
         ) : (
-          <model-viewer src={src} alt={alt} camera-controls style={{ width: '100%', height: '100%' }} />
+          <model-viewer
+            src={src}
+            alt={alt}
+            camera-controls
+            style={{ width: '100%', height: '100%' }}
+            {...modelViewerLighting(lighting)}
+          />
         )}
       </div>
     </div>,

@@ -5,6 +5,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { collectBoneNodes, collectBoneSegments } from './skeletonOverlay';
 import { createSlotLimiter, createSnapshotCache, type ViewerSnapshot } from './viewerSlots';
+import { modelViewerLighting, useLabLighting } from '../labLighting';
 
 /** 骨骼线 = 浅色细线、关节 = 亮紫色小点，都关掉深度测试，所以能像
  *  Tripo3D 的预览图那样"透过"网格看到骨架（见用户给的参考截图）。 */
@@ -63,7 +64,9 @@ export function SkeletonModelViewer({
 }: SkeletonModelViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<THREE.Timer | null>(null);
-  const snapshotKey = `${showSkeleton ? 'skeleton' : 'plain'}|${src}`;
+  const [lighting] = useLabLighting();
+  // Stills depend on the lighting switch too, so each state keeps its own.
+  const snapshotKey = `${showSkeleton ? 'skeleton' : 'plain'}|${lighting ? 'lit' : 'flat'}|${src}`;
   const cached = interactive ? undefined : thumbnailSnapshots.get(snapshotKey);
   const [still, setStill] = useState<{ key: string; value: ViewerSnapshot } | undefined>(
     cached ? { key: snapshotKey, value: cached } : undefined
@@ -125,13 +128,19 @@ export function SkeletonModelViewer({
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
       camera.position.set(0, 0.6, 3);
-      scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3a44, 2.6));
-      const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
-      keyLight.position.set(3, 5, 4);
-      scene.add(keyLight);
-      const fillLight = new THREE.DirectionalLight(0xffffff, 1);
-      fillLight.position.set(-4, 2, -3);
-      scene.add(fillLight);
+      if (lighting) {
+        // Key light from the upper front-right, a dimmer fill from behind.
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3a44, 1.6));
+        const keyLight = new THREE.DirectionalLight(0xffffff, 3);
+        keyLight.position.set(3, 5, 4);
+        scene.add(keyLight);
+        const fillLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        fillLight.position.set(-4, 2, -3);
+        scene.add(fillLight);
+      } else {
+        // Even light from every side: texture colours as they are.
+        scene.add(new THREE.HemisphereLight(0xffffff, 0xffffff, 3));
+      }
 
       const controls = interactive ? new OrbitControls(camera, renderer.domElement) : null;
       if (controls) {
@@ -330,7 +339,7 @@ export function SkeletonModelViewer({
     // `snapshot` is read only to skip work once the still exists; a new still
     // must not restart the effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [src, showSkeleton, interactive, live, snapshotKey]);
+  }, [src, showSkeleton, interactive, live, snapshotKey, lighting]);
 
   return (
     <div
@@ -351,7 +360,13 @@ export function SkeletonModelViewer({
       )}
       {/* 加载失败时退回到 model-viewer：至少还能看到模型本身。 */}
       {state === 'failed' && (
-        <model-viewer src={src} alt={alt} className="game-lab-node-model-thumb" style={{ width: '100%', height: '100%' }} />
+        <model-viewer
+          src={src}
+          alt={alt}
+          className="game-lab-node-model-thumb"
+          style={{ width: '100%', height: '100%' }}
+          {...modelViewerLighting(lighting)}
+        />
       )}
     </div>
   );
