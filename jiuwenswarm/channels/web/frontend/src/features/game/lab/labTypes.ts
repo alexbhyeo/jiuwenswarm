@@ -68,7 +68,21 @@ export type GameModelPartNodeData = {
    *  的产出都带骨架（`auto_rig` / `animation_retarget`），节点据此在缩略图上
    *  叠加骨骼；画布快照里没有这个字段的旧模型节点按"普通模型"渲染。 */
   source?: string;
+  /** Refining cards keep or drop a rig, so their outputs carry what the GLB
+   *  holds (from params.joints / params.clips) instead of relying on source. */
+  skinned?: boolean;
+  hasClips?: boolean;
 };
+
+/** Rig flags of a model asset, for model nodes (see GameModelPartNodeData). */
+export function modelRigFlags(params: Record<string, unknown> | undefined): { skinned?: boolean; hasClips?: boolean } {
+  const joints = Number(params?.joints ?? 0);
+  const clips = Array.isArray(params?.clips) ? params.clips.length : 0;
+  return {
+    ...(joints > 0 ? { skinned: true } : {}),
+    ...(clips > 0 ? { hasClips: true } : {}),
+  };
+}
 
 export type GameDecomposeNodeData = {
   hint: string;
@@ -210,3 +224,22 @@ export const MESHY_ASPECT_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'];
 export const MESHY_POLYCOUNTS = [10_000, 30_000, 50_000, 100_000];
 export const MESHY_MAX_REFERENCES = 5;
 export const MESHY_MAX_ACTIONS = 10;
+
+/** 模型清理: repair (Blender only), turn, scale to a height, ground and centre.
+ *  `height` 0 keeps the model's size. */
+export type GameBlenderCleanupNodeData = GameMeshOpNodeData & {
+  height: number;
+  rotateDeg: number;
+  ground: boolean;
+  center: boolean;
+  repair: boolean;
+};
+
+/** 动作合并: several animated models of one skeleton into one GLB. The first
+ *  connected model keeps its mesh; the others only give their clips. */
+export type GameActionMergeNodeData = GameMeshOpNodeData;
+
+/** Option lists, matching game_item_blender.py. */
+export const CLEANUP_HEIGHTS = [0, 1, 1.5, 1.7, 1.8, 2, 3];
+export const CLEANUP_ROTATIONS = [0, 90, 180, 270];
+export const ACTION_MERGE_MAX_INPUTS = 20;

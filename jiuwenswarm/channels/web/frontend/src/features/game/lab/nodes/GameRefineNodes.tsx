@@ -1,0 +1,147 @@
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { gameApi, type GameRefineStatus } from '../../gameApi';
+import { useGameLabActions } from '../GameLabActionsContext';
+import {
+  ACTION_MERGE_MAX_INPUTS,
+  CLEANUP_HEIGHTS,
+  CLEANUP_ROTATIONS,
+  type GameActionMergeNodeData,
+  type GameBlenderCleanupNodeData,
+  type GameModelPartNodeData,
+} from '../labTypes';
+import { Footer, Header, useConnected } from './GameMeshyNodes';
+
+/** Whether the cleanup card will run in Blender or the built-in tools. Shared request. */
+function useRefineStatus(): GameRefineStatus | null {
+  const [status, setStatus] = useState<GameRefineStatus | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    gameApi
+      .blenderStatus()
+      .then((next) => {
+        if (!cancelled) setStatus(next);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus({ blender: { available: false, path: null, version: null, enabled: true, error: null } });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return status;
+}
+
+function EngineLine({ text, testid }: { text: string; testid: string }) {
+  return (
+    <div className="game-lab-node-connected-hint game-lab-refine-engine" data-testid={`${testid}-engine`}>
+      {text}
+    </div>
+  );
+}
+
+/** 模型清理卡片：有 Blender 时修复网格（合并重复点、去掉碎片、统一法线）
+ *  并摆正；没有 Blender 时用内置方式只做摆正（站到地面、居中、旋转、缩放到
+ *  指定身高）。建议放在 Meshy 图转3D 之后、绑定之前。 */
+export function GameBlenderCleanupNode({ id, data }: NodeProps & { data: GameBlenderCleanupNodeData }) {
+  const { t } = useTranslation();
+  const actions = useGameLabActions();
+  const [model] = useConnected<GameModelPartNodeData>(id, 'model');
+  const status = useRefineStatus();
+  const hasBlender = Boolean(status?.blender.available);
+  const busy = data.status === 'submitting' || data.status === 'pending';
+  const testid = 'game-workshop-lab-blender-cleanup-node';
+  const prefix = 'gameWorkshop.lab.blenderCleanup';
+  const patch = (p: Partial<GameBlenderCleanupNodeData>) => actions.patchMeshyNode(id, p);
+
+  return (
+    <div className="game-lab-node game-lab-node--motion" data-testid={testid}>
+      <Handle type="target" position={Position.Left} id="model" />
+      <Header id={id} title={t(`${prefix}.title`)} testid={testid} />
+      <div className="game-lab-node-body nodrag">
+        <div className="game-lab-node-connected-hint">
+          {model ? t(`${prefix}.sourceConnected`, { name: model.name }) : t(`${prefix}.sourceMissing`)}
+        </div>
+        {status && (
+          <EngineLine
+            testid={testid}
+            text={hasBlender ? t('gameWorkshop.lab.refine.engineBlender', { version: status.blender.version }) : t(`${prefix}.engineBuiltin`)}
+          />
+        )}
+        <select className="game-lab-node-granularity" value={String(data.height)} disabled={busy} onChange={(e) => patch({ height: Number(e.target.value) })} data-testid={`${testid}-height`}>
+          {CLEANUP_HEIGHTS.map((h) => (
+            <option key={h} value={String(h)}>
+              {h ? t(`${prefix}.height`, { height: h }) : t(`${prefix}.heightKeep`)}
+            </option>
+          ))}
+        </select>
+        <select className="game-lab-node-granularity" value={String(data.rotateDeg)} disabled={busy} onChange={(e) => patch({ rotateDeg: Number(e.target.value) })} data-testid={`${testid}-rotate`}>
+          {CLEANUP_ROTATIONS.map((deg) => (
+            <option key={deg} value={String(deg)}>
+              {deg ? t(`${prefix}.rotate`, { deg }) : t(`${prefix}.rotateNone`)}
+            </option>
+          ))}
+        </select>
+        <label className="game-lab-node-checkbox">
+          <input type="checkbox" checked={data.ground} disabled={busy} onChange={(e) => patch({ ground: e.target.checked })} data-testid={`${testid}-ground`} />
+          {t(`${prefix}.ground`)}
+        </label>
+        <label className="game-lab-node-checkbox">
+          <input type="checkbox" checked={data.center} disabled={busy} onChange={(e) => patch({ center: e.target.checked })} data-testid={`${testid}-center`} />
+          {t(`${prefix}.center`)}
+        </label>
+        <label className="game-lab-node-checkbox" title={hasBlender ? undefined : t(`${prefix}.repairNeedsBlender`)}>
+          <input
+            type="checkbox"
+            checked={data.repair && hasBlender}
+            disabled={busy || !hasBlender}
+            onChange={(e) => patch({ repair: e.target.checked })}
+            data-testid={`${testid}-repair`}
+          />
+          {hasBlender ? t(`${prefix}.repair`) : t(`${prefix}.repairNeedsBlender`)}
+        </label>
+        <Footer data={data} prefix={prefix} onSubmit={() => actions.submitBlenderCleanup(id)} disabled={!model} testid={testid} />
+      </div>
+      <Handle type="source" position={Position.Right} id="result" />
+    </div>
+  );
+}
+
+/** 动作合并卡片：连几个同一骨架、带动作的模型（例如几张动作库卡片的产出），
+ *  合成一个包含全部动作片段的模型。第一个连上的模型提供网格和骨架，其余
+ *  只取动作。内置实现，不需要 Blender。 */
+export function GameActionMergeNode({ id, data }: NodeProps & { data: GameActionMergeNodeData }) {
+  const { t } = useTranslation();
+  const actions = useGameLabActions();
+  const models = useConnected<GameModelPartNodeData>(id, 'model');
+  const testid = 'game-workshop-lab-action-merge-node';
+  const prefix = 'gameWorkshop.lab.actionMerge';
+  const [base, ...rest] = models;
+
+  return (
+    <div className="game-lab-node game-lab-node--motion" data-testid={testid}>
+      <Handle type="target" position={Position.Left} id="model" />
+      <Header id={id} title={t(`${prefix}.title`)} testid={testid} />
+      <div className="game-lab-node-body nodrag">
+        <div className="game-lab-node-connected-hint" data-testid={`${testid}-base`}>
+          {base ? t(`${prefix}.base`, { name: base.name }) : t(`${prefix}.sourceMissing`)}
+        </div>
+        {rest.length > 0 && (
+          <div className="game-lab-node-connected-hint" data-testid={`${testid}-clips`}>
+            {t(`${prefix}.clipSources`, { names: rest.map((m) => m.name).join('、'), count: rest.length })}
+          </div>
+        )}
+        <EngineLine testid={testid} text={t(`${prefix}.engine`)} />
+        <Footer
+          data={data}
+          prefix={prefix}
+          onSubmit={() => actions.submitActionMerge(id)}
+          disabled={models.length < 2 || models.length > ACTION_MERGE_MAX_INPUTS}
+          testid={testid}
+        />
+      </div>
+      <Handle type="source" position={Position.Right} id="result" />
+    </div>
+  );
+}

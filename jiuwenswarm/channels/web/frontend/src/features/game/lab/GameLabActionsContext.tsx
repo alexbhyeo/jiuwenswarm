@@ -50,6 +50,9 @@ export interface GameLabActions {
   submitMeshyTo3d: (nodeId: string) => void;
   submitMeshyRig: (nodeId: string) => void;
   submitMeshyAnimation: (nodeId: string) => void;
+  /** Refining cards (GameRefineNodes.tsx); settings go through patchMeshyNode. */
+  submitBlenderCleanup: (nodeId: string) => void;
+  submitActionMerge: (nodeId: string) => void;
   /** 「生成实验室流程图」：按项目里跑过的处理卡片整体重建画布（幂等，
    *  每次都是清空重画）。没有可画的卡片时返回 false 且不动画布。 */
   buildFlow: () => boolean;

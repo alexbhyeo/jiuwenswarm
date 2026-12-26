@@ -44,8 +44,9 @@ export function GameModelPartNode({ id, type, data }: NodeProps & { data: GameMo
     data.source === 'animation_retarget' ||
     data.source === 'text_to_motion' ||
     data.source === 'video_to_motion' ||
-    data.source === 'meshy_animation';
-  const rigged = data.source === 'auto_rig' || data.source === 'meshy_rig' || animated;
+    data.source === 'meshy_animation' ||
+    Boolean(data.hasClips);
+  const rigged = data.source === 'auto_rig' || data.source === 'meshy_rig' || Boolean(data.skinned) || animated;
   const badge = animated
     ? t('gameWorkshop.lab.model.animatedBadge')
     : t('gameWorkshop.lab.model.skeletonBadge');

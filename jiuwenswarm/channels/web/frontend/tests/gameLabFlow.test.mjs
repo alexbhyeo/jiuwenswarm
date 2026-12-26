@@ -538,3 +538,59 @@ test('一次分解的 8 个部件铺成 4 列 × 2 行', () => {
     xs
   );
 });
+
+const refined = (id, name, source, sourceAssetId, params = {}) => ({
+  asset_id: id,
+  type: 'model',
+  name,
+  file_path: `/tmp/${id}.glb`,
+  status: 'ready',
+  params: { source, ...params },
+  source_asset_id: sourceAssetId,
+});
+
+test('精修：模型清理卡片还原卡片设置，两次清理各画一张卡片', () => {
+  const flow = buildLabFlow({
+    assets: [
+      refined('m', '角色', 'meshy_to_3d', null),
+      refined('c1', '角色 · 模型清理', 'blender_cleanup', 'm', { height: 1.7, rotate_deg: 90, repair: false }),
+      refined('c2', '角色 · 模型清理', 'blender_cleanup', 'm', {}),
+    ],
+  });
+  const cards = flow.nodes.filter((n) => n.type === 'blender_cleanup');
+  assert.equal(cards.length, 2);
+  const first = cards.find((n) => n.id.endsWith(':c1'));
+  assert.deepEqual(
+    { height: first.data.height, rotateDeg: first.data.rotateDeg, repair: first.data.repair, status: first.data.status },
+    { height: 1.7, rotateDeg: 90, repair: false, status: 'success' }
+  );
+  const second = cards.find((n) => n.id.endsWith(':c2'));
+  assert.deepEqual(
+    { height: second.data.height, rotateDeg: second.data.rotateDeg, ground: second.data.ground, repair: second.data.repair },
+    { height: 0, rotateDeg: 0, ground: true, repair: true }
+  );
+});
+
+test('精修：动作合并卡片接回每个输入模型，产出带骨骼和动作标记', () => {
+  const flow = buildLabFlow({
+    assets: [
+      refined('a', '动作 A', 'meshy_animation', null, { clips: ['Idle'], joints: 28 }),
+      refined('b', '动作 B', 'meshy_animation', null, { clips: ['Walk'], joints: 28 }),
+      refined('mg', '角色 · 动作合并 2 段', 'action_merge', 'a', {
+        reference_asset_ids: ['a', 'b'],
+        clips: ['Idle', 'Walk'],
+        joints: 28,
+      }),
+    ],
+  });
+  const card = flow.nodes.find((n) => n.type === 'action_merge');
+  assert.ok(card);
+  const inputs = flow.edges.filter((e) => e.target === card.id).map((e) => [e.source, e.targetHandle]);
+  assert.deepEqual(inputs, [
+    ['asset:a', 'model'],
+    ['asset:b', 'model'],
+  ]);
+  const output = flow.nodes.find((n) => n.id === 'asset:mg');
+  assert.equal(output.data.skinned, true);
+  assert.equal(output.data.hasClips, true);
+});

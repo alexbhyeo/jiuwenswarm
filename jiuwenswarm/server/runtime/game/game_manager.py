@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import shutil
@@ -51,6 +52,14 @@ from jiuwenswarm.server.runtime.game.game_item_meshy import (
     GameItemMeshyError,
     check_action_ids,
 )
+from jiuwenswarm.server.runtime.game.game_item_blender import (
+    GameItemBlenderError,
+    blender_status,
+    check_cleanup_options,
+    find_blender,
+    run_blender_job,
+)
+from jiuwenswarm.server.runtime.game.game_glb import GlbError, glb_stats, merge_actions, normalize_transform
 from jiuwenswarm.server.runtime.game.game_store import (
     GAME_ASSET_TYPES,
     GameAsset,
@@ -82,6 +91,13 @@ class GameRpcError(Exception):
         super().__init__(message)
         self.code = code
 
+
+# Model refining cards (game_item_blender.py), by asset ``params.source``.
+_REFINE_LABELS = {
+    "blender_cleanup": "模型清理",
+    "action_merge": "动作合并",
+}
+MAX_MERGE_INPUTS = 20
 
 # Meshy cards, by asset ``params.source``.
 _MESHY_LABELS = {
@@ -128,6 +144,8 @@ class GameManager:
         self._animation = GameItemAnimation()
         self._lab_chat = GameLabChat()
         self._meshy = GameItemMeshy()
+        # Running local refine jobs (Blender or built-in), by placeholder asset id.
+        self._refine_jobs: dict[str, asyncio.Task] = {}
 
     # ------------------------------------------------------------------
     # 项目
@@ -1363,6 +1381,171 @@ class GameManager:
     def _finish_meshy_failed(self, project: GameProject, placeholder_asset_id: str, error: str) -> dict:
         project = self._store.delete_asset(project.project_id, placeholder_asset_id)
         return {"project": project.to_dict(), "status": "failed", "error": error}
+
+    # ------------------------------------------------------------------
+    # 模型精修卡片：模型清理 / 动作合并（game_item_blender.py）。
+    # 有 Blender 时清理用 Blender，没有时走内置变换；动作合并始终走内置
+    # GLB 合并。任务在后台跑（占位素材 stage 为 local），由
+    # refine_check_status 取结果。
+    # ------------------------------------------------------------------
+    async def handle_game_blender_status(self, params: dict) -> dict:
+        """Which engine the refining cards will use, for the cards and settings."""
+        status = await blender_status()
+        return {"blender": status.to_dict()}
+
+    async def handle_game_assets_blender_cleanup(self, params: dict) -> dict:
+        """模型清理: repair (Blender only), turn, scale to height, ground and centre."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="模型清理")
+        try:
+            options = check_cleanup_options(params)
+        except GameItemBlenderError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        blender = find_blender()
+        engine = "blender" if blender else "builtin"
+        save_dir = str(get_project_assets_dir(project.project_id))
+        out_path = self._refine_output_path(save_dir, "clean")
+        input_path = source.file_path or ""
+
+        async def work() -> dict[str, Any]:
+            if blender:
+                job = {"op": "cleanup", "input": input_path, "outputs": [out_path], "cleanup": options}
+                result = await run_blender_job(blender, job)
+                return {"path": out_path, "params": self._pick_stats(result["outputs"][0])}
+            await asyncio.to_thread(
+                normalize_transform, input_path, out_path,
+                height=options["height"], rotate_deg=options["rotate_deg"],
+                ground=options["ground"], center=options["center"],
+            )
+            return {"path": out_path, "params": {}}
+
+        extra = {**options, "repair": bool(options["repair"] and blender)}
+        return self._start_refine_job(project, source, "blender_cleanup", engine, extra, work)
+
+    async def handle_game_assets_action_merge(self, params: dict) -> dict:
+        """动作合并: every clip of the connected models in one GLB (built in, no Blender needed)."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        raw_ids = params.get("source_asset_ids")
+        if not isinstance(raw_ids, list):
+            raise GameRpcError("INVALID_PARAMS", "缺少 source_asset_ids")
+        ids = list(dict.fromkeys(str(i or "").strip() for i in raw_ids if str(i or "").strip()))
+        if len(ids) < 2:
+            raise GameRpcError("INVALID_PARAMS", "动作合并至少需要连接两个模型")
+        if len(ids) > MAX_MERGE_INPUTS:
+            raise GameRpcError("INVALID_PARAMS", f"动作合并一次最多 {MAX_MERGE_INPUTS} 个模型")
+        sources = [self._require_model_source(project, asset_id, action="动作合并") for asset_id in ids]
+        base = sources[0]
+        save_dir = str(get_project_assets_dir(project.project_id))
+        out_path = self._refine_output_path(save_dir, "merged")
+        paths = [s.file_path or "" for s in sources]
+        labels = [[str(n) for n in (s.params or {}).get("action_names") or []] for s in sources]
+
+        async def work() -> dict[str, Any]:
+            result = await asyncio.to_thread(merge_actions, paths, out_path, clip_labels=labels)
+            params = {"clips": result.clips, "skipped_channels": result.skipped_channels}
+            return {"path": out_path, "suffix": f"{len(result.clips)} 段", "params": params}
+
+        extra: dict[str, Any] = {"reference_asset_ids": ids}
+        # The merged GLB keeps the first model's rig, so motion cards can reuse it.
+        for key in ("meshy_rig", "skeleton"):
+            if key in (base.params or {}):
+                extra[key] = base.params[key]
+        return self._start_refine_job(project, base, "action_merge", "builtin", extra, work)
+
+    async def handle_game_assets_refine_check_status(self, params: dict) -> dict:
+        """Advance a refining card: report its background job once finished."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        placeholder_asset_id = str(params.get("placeholder_asset_id") or "").strip()
+        placeholder = next((a for a in project.assets if a.asset_id == placeholder_asset_id), None)
+        if placeholder is None or placeholder.status != "pending":
+            raise GameRpcError("ASSET_NOT_FOUND", f"未找到进行中的精修任务: {placeholder_asset_id}")
+        state = dict(placeholder.params or {})
+        kind = str(state.get("source") or "")
+        if kind not in _REFINE_LABELS:
+            raise GameRpcError("INVALID_PARAMS", "这个占位素材不是精修任务")
+        job = self._refine_jobs.get(placeholder_asset_id)
+        if job is None:
+            return self._finish_meshy_failed(project, placeholder_asset_id, "服务重启，精修任务已中断，请重新提交")
+        if not job.done():
+            return {"project": project.to_dict(), "status": "pending"}
+        self._refine_jobs.pop(placeholder_asset_id, None)
+        try:
+            item = job.result()
+        except (GameItemBlenderError, GlbError) as exc:
+            return self._finish_meshy_failed(project, placeholder_asset_id, f"{_REFINE_LABELS[kind]}失败: {exc}")
+        except Exception as exc:  # report unexpected failures on the card instead of leaving it pending
+            logger.exception("Refine job %s failed", placeholder_asset_id)
+            return self._finish_meshy_failed(project, placeholder_asset_id, f"{_REFINE_LABELS[kind]}失败: {exc!r}")
+        return await self._finish_refine(project, placeholder, state, item)
+
+    async def _finish_refine(
+        self,
+        project: GameProject,
+        placeholder: GameAsset,
+        state: dict[str, Any],
+        item: dict[str, Any],
+    ) -> dict:
+        kind = str(state["source"])
+        source_name = placeholder.name.removeprefix(f"{_REFINE_LABELS[kind]}中…（来自 ").removesuffix("）")
+        if kind == "action_merge":
+            source_name = source_name.split(" · ")[0]
+        keep = ("engine", "height", "rotate_deg", "ground", "center", "repair", "triangles_before", "reference_asset_ids", "meshy_rig", "skeleton")
+        base_params = {key: state[key] for key in keep if key in state}
+        stats = {**await self._read_stats(item["path"]), **(item.get("params") or {})}
+        suffix = f" {item['suffix']}" if item.get("suffix") else ""
+        project = self._store.delete_asset(project.project_id, placeholder.asset_id)
+        asset = GameAsset(
+            asset_id=f"gasset_{secrets.token_hex(4)}",
+            type="model",
+            name=f"{source_name} · {_REFINE_LABELS[kind]}{suffix}",
+            file_path=item["path"],
+            status="ready",
+            params={**base_params, **stats, "source": kind},
+            source_asset_id=placeholder.source_asset_id,
+        )
+        project = self._store.append_asset(project.project_id, asset)
+        return {"project": project.to_dict(), "status": "success", "asset": asset.to_dict()}
+
+    def _start_refine_job(
+        self,
+        project: GameProject,
+        source: GameAsset,
+        kind: str,
+        engine: str,
+        extra: dict[str, Any],
+        work: Any,
+    ) -> dict:
+        asset_id = f"gasset_{secrets.token_hex(4)}"
+        # The job runs in this process, so the placeholder id doubles as its job id.
+        placeholder = GameAsset(
+            asset_id=asset_id,
+            type="model",
+            name=f"{_REFINE_LABELS[kind]}中…（来自 {source.name}）",
+            status="pending",
+            params={"source": kind, "stage": "local", "engine": engine, "job_id": asset_id, **extra},
+            source_asset_id=source.asset_id,
+        )
+        project = self._store.append_asset(project.project_id, placeholder)
+        self._refine_jobs[asset_id] = asyncio.create_task(work())
+        return {"project": project.to_dict(), "placeholder_asset_id": asset_id, "job_id": asset_id, "engine": engine}
+
+    @staticmethod
+    def _refine_output_path(save_dir: str, prefix: str) -> str:
+        Path(save_dir).mkdir(parents=True, exist_ok=True)
+        return str(Path(save_dir) / f"model_{prefix}_{int(time.time())}_{secrets.token_hex(3)}.glb")
+
+    @staticmethod
+    def _pick_stats(output: dict[str, Any]) -> dict[str, Any]:
+        keep = ("triangles", "triangles_before", "merged_vertices", "removed_parts", "height")
+        return {key: output[key] for key in keep if key in output}
+
+    @staticmethod
+    async def _read_stats(path: str) -> dict[str, Any]:
+        try:
+            stats = await asyncio.to_thread(glb_stats, path)
+        except GlbError:
+            return {}
+        return {key: stats[key] for key in ("triangles", "joints", "clips", "height") if key in stats}
 
     # ------------------------------------------------------------------
     # 实验室画布（与导演模式 director.lab_canvas.save 同构）

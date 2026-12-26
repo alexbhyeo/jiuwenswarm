@@ -230,6 +230,9 @@ MULTIMODAL_RELOAD_ENV_KEYS = {
     "MESHY_ENABLED",
     "MESHY_API_BASE",
     "MESHY_API_KEY",
+    # Blender（游戏工坊 · 实验室：模型清理 / 减面）；路径留空时自动查找。
+    "BLENDER_ENABLED",
+    "BLENDER_PATH",
     "MUSIC_GEN_ENABLED",
     "MUSIC_GEN_API_BASE",
     "MUSIC_GEN_API_KEY",
@@ -401,6 +404,9 @@ CONFIG_SET_ENV_MAP = {
     "meshy_api_base": "MESHY_API_BASE",
     "meshy_api_key": "MESHY_API_KEY",
     "meshy_enabled": "MESHY_ENABLED",
+    # Blender（游戏工坊 · 实验室）：开关 + 可选的程序路径。
+    "blender_enabled": "BLENDER_ENABLED",
+    "blender_path": "BLENDER_PATH",
     # music generation - Design BGM slot.
     "music_gen_api_base": "MUSIC_GEN_API_BASE",
     "music_gen_api_key": "MUSIC_GEN_API_KEY",

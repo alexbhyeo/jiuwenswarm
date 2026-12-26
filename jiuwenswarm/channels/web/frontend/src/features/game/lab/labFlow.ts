@@ -13,6 +13,8 @@
  * 所以重建出来的卡片可以继续手点、继续往上下游连线。
  */
 
+import { modelRigFlags } from './labTypes';
+
 export type FlowAsset = {
   asset_id: string;
   type: string;
@@ -94,7 +96,27 @@ const CARD_BY_SOURCE: Record<string, { nodeType: string; inputHandle: string; ou
   meshy_to_3d: { nodeType: 'meshy_to_3d', inputHandle: 'image', outputHandle: 'model' },
   meshy_rig: { nodeType: 'meshy_rig', inputHandle: 'model', outputHandle: 'result' },
   meshy_animation: { nodeType: 'meshy_animation', inputHandle: 'model', outputHandle: 'result' },
+  // 模型精修卡片：模型清理、动作合并（多个输入模型，记在 reference_asset_ids）。
+  blender_cleanup: { nodeType: 'blender_cleanup', inputHandle: 'model', outputHandle: 'result' },
+  action_merge: { nodeType: 'action_merge', inputHandle: 'model', outputHandle: 'result' },
 };
+
+const REFINE_CARD_TYPES: Record<string, true> = { blender_cleanup: true, action_merge: true };
+
+/** A refining card's settings, read back from its output's params. */
+function refineCardData(nodeType: string, asset: FlowAsset | undefined): Record<string, unknown> {
+  const params = (asset?.params ?? {}) as Record<string, unknown>;
+  if (nodeType === 'blender_cleanup') {
+    return {
+      height: Number(params.height ?? 0) || 0,
+      rotateDeg: Number(params.rotate_deg ?? 0) || 0,
+      ground: params.ground !== false,
+      center: params.center !== false,
+      repair: params.repair !== false,
+    };
+  }
+  return {};
+}
 
 const IMAGE_TYPES = new Set(['character', 'world', 'image']);
 /** Output handle of each asset node type (GameImageNode / GameVideoNode /
@@ -366,6 +388,7 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
               // 自动绑定的产出要叠骨骼，还原时要带上来源标记（见
               // GameModelPartNode 对 data.source 的用法）。
               source: sourceOf(asset),
+              ...modelRigFlags((asset.params ?? {}) as Record<string, unknown>),
             };
       nodes.push({ id: key, type: nodeType, position: positionOf(key), data });
       continue;
@@ -415,6 +438,8 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
                     status: 'success',
                     resultAssetId: card.outputAssetIds[0],
                   }
+                : card.nodeType in REFINE_CARD_TYPES
+                  ? { ...refineCardData(card.nodeType, outputAsset), status: 'success', resultAssetId: card.outputAssetIds[0] }
                 : card.nodeType.startsWith('meshy_')
                   ? { ...meshyCardData(card.nodeType, outputAsset), status: 'success', resultAssetId: card.outputAssetIds[0] }
                 : card.nodeType === 'text_to_motion'

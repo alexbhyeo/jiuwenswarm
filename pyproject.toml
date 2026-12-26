@@ -207,6 +207,8 @@ jiuwenswarm = [
     "channels/process_cli/protocol/schema.json",
     "agents/harness/common/auto_harness/issue_fix/code_rule.txt",
     "server/runtime/agent_adapter/browser_runtime_network_guard.js",
+    # Run inside Blender by the Game Workshop refining cards (not an importable module)
+    "server/runtime/game/blender_scripts/*.py",
     "channels/web/frontend/dist/**/*",
     "channels/web/frontend/dist/*",
     "agents/harness/common/rsi/harness_config.yaml",

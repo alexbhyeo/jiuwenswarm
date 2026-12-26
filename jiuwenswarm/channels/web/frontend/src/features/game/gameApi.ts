@@ -39,6 +39,7 @@ export type MeshyAction = {
 };
 
 let meshyLibraryRequest: Promise<MeshyAction[]> | null = null;
+let blenderStatusRequest: Promise<GameRefineStatus> | null = null;
 
 // 上传视频用的分块大小，与设计画布的 file.upload_chunk 上传同一档。
 const VIDEO_UPLOAD_CHUNK_BYTES = 512 * 1024;
@@ -117,6 +118,13 @@ export type GameToModelStatusResult = {
   error?: string;
   asset?: GameAsset;
 };
+
+/** Engine the refining cards use (game.blender.status). */
+export type GameRefineStatus = {
+  blender: { available: boolean; path: string | null; version: string | null; enabled: boolean; error: string | null };
+};
+
+export type GameCleanupOptions = { height: number; rotateDeg: number; ground: boolean; center: boolean; repair: boolean };
 
 export type GameMeshOpSubmitResult = {
   project: GameProject;
@@ -207,6 +215,10 @@ const METHOD = {
   assetsMeshyRig: 'game.assets.meshy_rig',
   assetsMeshyAnimation: 'game.assets.meshy_animation',
   meshyAnimationLibrary: 'game.meshy.animation_library',
+  blenderStatus: 'game.blender.status',
+  assetsBlenderCleanup: 'game.assets.blender_cleanup',
+  assetsActionMerge: 'game.assets.action_merge',
+  assetsRefineCheckStatus: 'game.assets.refine_check_status',
   labCanvasSave: 'game.lab_canvas.save',
   labChatSend: 'game.lab_chat.send',
   filesTree: 'game.files.tree',
@@ -600,6 +612,42 @@ export const gameApi = {
     }
     return meshyLibraryRequest;
   },
+  /** Engine detection is cheap but runs Blender once; share one request per page. */
+  blenderStatus: async (refresh = false): Promise<GameRefineStatus> => {
+    if (!blenderStatusRequest || refresh) {
+      blenderStatusRequest = webRequest<GameRefineStatus>(METHOD.blenderStatus, {}, { timeoutMs: 60_000 }).catch((err) => {
+        blenderStatusRequest = null;
+        throw err;
+      });
+    }
+    return blenderStatusRequest;
+  },
+  blenderCleanup: async (projectId: string, sourceAssetId: string, options: GameCleanupOptions): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsBlenderCleanup,
+      {
+        project_id: projectId,
+        source_asset_id: sourceAssetId,
+        height: options.height,
+        rotate_deg: options.rotateDeg,
+        ground: options.ground,
+        center: options.center,
+        repair: options.repair,
+      },
+      { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
+    ),
+  actionMerge: async (projectId: string, sourceAssetIds: string[]): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsActionMerge,
+      { project_id: projectId, source_asset_ids: sourceAssetIds },
+      { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
+    ),
+  checkRefineStatus: async (projectId: string, placeholderAssetId: string, jobId: string): Promise<GameToModelStatusResult> =>
+    webRequest<GameToModelStatusResult>(
+      METHOD.assetsRefineCheckStatus,
+      { project_id: projectId, placeholder_asset_id: placeholderAssetId, job_id: jobId },
+      { timeoutMs: GAME_DECOMPOSE_STATUS_TIMEOUT_MS }
+    ),
   checkMeshyStatus: async (
     projectId: string,
     placeholderAssetId: string,

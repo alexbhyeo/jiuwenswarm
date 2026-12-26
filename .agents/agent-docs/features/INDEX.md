@@ -528,6 +528,7 @@ generated: true
 | [F_20261120_1601_game-lab-chat-agent](F_20261120_1601_game-lab-chat-agent.md) | F | 游戏工坊实验室助手——只调处理卡片的对话智能体 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261224_1618_game-lab-rigged-characters](F_20261224_1618_game-lab-rigged-characters.md) | F | 游戏工坊实验室——从海报做出带骨骼和动画的游戏角色 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-settings"></a>
 
@@ -539,6 +540,7 @@ generated: true
 | [F_20261111_1755_team-leader-goal](F_20261111_1755_team-leader-goal.md) | F | 调度模式领导目标驱动设置实施与验证 | alan_cheng | [D-20261111-1722-team-goal-config](../designs/active/D_20261111_1722_team-goal-config/design.md) |
 | [F_20261202_2305_vllm-omni-duplex-protocol](F_20261202_2305_vllm-omni-duplex-protocol.md) | F | vLLM-Omni Web 双工与服务端工具执行 | chickeyton | [D-20261202-2112-vllm-omni-duplex-protocol](../designs/proposals/D_20261202_2112_vllm-omni-duplex-protocol/design.md) |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-trajectory"></a>
 
@@ -589,6 +591,7 @@ generated: true
 | [F_20261202_1605_ptc-mode-p0](F_20261202_1605_ptc-mode-p0.md) | F | PTC 模式 P0 与跨脚本状态、输出治理特性实施 | yangzequ | [D-20261202-1105-ptc-mode](../designs/active/D_20261202_1105_ptc-mode/design.md) |
 | [F_20261207_0143_external-cli-history-and-hint-fixes](F_20261207_0143_external-cli-history-and-hint-fixes.md) | F | 三方 CLI 路径历史与落闸提示修复（#6753 六笔） | yuhaiquan | 无独立 D：#6753 的系列缺陷修复（需求来自用户实测反馈），无独立设计文档；行为目标以既有 spec 槽位（external_cli 扁平投影/保存管线/前端设置组件）与用户确认为准。 |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-common-e2a"></a>
 
@@ -609,6 +612,7 @@ generated: true
 | [F_20261209_1122_plugin-package-api-v2](F_20261209_1122_plugin-package-api-v2.md) | F | Agent 插件接口 v2 | ray_le | 无独立 D：本文整理现有 v2 接口契约并与实现核对，未单独编写设计文档。 |
 | [F_20261209_1537_design-dead-code-cleanup](F_20261209_1537_design-dead-code-cleanup.md) | F | Design 废弃编排、旧入口与状态通信清理 | 一个不留意 | 无独立 D：用户明确授权分析、迭代清理 Design 死代码并推送分支；沿用现有运行契约，无独立设计。 |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 
@@ -911,6 +915,7 @@ generated: true
 | [F_20261210_1050_deferred_tool_catalog_prefix](F_20261210_1050_deferred_tool_catalog_prefix.md) | F | 默认渐进式工具目录前置与短描述 | yanzhijun | 无独立 D：用户明确指定仅调整默认延迟工具的首份逐项目录，未独立建 D。 |
 | [F_20261210_1702_request-time-runtime-attachment](F_20261210_1702_request-time-runtime-attachment.md) | F | 用户请求时间移入运行时附件 | yanzhijun | 无独立 D：用户直接指定此次提示词投影调整，未单独建立设计文档。 |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261205_1142_openjiuwen-security-jiuwenbox](F_20261205_1142_openjiuwen-security-jiuwenbox.md) | feature | Swarm 本机 JiuwenBox 切换至 openjiuwen-security | NickFuryXXX | 无独立 D：本次按已确认的本地启动和调用范围迁移，沿用 sandbox 配置契约。 |
 
 <a id="module-jiuwenswarm-server-runtime-design"></a>
@@ -937,6 +942,7 @@ generated: true
 |---|---|---|---|---|
 | [F_20261120_1601_game-lab-chat-agent](F_20261120_1601_game-lab-chat-agent.md) | F | 游戏工坊实验室助手——只调处理卡片的对话智能体 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-game"></a>
 
@@ -947,6 +953,7 @@ generated: true
 | [F_20261120_1601_game-lab-chat-agent](F_20261120_1601_game-lab-chat-agent.md) | F | 游戏工坊实验室助手——只调处理卡片的对话智能体 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261224_1618_game-lab-rigged-characters](F_20261224_1618_game-lab-rigged-characters.md) | F | 游戏工坊实验室——从海报做出带骨骼和动画的游戏角色 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-gateway_adapter"></a>
 

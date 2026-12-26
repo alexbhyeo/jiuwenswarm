@@ -23,13 +23,13 @@ const trashIcon = (
   </svg>
 );
 
-function useConnected<T>(nodeId: string, handleId: string): T[] {
+export function useConnected<T>(nodeId: string, handleId: string): T[] {
   const connections = useNodeConnections({ id: nodeId, handleType: 'target', handleId });
   const sourceData = useNodesData(connections.map((c) => c.source));
   return sourceData.map((d) => d.data as unknown as T);
 }
 
-function Header({ id, title, testid }: { id: string; title: string; testid: string }) {
+export function Header({ id, title, testid }: { id: string; title: string; testid: string }) {
   const { t } = useTranslation();
   const actions = useGameLabActions();
   return (
@@ -42,7 +42,7 @@ function Header({ id, title, testid }: { id: string; title: string; testid: stri
   );
 }
 
-function Footer({ data, prefix, onSubmit, disabled, testid }: {
+export function Footer({ data, prefix, onSubmit, disabled, testid }: {
   data: { status: string; error?: string };
   prefix: string;
   onSubmit: () => void;

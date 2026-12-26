@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { settingsActionIcons } from '../../../../assets/settings';
 import { Button, Switch } from '../../../../components/ui';
@@ -16,6 +16,7 @@ import { parseConfigBoolean, toConfigBoolean } from '../../services/settingsCont
 import { useSettingsFormDialogClose } from '../../services/useSettingsFormDialogClose';
 import { useSettingsServices } from '../../services/SettingsServicesProvider';
 import { useSettingsSource } from '../../services/SettingsSourceProvider';
+import { gameApi, type GameRefineStatus } from '../../../game/gameApi';
 import { GenerationModelConfigDialog } from './GenerationModelConfigDialog';
 import { isGenerationSlotConfigured, type GenerationSlot } from './generationModels';
 import './AgentSettings.css';
@@ -742,4 +743,110 @@ export function TripoSettings(props: SettingsCustomItemProps) {
 
 export function MeshySettings(props: SettingsCustomItemProps) {
   return <CredentialSlotSettings {...props} slot={meshySlot} />;
+}
+
+/** Blender for the Lab's refining cards. The switch counts an empty value as
+ *  on, and the path is optional (empty means search the usual install
+ *  locations), so unlike the credential slots nothing has to be filled in. */
+export function BlenderSettings({ disabled }: SettingsCustomItemProps) {
+  const { t } = useTranslation();
+  const { isConnected } = useSettingsServices();
+  const { values, savingKeys, save } = useSettingsSource();
+  const [dialog, setDialog] = useState(false);
+  const [status, setStatus] = useState<GameRefineStatus | null>(null);
+  const [checking, setChecking] = useState(false);
+  const rawEnabled = String(values.blender_enabled ?? '').trim();
+  const enabled = rawEnabled === '' || parseConfigBoolean(values.blender_enabled);
+  const path = String(values.blender_path ?? '').trim();
+  const busy = savingKeys.has('blender_enabled') || savingKeys.has('blender_path');
+  const name = t('settingsPanel.fields.blender_enabled.title');
+
+  const detect = async () => {
+    setChecking(true);
+    try {
+      setStatus(await gameApi.blenderStatus(true));
+    } catch {
+      setStatus(null);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isConnected) void detect();
+    // Re-detect whenever the switch or the path changes.
+  }, [isConnected, rawEnabled, path]);
+
+  const saveConfig: SaveConfig = (updates, operation) => save(updates, operation);
+  const found = status?.blender.available ? status.blender.version : null;
+  const summary = !enabled
+    ? t('settingsPanel.agent.blenderOff')
+    : found
+      ? t('settingsPanel.agent.blenderFound', { version: found })
+      : t('settingsPanel.agent.blenderMissing');
+
+  return (
+    <>
+      <SettingRow
+        className="settings-agent-media__row"
+        title={name}
+        description={t('settingsPanel.fields.blender_enabled.description')}
+        subSettings={
+          <div className="settings-agent-media__model-card" data-testid="settings-blender-status">
+            <strong className="settings-agent-media__model-name">{checking ? '…' : summary}</strong>
+            <span>{path ? t('settingsPanel.agent.blenderPathSet', { path }) : t('settingsPanel.agent.blenderPathAuto')}</span>
+            <div className="settings-agent-media__actions">
+              <Button
+                variant="quiet"
+                size="sm"
+                icon={<settingsActionIcons.edit aria-hidden />}
+                title={t('settingsPanel.agent.blenderConfigTitle')}
+                aria-label={t('settingsPanel.agent.blenderConfigTitle')}
+                disabled={disabled || !isConnected || busy}
+                onClick={() => setDialog(true)}
+              />
+              {path ? (
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  icon={<settingsActionIcons.delete aria-hidden />}
+                  title={t('settingsPanel.agent.blenderClearPath')}
+                  aria-label={t('settingsPanel.agent.blenderClearPath')}
+                  disabled={disabled || !isConnected || busy}
+                  onClick={() => void saveConfig({ blender_path: '' }, 'settingsPanel.fields.blender_path.title').catch(() => {})}
+                />
+              ) : null}
+              <Button
+                variant="quiet"
+                size="sm"
+                disabled={!isConnected || checking}
+                onClick={() => void detect()}
+                data-testid="settings-blender-refresh"
+              >
+                {t('settingsPanel.agent.blenderRefresh')}
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        <Switch
+          checked={enabled}
+          disabled={disabled || !isConnected || busy}
+          aria-label={t('settingsPanel.agent.toggleCapability', { name })}
+          onChange={(next) =>
+            void saveConfig({ blender_enabled: toConfigBoolean(next) }, 'settingsPanel.fields.blender_enabled.title').catch(() => {})
+          }
+        />
+      </SettingRow>
+      {dialog ? (
+        <AgentConfigDialog
+          titleKey="settingsPanel.agent.blenderConfigTitle"
+          fields={['blender_path']}
+          config={values}
+          save={saveConfig}
+          onClose={() => setDialog(false)}
+        />
+      ) : null}
+    </>
+  );
 }

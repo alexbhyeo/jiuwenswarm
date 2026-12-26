@@ -1901,6 +1901,14 @@
       "tripoConfigTitle": "配置 3D 分解凭据",
       "tripoConfigured": "已配置",
       "meshyConfigTitle": "配置 Meshy 动作凭据",
+      "blenderConfigTitle": "设置 Blender 程序路径",
+      "blenderFound": "已找到 {{version}}",
+      "blenderMissing": "未找到 Blender：模型清理改用内置方式",
+      "blenderOff": "已关闭：模型清理使用内置方式",
+      "blenderPathAuto": "路径：自动查找",
+      "blenderPathSet": "路径：{{path}}",
+      "blenderRefresh": "重新检测",
+      "blenderClearPath": "改回自动查找",
       "musicGenConfigTitle": "配置音乐生成模型",
       "toggleCapability": "切换{{name}}能力",
       "saveAndEnable": "保存并启用",
@@ -2337,6 +2345,14 @@
       "meshy_api_key": {
         "title": "API 密钥",
         "placeholder": "例如 msy_..."
+      },
+      "blender_enabled": {
+        "title": "Blender 模型精修",
+        "description": "实验室的模型清理卡片使用本机安装的 Blender（免费，在本机运行）。没有 Blender 时卡片仍可使用内置方式：只摆正和缩放模型，不修复网格。"
+      },
+      "blender_path": {
+        "title": "Blender 程序路径",
+        "placeholder": "例如 /Applications/Blender.app"
       },
       "meshy_enabled": {
         "title": "Meshy 动作",
@@ -9903,7 +9919,9 @@
         "meshyImage": "Meshy 生图",
         "meshyTo3d": "Meshy 图转3D",
         "meshyRig": "Meshy 绑定",
-        "meshyAnimation": "Meshy 动作库"
+        "meshyAnimation": "Meshy 动作库",
+        "blenderCleanup": "模型清理",
+        "actionMerge": "动作合并"
       },
       "rigTypes": {
         "biped": "双足人形",
@@ -10072,6 +10090,38 @@
         "statusRunning": "转换中…（约 1–3 分钟）",
         "statusSuccess": "已生成 3D 模型，可在创作面板「3D 模型」里查看",
         "statusFailedGeneric": "转换失败"
+      },
+      "refine": {
+        "engineBlender": "引擎：{{version}}（本机，免费）"
+      },
+      "blenderCleanup": {
+        "title": "模型清理",
+        "sourceConnected": "模型：{{name}}",
+        "sourceMissing": "从左侧连接一个 3D 模型",
+        "engineBuiltin": "引擎：内置（未找到 Blender：只摆正和缩放，不修复网格）",
+        "heightKeep": "保持原尺寸",
+        "height": "身高 {{height}} 米",
+        "rotateNone": "不旋转",
+        "rotate": "旋转 {{deg}}°",
+        "ground": "站到地面",
+        "center": "居中",
+        "repair": "修复网格（合并重复点、去掉碎片、统一法线）",
+        "repairNeedsBlender": "修复网格需要 Blender",
+        "action": "清理",
+        "statusRunning": "清理中…",
+        "statusSuccess": "清理后的模型已生成，可在创作面板的 3D 模型中查看",
+        "statusFailedGeneric": "模型清理失败"
+      },
+      "actionMerge": {
+        "title": "动作合并",
+        "sourceMissing": "从左侧连接同一角色的两个或更多带动作的模型",
+        "base": "网格和骨架来自：{{name}}",
+        "clipSources": "另取 {{count}} 个模型的动作：{{names}}",
+        "engine": "引擎：内置（不需要 Blender）",
+        "action": "合并",
+        "statusRunning": "合并中…",
+        "statusSuccess": "包含全部动作的模型已生成，可在创作面板的 3D 模型中查看",
+        "statusFailedGeneric": "动作合并失败"
       },
       "meshyRig": {
         "title": "Meshy 绑定",

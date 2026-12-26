@@ -168,6 +168,9 @@ export const SETTINGS_CONFIG_FIELDS: readonly ConfigFieldContract[] = [
   envField('meshy_api_base', 'agent', 'text', 'MESHY_API_BASE'),
   envField('meshy_api_key', 'agent', 'text', 'MESHY_API_KEY'),
   envField('meshy_enabled', 'agent', 'boolean', 'MESHY_ENABLED'),
+  // Blender 模型精修：开关（留空视为开启）+ 可选的程序路径（留空自动查找）。
+  envField('blender_enabled', 'agent', 'boolean', 'BLENDER_ENABLED'),
+  envField('blender_path', 'agent', 'text', 'BLENDER_PATH'),
   // Music generation - Design mode BGM slot (call_music_model).
   envField('music_gen_api_base', 'experimental', 'text', 'MUSIC_GEN_API_BASE'),
   envField('music_gen_api_key', 'experimental', 'text', 'MUSIC_GEN_API_KEY'),

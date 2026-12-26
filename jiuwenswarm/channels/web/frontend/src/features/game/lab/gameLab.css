@@ -421,3 +421,9 @@
   border-radius: 6px;
   background: var(--color-surface-muted, #f3f4f6);
 }
+
+/* Refining cards: which engine runs the card (Blender or built-in). */
+.game-lab-refine-engine {
+  font-size: 11px;
+  opacity: 0.85;
+}
