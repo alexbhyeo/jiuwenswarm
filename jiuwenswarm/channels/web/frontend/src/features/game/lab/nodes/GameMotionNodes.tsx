@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useGameLabActions } from '../GameLabActionsContext';
 import {
   MOTION_DURATIONS,
+  MOTION_CLIP_NAME_MAX,
   MOTION_PROMPT_MAX,
   MOTION_VIDEO_ACCEPT,
   type GameModelPartNodeData,
@@ -76,6 +77,16 @@ export function GameTextToMotionNode({ id, data }: NodeProps & { data: GameTextT
           disabled={busy}
           onChange={(e) => actions.patchTextToMotionNode(id, { prompt: e.target.value })}
           data-testid={testid('-prompt')}
+        />
+        <input
+          className="game-lab-node-hint-input"
+          placeholder={t('gameWorkshop.lab.motionClipName.placeholder')}
+          title={t('gameWorkshop.lab.motionClipName.hintText')}
+          value={data.clipName ?? ''}
+          maxLength={MOTION_CLIP_NAME_MAX}
+          disabled={busy}
+          onChange={(e) => actions.patchTextToMotionNode(id, { clipName: e.target.value })}
+          data-testid={testid('-clip-name')}
         />
         <select
           className="game-lab-node-granularity"
@@ -168,6 +179,16 @@ export function GameVideoToMotionNode({ id, data }: NodeProps & { data: GameVide
         >
           {data.uploading ? t(`${prefix}.uploading`) : t(`${prefix}.upload`)}
         </button>
+        <input
+          className="game-lab-node-hint-input"
+          placeholder={t('gameWorkshop.lab.motionClipName.placeholder')}
+          title={t('gameWorkshop.lab.motionClipName.hintVideo')}
+          value={data.clipName ?? ''}
+          maxLength={MOTION_CLIP_NAME_MAX}
+          disabled={busy}
+          onChange={(e) => actions.patchVideoToMotionNode(id, { clipName: e.target.value })}
+          data-testid={testid('-clip-name')}
+        />
         <button
           type="button"
           className="game-lab-node-decompose-button"

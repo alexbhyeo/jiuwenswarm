@@ -10092,6 +10092,11 @@
         "statusSuccess": "3D model ready; see 3D models in the Create panel",
         "statusFailedGeneric": "Couldn't convert"
       },
+      "motionClipName": {
+        "placeholder": "Clip name (optional), e.g. Silat",
+        "hintText": "Name of the clip inside the model file; left empty, the first words of the description are used",
+        "hintVideo": "Name of the clip inside the model file; left empty, the video's name is used"
+      },
       "lighting": {
         "turnOn": "Turn model lighting on",
         "turnOff": "Turn model lighting off"

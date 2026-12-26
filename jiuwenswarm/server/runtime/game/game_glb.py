@@ -13,6 +13,8 @@ where it is not installed:
   and scaled to a height, by wrapping the scene in one new root node. The
   mesh data is not touched, so it works on rigged and animated models too.
 - ``glb_stats``: triangles, vertices, joints and clips, for the card.
+- ``rename_clips``: give animation clips readable names (Meshy names motion
+  clips after its task ids).
 
 Only binary glTF 2.0 with one embedded buffer is handled, which is what
 Meshy, Tripo and Blender write.
@@ -216,6 +218,24 @@ def merge_actions(paths: list[str], out_path: str, *, clip_labels: list[list[str
         raise GlbError("SKELETON_MISMATCH", "没有能合并的动作：其它模型的骨骼名称和第一个模型对不上")
     write_glb(base, out_path)
     return MergeResult(clips=[str(a.get("name")) for a in animations], skipped_channels=skipped)
+
+
+def rename_clips(path: str, names: list[str]) -> list[str]:
+    """Rename the file's clips in order (extra clips keep their names).
+
+    Returns the clip names after renaming.
+
+    Raises:
+        GlbError: The file is not a readable GLB.
+    """
+    model = read_glb(path)
+    animations = model.doc.get("animations") or []
+    used: set[str] = set()
+    for i, anim in enumerate(animations):
+        wanted = names[i].strip() if i < len(names) and names[i].strip() else str(anim.get("name") or f"Clip {i + 1}")
+        anim["name"] = _unique(wanted, used)
+    write_glb(model, path)
+    return [str(a["name"]) for a in animations]
 
 
 def _label(labels: list[list[str]] | None, file_index: int, anim_index: int, default: str) -> str:

@@ -10091,6 +10091,11 @@
         "statusSuccess": "已生成 3D 模型，可在创作面板「3D 模型」里查看",
         "statusFailedGeneric": "转换失败"
       },
+      "motionClipName": {
+        "placeholder": "动作名称（可选），例如 Silat",
+        "hintText": "模型文件里这段动作的名称；留空时取动作描述的前几个词",
+        "hintVideo": "模型文件里这段动作的名称；留空时取视频的名称"
+      },
       "lighting": {
         "turnOn": "打开模型光照",
         "turnOff": "关闭模型光照"

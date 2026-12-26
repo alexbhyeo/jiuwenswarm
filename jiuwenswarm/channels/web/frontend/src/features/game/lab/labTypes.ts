@@ -175,6 +175,8 @@ export type GameVideoNodeData = {
  *  `prime` (FBX, higher quality) or `swift` (BVH, cheaper). */
 export type GameTextToMotionNodeData = GameMeshOpNodeData & {
   prompt: string;
+  /** Name for the clip in the GLB; empty takes the first words of the prompt. */
+  clipName?: string;
   duration: number;
   mode: 'prime' | 'swift';
 };
@@ -183,10 +185,13 @@ export type GameTextToMotionNodeData = GameMeshOpNodeData & {
  *  `uploading` is set while a picked local video is being uploaded. */
 export type GameVideoToMotionNodeData = GameMeshOpNodeData & {
   uploading?: boolean;
+  /** Name for the clip in the GLB; empty takes the video's name. */
+  clipName?: string;
 };
 
 export const MOTION_DURATIONS = [2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 export const MOTION_PROMPT_MAX = 400;
+export const MOTION_CLIP_NAME_MAX = 40;
 /** Meshy takes MP4, MOV or AVI up to 200 MB, 2–60 s long. */
 export const MOTION_VIDEO_MAX_BYTES = 200_000_000;
 export const MOTION_VIDEO_ACCEPT = '.mp4,.mov,.avi,video/mp4,video/quicktime,video/x-msvideo';

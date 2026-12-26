@@ -520,11 +520,12 @@ export const gameApi = {
     sourceAssetId: string,
     prompt: string,
     duration: number,
-    mode: string
+    mode: string,
+    clipName = ''
   ): Promise<GameToModelSubmitResult> =>
     webRequest<GameToModelSubmitResult>(
       METHOD.assetsTextToMotion,
-      { project_id: projectId, source_asset_id: sourceAssetId, prompt, duration, mode },
+      { project_id: projectId, source_asset_id: sourceAssetId, prompt, duration, mode, clip_name: clipName.trim() },
       { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
     ),
   /** Meshy 视频转动作：照着一个视频素材里的动作驱动角色模型。提交要把视频和
@@ -532,11 +533,12 @@ export const gameApi = {
   videoToMotion: async (
     projectId: string,
     sourceAssetId: string,
-    videoAssetId: string
+    videoAssetId: string,
+    clipName = ''
   ): Promise<GameToModelSubmitResult> =>
     webRequest<GameToModelSubmitResult>(
       METHOD.assetsVideoToMotion,
-      { project_id: projectId, source_asset_id: sourceAssetId, video_asset_id: videoAssetId },
+      { project_id: projectId, source_asset_id: sourceAssetId, video_asset_id: videoAssetId, clip_name: clipName.trim() },
       { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
     ),
   /** Meshy 生图：有参考图时走图生图，没有时走文生图；产出一张角色/世界图片。 */

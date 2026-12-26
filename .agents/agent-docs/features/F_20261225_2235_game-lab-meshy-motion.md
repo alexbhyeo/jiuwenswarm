@@ -5,7 +5,7 @@ type: F
 author: alexbhyeo
 author_email: alexbhyeo@users.noreply.github.com
 created: 2026-12-25 22:35
-updated: 2026-12-25 23:50
+updated: 2026-12-26 12:44
 designs:
   - D-20261116-1047-game-workshop-lab
 modules:
@@ -18,6 +18,7 @@ modules:
   - jiuwenswarm/channels/web/frontend/src/features/settings
 files:
   - jiuwenswarm/server/runtime/game/game_item_meshy.py
+  - jiuwenswarm/server/runtime/game/game_glb.py
   - jiuwenswarm/server/runtime/game/game_manager.py
   - jiuwenswarm/server/runtime/game/game_lab_chat.py
   - jiuwenswarm/server/runtime/agent_adapter/interface.py
@@ -187,6 +188,21 @@ params 里（单任务卡片 `stage=task`，动作类卡片 `prepare → animate
 - 自动化测试：`tests/unit_tests/server/runtime/ -k game` 93 passed（新增 19 个 Meshy 卡片用例：
   生图带参考图、拒绝无效参考、图转3D 后用任务 id 绑定、无任务时上传、动作库复用绑定、动作 id 校验、
   动作库 RPC、请求体与输入校验）；前端 `test:game-lab-flow` 18/18（新增 Meshy 四卡片还原）。
+
+## 动作片段命名（2026-12-26）
+
+Meshy 套用动作返回的 GLB 用内部任务 id 给片段命名（例如 `_01a2b0a0_aa61_…`），在游戏引擎和
+动作合并卡片里都很难认。
+
+- 文字转动作、视频转动作卡片新增可选的"动作名称"输入（最多 40 字符，RPC 参数 `clip_name`）。
+  留空时自动取名：文字转动作取描述的前 4 个英文词（首字母大写）或中文描述的第一个短句（最多 12 字）；
+  视频转动作取视频名。
+- `_advance_motion_apply` 下载结果后用 `game_glb.rename_clips` 改写片段名，并把名称记入素材的
+  `params.clip_name`。重流程图时卡片会还原这个名称。改名失败只记日志，不让卡片失败。
+- 动作库卡片产出的片段名本来就可读（如 `Thrust_Slash`），不改。
+- 验证：`test_game_assets_motion.py` 新增用例，覆盖输入名称写进 GLB、超长名称拒绝（不会发出 Meshy 请求）、
+  默认名称规则、重名去重；原有两条流程用例补上默认名称断言。
+  my_game 中 Hang Tuah 的 silat 动作（`gasset_8f9270ed`）已把片段改名为 `Silat`。
 
 ## 遗留与限制
 

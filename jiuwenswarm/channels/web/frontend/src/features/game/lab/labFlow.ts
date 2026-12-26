@@ -447,6 +447,13 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
                       prompt: String(((outputAsset?.params ?? {}) as Record<string, unknown>).prompt ?? ''),
                       duration: Number(((outputAsset?.params ?? {}) as Record<string, unknown>).duration ?? 4) || 4,
                       mode: ((outputAsset?.params ?? {}) as Record<string, unknown>).mode === 'swift' ? 'swift' : 'prime',
+                      clipName: String(((outputAsset?.params ?? {}) as Record<string, unknown>).clip_name ?? ''),
+                      status: 'success',
+                      resultAssetId: card.outputAssetIds[0],
+                    }
+                : card.nodeType === 'video_to_motion'
+                  ? {
+                      clipName: String(((outputAsset?.params ?? {}) as Record<string, unknown>).clip_name ?? ''),
                       status: 'success',
                       resultAssetId: card.outputAssetIds[0],
                     }

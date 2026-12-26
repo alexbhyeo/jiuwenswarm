@@ -1022,7 +1022,7 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
       const modelId = connectedAssetId(nodeId, 'model');
       if (!node || !modelId) return;
       const data = node.data as GameTextToMotionNodeData;
-      startMotion(nodeId, gameApi.textToMotion(projectIdRef.current, modelId, data.prompt, data.duration, data.mode));
+      startMotion(nodeId, gameApi.textToMotion(projectIdRef.current, modelId, data.prompt, data.duration, data.mode, data.clipName));
     },
     [nodes, connectedAssetId, startMotion]
   );
@@ -1032,9 +1032,10 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
       const modelId = connectedAssetId(nodeId, 'model');
       const videoId = connectedAssetId(nodeId, 'video');
       if (!modelId || !videoId) return;
-      startMotion(nodeId, gameApi.videoToMotion(projectIdRef.current, modelId, videoId));
+      const clipName = (nodes.find((n) => n.id === nodeId)?.data as GameVideoToMotionNodeData | undefined)?.clipName;
+      startMotion(nodeId, gameApi.videoToMotion(projectIdRef.current, modelId, videoId, clipName));
     },
-    [connectedAssetId, startMotion]
+    [nodes, connectedAssetId, startMotion]
   );
 
   const patchMeshyNode = useCallback(

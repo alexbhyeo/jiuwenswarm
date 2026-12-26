@@ -59,7 +59,7 @@ from jiuwenswarm.server.runtime.game.game_item_blender import (
     find_blender,
     run_blender_job,
 )
-from jiuwenswarm.server.runtime.game.game_glb import GlbError, glb_stats, merge_actions, normalize_transform
+from jiuwenswarm.server.runtime.game.game_glb import GlbError, glb_stats, merge_actions, normalize_transform, rename_clips
 from jiuwenswarm.server.runtime.game.game_store import (
     GAME_ASSET_TYPES,
     GameAsset,
@@ -98,6 +98,35 @@ _REFINE_LABELS = {
     "action_merge": "动作合并",
 }
 MAX_MERGE_INPUTS = 20
+# Text / video to motion: readable clip names (Meshy names clips after task ids).
+CLIP_NAME_MAX_CHARS = 40
+_DEFAULT_CLIP_WORDS = 4
+_DEFAULT_CLIP_CHARS = 12
+
+
+def _clip_name(raw: Any) -> str:
+    """Validate an optional clip name from a motion card.
+
+    Raises:
+        GameRpcError: The name is longer than ``CLIP_NAME_MAX_CHARS``.
+    """
+    name = " ".join(str(raw or "").split())
+    if len(name) > CLIP_NAME_MAX_CHARS:
+        raise GameRpcError("INVALID_PARAMS", f"动作名称不能超过 {CLIP_NAME_MAX_CHARS} 个字符")
+    return name
+
+
+def _default_clip_name(text: str) -> str:
+    """A short clip name from a prompt or video name: the first few words
+    (or characters, for text without spaces), letters and digits only."""
+    cleaned = "".join(ch if ch.isalnum() else " " for ch in text)
+    words = cleaned.split()
+    if not words:
+        return "Motion"
+    if not text.isascii():
+        # Chinese and similar prompts: the first phrase, cut short.
+        return words[0][:_DEFAULT_CLIP_CHARS]
+    return " ".join(w.capitalize() for w in words[:_DEFAULT_CLIP_WORDS])[:CLIP_NAME_MAX_CHARS]
 
 # Meshy cards, by asset ``params.source``.
 _MESHY_LABELS = {
@@ -1103,6 +1132,7 @@ class GameManager:
             project, str(params.get("source_asset_id") or "").strip(), action="文字转动作"
         )
         prompt = str(params.get("prompt") or "").strip()
+        clip_name = _clip_name(params.get("clip_name"))
         mode = str(params.get("mode") or DEFAULT_MOTION_MODE).strip()
         raw_duration = params.get("duration")
         duration = DEFAULT_DURATION if raw_duration in (None, "") else raw_duration
@@ -1110,7 +1140,12 @@ class GameManager:
             motion_task_id = await self._meshy.submit_text_to_motion(prompt, duration, mode)
         except GameItemMeshyError as exc:
             raise GameRpcError(exc.code, str(exc)) from exc
-        extra = {"prompt": prompt, "duration": float(duration), "mode": mode}
+        extra = {
+            "prompt": prompt,
+            "duration": float(duration),
+            "mode": mode,
+            "clip_name": clip_name or _default_clip_name(prompt),
+        }
         return await self._start_motion(project, source, "text_to_motion", motion_task_id, extra)
 
     async def handle_game_assets_video_to_motion(self, params: dict) -> dict:
@@ -1120,6 +1155,7 @@ class GameManager:
             project, str(params.get("source_asset_id") or "").strip(), action="视频转动作"
         )
         video_asset_id = str(params.get("video_asset_id") or "").strip()
+        clip_name = _clip_name(params.get("clip_name"))
         video = next((a for a in project.assets if a.asset_id == video_asset_id), None)
         if video is None or video.type != "video" or video.status != "ready" or not video.file_path:
             raise GameRpcError("INVALID_PARAMS", "视频转动作需要先连接一个已就绪的视频素材")
@@ -1127,7 +1163,11 @@ class GameManager:
             motion_task_id = await self._meshy.submit_video_to_motion(video.file_path)
         except GameItemMeshyError as exc:
             raise GameRpcError(exc.code, str(exc)) from exc
-        extra = {"video_asset_id": video_asset_id, "video_name": video.name}
+        extra = {
+            "video_asset_id": video_asset_id,
+            "video_name": video.name,
+            "clip_name": clip_name or _default_clip_name(Path(video.name).stem),
+        }
         return await self._start_motion(project, source, "video_to_motion", motion_task_id, extra)
 
     async def _submit_meshy_rig(self, source: GameAsset, rig_type: str) -> str:
@@ -1328,12 +1368,18 @@ class GameManager:
             )
         except GameItemMeshyError as exc:
             return {"project": project.to_dict(), "status": "pending", "error": str(exc)}
+        clip_name = str(state.get("clip_name") or "")
+        if clip_name:
+            try:
+                await asyncio.to_thread(rename_clips, model_path, [clip_name])
+            except (GlbError, OSError) as exc:  # a naming problem must not fail the card
+                logger.warning("Could not name the motion clip %r: %s", clip_name, exc)
 
         source_name = self._meshy_source_name(placeholder, kind)
         project = self._store.delete_asset(project.project_id, placeholder.asset_id)
         result_params = {
             key: state[key]
-            for key in ("prompt", "duration", "mode", "video_asset_id", "video_name", "action_ids", "action_names")
+            for key in ("prompt", "duration", "mode", "video_asset_id", "video_name", "action_ids", "action_names", "clip_name")
             if key in state
         }
         result_params.update(

@@ -174,6 +174,8 @@ async def test_text_to_motion_runs_rig_motion_then_apply(manager: gm.GameManager
         "meshy_rig_task_id": "rig-1",
         "motion_task_id": "motion-1",
         "animation_task_id": "anim-1",
+        # No name was typed, so the prompt's first phrase names the clip.
+        "clip_name": "挥手",
     }
     remaining = [a["asset_id"] for a in final["project"]["assets"]]
     assert submitted["placeholder_asset_id"] not in remaining
@@ -223,6 +225,7 @@ async def test_video_to_motion_uses_the_video_asset(manager: gm.GameManager, pro
     assert final["asset"]["name"] == "主角模型 · 视频转动作"
     assert final["asset"]["params"]["video_asset_id"] == "gasset_video"
     assert final["asset"]["params"]["video_name"] == "跳舞视频"
+    assert final["asset"]["params"]["clip_name"] == "跳舞视频"
 
 
 @pytest.mark.asyncio
@@ -562,3 +565,62 @@ async def test_client_refuses_bad_meshy_inputs(monkeypatch: pytest.MonkeyPatch, 
     with pytest.raises(gim.GameItemMeshyError) as excinfo:
         await getattr(gim.GameItemMeshy(), call)(**kwargs)
     assert excinfo.value.code == "INVALID_PARAMS"
+
+
+# ---------------------------------------------------------------------------
+# Readable clip names (Meshy names motion clips after its task ids)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_typed_clip_name_renames_the_clip_in_the_glb(
+    manager: gm.GameManager, project: Any, meshy: FakeMeshy, tmp_path: Path
+) -> None:
+    from tests.unit_tests.server.runtime.test_game_refine import make_glb
+
+    async def download(url: str, save_dir: str, *, prefix: str, suffix: str = ".glb") -> str:
+        return str(make_glb(tmp_path / "motion.glb", clips=("_01a2b0a0_aa61_770d",)))
+
+    meshy.download_model = download  # type: ignore[method-assign]
+    meshy.script("rig-1", MeshyTask(status="success", expires_at=int(time.time() * 1000) + 10**9))
+    meshy.script("motion-1", MeshyTask(status="success"))
+    meshy.script("anim-1", MeshyTask(status="success", output={"animation_glb_url": "https://x/a.glb"}))
+    submitted = await manager.handle_game_assets_text_to_motion(
+        {"project_id": project.project_id, "source_asset_id": "gasset_model", "prompt": "a low stance then a palm strike",
+         "clip_name": "  Silat  "}
+    )
+    await _check(manager, project, submitted)
+    final = await _check(manager, project, submitted)
+    assert final["status"] == "success"
+    assert final["asset"]["params"]["clip_name"] == "Silat"
+    from jiuwenswarm.server.runtime.game.game_glb import glb_stats
+
+    assert glb_stats(final["asset"]["file_path"])["clips"] == ["Silat"]
+
+
+@pytest.mark.asyncio
+async def test_too_long_clip_name_is_refused(manager: gm.GameManager, project: Any, meshy: FakeMeshy) -> None:
+    with pytest.raises(gm.GameRpcError):
+        await manager.handle_game_assets_text_to_motion(
+            {"project_id": project.project_id, "source_asset_id": "gasset_model", "prompt": "wave", "clip_name": "x" * 41}
+        )
+    assert meshy.calls == [], "nothing is sent to Meshy"
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("A Malay silat martial artist starts low", "A Malay Silat Martial"),
+        ("开心地挥手打招呼，然后竖起大拇指", "开心地挥手打招呼"),
+        ("dance", "Dance"),
+        ("!!", "Motion"),
+    ],
+)
+def test_default_clip_name(text: str, name: str) -> None:
+    assert gm._default_clip_name(text) == name
+
+
+def test_rename_clips_keeps_extra_clips_and_makes_names_unique(tmp_path: Path) -> None:
+    from jiuwenswarm.server.runtime.game.game_glb import rename_clips
+    from tests.unit_tests.server.runtime.test_game_refine import make_glb
+
+    path = make_glb(tmp_path / "m.glb", clips=("a", "b", "c"))
+    assert rename_clips(str(path), ["Silat", "Silat"]) == ["Silat", "Silat (2)", "c"]
