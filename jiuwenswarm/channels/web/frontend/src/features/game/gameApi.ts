@@ -29,6 +29,31 @@ const GAME_MESH_OP_SUBMIT_TIMEOUT_MS = GAME_GENERATE_TIMEOUT_MS;
 // 远超前端默认 15s。这里给到后端单卡片预算的两倍，避免前端先把还在正常
 // 排队的轮次判成超时；真正的上限由后端 MAX_TOOL_ITERATIONS 与单卡片超时约束。
 const GAME_LAB_CHAT_TIMEOUT_MS = 1_200_000;
+export type MeshyAction = {
+  action_id: number;
+  name: string;
+  category: string;
+  sub_category?: string | null;
+  preview_url?: string | null;
+  rig_type?: string | null;
+};
+
+let meshyLibraryRequest: Promise<MeshyAction[]> | null = null;
+
+// 上传视频用的分块大小，与设计画布的 file.upload_chunk 上传同一档。
+const VIDEO_UPLOAD_CHUNK_BYTES = 512 * 1024;
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      resolve(result.slice(result.indexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('read_failed'));
+    reader.readAsDataURL(blob);
+  });
+}
 
 export type GameAsset = {
   asset_id: string;
@@ -174,6 +199,14 @@ const METHOD = {
   assetsRigStatus: 'game.assets.rig_status',
   assetsRetarget: 'game.assets.retarget',
   assetsRetargetStatus: 'game.assets.retarget_status',
+  assetsTextToMotion: 'game.assets.text_to_motion',
+  assetsVideoToMotion: 'game.assets.video_to_motion',
+  assetsMeshyCheckStatus: 'game.assets.meshy_check_status',
+  assetsMeshyImage: 'game.assets.meshy_image',
+  assetsMeshyTo3d: 'game.assets.meshy_to_3d',
+  assetsMeshyRig: 'game.assets.meshy_rig',
+  assetsMeshyAnimation: 'game.assets.meshy_animation',
+  meshyAnimationLibrary: 'game.meshy.animation_library',
   labCanvasSave: 'game.lab_canvas.save',
   labChatSend: 'game.lab_chat.send',
   filesTree: 'game.files.tree',
@@ -468,6 +501,145 @@ export const gameApi = {
       { project_id: projectId, placeholder_asset_id: placeholderAssetId, job_id: jobId },
       { timeoutMs: GAME_DECOMPOSE_STATUS_TIMEOUT_MS }
     ),
+  /** Meshy 文字转动作：给一个角色模型套上按描述生成的动作（先绑定、同时生成
+   *  动作，都好了再套用；三段都由后端 meshy_check_status 推进）。 */
+  textToMotion: async (
+    projectId: string,
+    sourceAssetId: string,
+    prompt: string,
+    duration: number,
+    mode: string
+  ): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsTextToMotion,
+      { project_id: projectId, source_asset_id: sourceAssetId, prompt, duration, mode },
+      { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
+    ),
+  /** Meshy 视频转动作：照着一个视频素材里的动作驱动角色模型。提交要把视频和
+   *  角色模型都上传给 Meshy，用生成类的长超时。 */
+  videoToMotion: async (
+    projectId: string,
+    sourceAssetId: string,
+    videoAssetId: string
+  ): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsVideoToMotion,
+      { project_id: projectId, source_asset_id: sourceAssetId, video_asset_id: videoAssetId },
+      { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
+    ),
+  /** Meshy 生图：有参考图时走图生图，没有时走文生图；产出一张角色/世界图片。 */
+  meshyImage: async (
+    projectId: string,
+    request: {
+      prompt: string;
+      referenceAssetIds: string[];
+      aiModel: string;
+      aspectRatio: string;
+      poseMode: string;
+      assetType: string;
+      name?: string;
+    }
+  ): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsMeshyImage,
+      {
+        project_id: projectId,
+        prompt: request.prompt,
+        reference_asset_ids: request.referenceAssetIds,
+        ai_model: request.aiModel,
+        aspect_ratio: request.aspectRatio,
+        pose_mode: request.poseMode,
+        type: request.assetType,
+        ...(request.name ? { name: request.name } : {}),
+      },
+      { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
+    ),
+  /** Meshy 图转3D：带贴图、重拓扑（默认 A 字姿势）的模型。 */
+  meshyTo3d: async (
+    projectId: string,
+    sourceAssetId: string,
+    options: { poseMode: string; polycount: number; texture: boolean }
+  ): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsMeshyTo3d,
+      {
+        project_id: projectId,
+        source_asset_id: sourceAssetId,
+        pose_mode: options.poseMode,
+        target_polycount: options.polycount,
+        texture: options.texture,
+      },
+      { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
+    ),
+  meshyRig: async (projectId: string, sourceAssetId: string, rigType: string): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsMeshyRig,
+      { project_id: projectId, source_asset_id: sourceAssetId, rig_type: rigType },
+      { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
+    ),
+  meshyAnimation: async (
+    projectId: string,
+    sourceAssetId: string,
+    actionIds: number[],
+    actionNames: string[]
+  ): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsMeshyAnimation,
+      { project_id: projectId, source_asset_id: sourceAssetId, action_ids: actionIds, action_names: actionNames },
+      { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
+    ),
+  /** Meshy 动作库（约 800 个动作），整个页面会话只读一次。 */
+  meshyAnimationLibrary: async (): Promise<MeshyAction[]> => {
+    if (!meshyLibraryRequest) {
+      meshyLibraryRequest = webRequest<{ actions: MeshyAction[] }>(METHOD.meshyAnimationLibrary, {}, { timeoutMs: 60_000 })
+        .then((result) => result.actions ?? [])
+        .catch((err) => {
+          meshyLibraryRequest = null;
+          throw err;
+        });
+    }
+    return meshyLibraryRequest;
+  },
+  checkMeshyStatus: async (
+    projectId: string,
+    placeholderAssetId: string,
+    jobId: string
+  ): Promise<GameToModelStatusResult> =>
+    webRequest<GameToModelStatusResult>(
+      METHOD.assetsMeshyCheckStatus,
+      { project_id: projectId, placeholder_asset_id: placeholderAssetId, job_id: jobId },
+      { timeoutMs: GAME_DECOMPOSE_STATUS_TIMEOUT_MS }
+    ),
+  /** Upload a local video (authenticated file.upload_chunk, 512 KiB chunks)
+   *  and register it as a project video asset. */
+  uploadVideo: async (projectId: string, file: File): Promise<{ project: GameProject; asset: GameAsset }> => {
+    const uploadId = `gv_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const safeName = file.name.replace(/[^\w.\-]+/g, '_').slice(-80) || 'video.mp4';
+    const targetRelPath = `game_uploads/${uploadId}__${safeName}`;
+    let resolvedPath = '';
+    for (let offset = 0; offset < file.size; offset += VIDEO_UPLOAD_CHUNK_BYTES) {
+      const chunk = file.slice(offset, Math.min(offset + VIDEO_UPLOAD_CHUNK_BYTES, file.size));
+      const response = await webRequest<{ path?: string }>(
+        'file.upload_chunk',
+        {
+          upload_id: uploadId,
+          target_rel_path: targetRelPath,
+          resolved_path: resolvedPath,
+          data: await blobToBase64(chunk),
+          final: offset + chunk.size >= file.size,
+        },
+        { timeoutMs: 120_000 }
+      );
+      resolvedPath = String(response?.path ?? resolvedPath);
+      if (!resolvedPath) throw new Error('upload_failed');
+    }
+    return webRequest<{ project: GameProject; asset: GameAsset }>(METHOD.assetsImport, {
+      project_id: projectId,
+      file_path: resolvedPath,
+      type: 'video',
+      name: file.name.replace(/\.[^.]+$/, '') || file.name,
+    });
+  },
   /** 实验室画布持久化：整份节点/连线快照覆盖式保存，与导演模式
    *  directorLabCanvasSave 同构，不做增量 diff。 */
   labCanvasSave: async (

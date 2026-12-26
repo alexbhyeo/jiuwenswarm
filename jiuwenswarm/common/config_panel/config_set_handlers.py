@@ -226,6 +226,10 @@ MULTIMODAL_RELOAD_ENV_KEYS = {
     "TRIPO_ENABLED",
     "TRIPO_API_BASE",
     "TRIPO_API_KEY",
+    # Meshy 动作（游戏工坊 · 实验室：文字转动作 / 视频转动作）。
+    "MESHY_ENABLED",
+    "MESHY_API_BASE",
+    "MESHY_API_KEY",
     "MUSIC_GEN_ENABLED",
     "MUSIC_GEN_API_BASE",
     "MUSIC_GEN_API_KEY",
@@ -392,6 +396,11 @@ CONFIG_SET_ENV_MAP = {
     "tripo_api_base": "TRIPO_API_BASE",
     "tripo_api_key": "TRIPO_API_KEY",
     "tripo_enabled": "TRIPO_ENABLED",
+    # Meshy 动作（游戏工坊 · 实验室）- 独立的凭据槽，同 Tripo3D 一样没有
+    # model/provider/protocol 字段。
+    "meshy_api_base": "MESHY_API_BASE",
+    "meshy_api_key": "MESHY_API_KEY",
+    "meshy_enabled": "MESHY_ENABLED",
     # music generation - Design BGM slot.
     "music_gen_api_base": "MUSIC_GEN_API_BASE",
     "music_gen_api_key": "MUSIC_GEN_API_KEY",

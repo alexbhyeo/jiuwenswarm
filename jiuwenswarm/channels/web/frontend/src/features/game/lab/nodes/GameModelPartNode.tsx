@@ -39,8 +39,13 @@ export function GameModelPartNode({ id, type, data }: NodeProps & { data: GameMo
   // 自动绑定的产出叠一层骨骼，让"绑上了什么骨架"一眼可见（用户给的参考图
   // 就是模型 + 骨架线）；动画重定向的产出同样带骨架，而且带一段动画，预览
   // 里会动起来。缩略图不开放拖拽，点击放大后再在弹窗里自由旋转。
-  const rigged = data.source === 'auto_rig' || data.source === 'animation_retarget';
-  const animated = data.source === 'animation_retarget';
+  // Meshy 动作卡片的产出同样带骨骼和动画（Mixamo 骨架）。
+  const animated =
+    data.source === 'animation_retarget' ||
+    data.source === 'text_to_motion' ||
+    data.source === 'video_to_motion' ||
+    data.source === 'meshy_animation';
+  const rigged = data.source === 'auto_rig' || data.source === 'meshy_rig' || animated;
   const badge = animated
     ? t('gameWorkshop.lab.model.animatedBadge')
     : t('gameWorkshop.lab.model.skeletonBadge');

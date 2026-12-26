@@ -1900,6 +1900,7 @@
       "editChatConfigTitle": "配置剪辑对话模型",
       "tripoConfigTitle": "配置 3D 分解凭据",
       "tripoConfigured": "已配置",
+      "meshyConfigTitle": "配置 Meshy 动作凭据",
       "musicGenConfigTitle": "配置音乐生成模型",
       "toggleCapability": "切换{{name}}能力",
       "saveAndEnable": "保存并启用",
@@ -2328,6 +2329,18 @@
       "tripo_enabled": {
         "title": "3D 分解",
         "description": "启用「游戏工坊 · 实验室」里把图片分解成多个独立 3D 部件的能力；关闭后仍保留已保存的凭据。"
+      },
+      "meshy_api_base": {
+        "title": "API 地址",
+        "placeholder": "例如 https://api.meshy.ai/openapi/v2"
+      },
+      "meshy_api_key": {
+        "title": "API 密钥",
+        "placeholder": "例如 msy_..."
+      },
+      "meshy_enabled": {
+        "title": "Meshy 动作",
+        "description": "启用「游戏工坊 · 实验室」里的文字转动作、视频转动作卡片，用 Meshy 生成动作并套到角色上；关闭后仍保留已保存的凭据。"
       },
       "permissions_mode": {
         "title": "全局权限模式",
@@ -9807,7 +9820,7 @@
   "gameWorkshop": {
     "labChat": {
       "title": "实验室助手",
-      "empty": "告诉我要对哪张素材做什么：素材分解、2D 转 3D、网格补全或拓扑重构。我只能调用实验室里的处理卡片，不能生成新素材。",
+      "empty": "告诉我要对哪张素材做什么：素材分解、2D 转 3D、网格补全、拓扑重构、骨骼检查、自动绑定、动画重定向、文字转动作或视频转动作。我只能调用实验室里的处理卡片，不能生成新素材。",
       "placeholder": "例如：把主角分解成部件",
       "send": "发送",
       "thinking": "正在执行处理卡片…",
@@ -9884,7 +9897,13 @@
         "texture": "贴图",
         "rigCheck": "骨骼检查",
         "autoRig": "自动绑定",
-        "retarget": "动画重定向"
+        "retarget": "动画重定向",
+        "textToMotion": "文字转动作",
+        "videoToMotion": "视频转动作",
+        "meshyImage": "Meshy 生图",
+        "meshyTo3d": "Meshy 图转3D",
+        "meshyRig": "Meshy 绑定",
+        "meshyAnimation": "Meshy 动作库"
       },
       "rigTypes": {
         "biped": "双足人形",
@@ -9996,6 +10015,98 @@
         "statusRunning": "分解中…",
         "statusSuccess": "已产出 {{count}} 个部件，可在创作面板「分解产物」里查看",
         "statusFailedGeneric": "分解失败"
+      },
+      "textToMotion": {
+        "title": "文字转动作",
+        "sourceConnected": "角色：{{name}}",
+        "sourceMissing": "请从左侧连一个角色 3D 模型",
+        "promptPlaceholder": "描述动作，例如：开心地挥手打招呼",
+        "duration": "时长 {{seconds}} 秒",
+        "modePrime": "精细（prime）",
+        "modeSwift": "快速（swift，更省）",
+        "action": "生成动作",
+        "statusRunning": "生成中…（绑定、生成、套用约 1–2 分钟）",
+        "statusSuccess": "已生成带动作的模型，可在创作面板「3D 模型」里查看",
+        "statusFailedGeneric": "生成动作失败"
+      },
+      "videoToMotion": {
+        "title": "视频转动作",
+        "sourceConnected": "角色：{{name}}",
+        "sourceMissing": "请从左侧连一个角色 3D 模型",
+        "videoConnected": "视频：{{name}}",
+        "videoMissing": "请连一个视频，或点下方上传（mp4/mov/avi，2–60 秒）",
+        "upload": "上传视频",
+        "uploading": "上传中…",
+        "uploadFailed": "上传视频失败：{{reason}}",
+        "tooLarge": "视频超过 200 MB",
+        "action": "生成动作",
+        "statusRunning": "生成中…（绑定、识别动作、套用约 1–3 分钟）",
+        "statusSuccess": "已生成带动作的模型，可在创作面板「3D 模型」里查看",
+        "statusFailedGeneric": "生成动作失败"
+      },
+      "meshyPose": {
+        "none": "姿势：保持原样",
+        "aPose": "姿势：A 字（适合绑定）",
+        "tPose": "姿势：T 字"
+      },
+      "meshyImage": {
+        "title": "Meshy 生图",
+        "refsConnected": "已连 {{count}} 张参考图（最多 {{max}} 张），走图生图",
+        "refsNone": "没连参考图，走文生图；可从左侧连图片作参考",
+        "promptPlaceholder": "描述要画的画面",
+        "aspect": "比例 {{ratio}}",
+        "typeCharacter": "归到「角色」",
+        "typeWorld": "归到「世界」",
+        "action": "生成图片",
+        "statusRunning": "生成中…",
+        "statusSuccess": "已生成图片，可在创作面板「角色 / 世界」里查看",
+        "statusFailedGeneric": "生成图片失败"
+      },
+      "meshyTo3d": {
+        "title": "Meshy 图转3D",
+        "sourceConnected": "源图：{{name}}",
+        "sourceMissing": "请从左侧连一张「角色」或「世界」图片",
+        "polycount": "面数：{{count}} 万",
+        "texture": "生成贴图",
+        "action": "转换",
+        "statusRunning": "转换中…（约 1–3 分钟）",
+        "statusSuccess": "已生成 3D 模型，可在创作面板「3D 模型」里查看",
+        "statusFailedGeneric": "转换失败"
+      },
+      "meshyRig": {
+        "title": "Meshy 绑定",
+        "sourceConnected": "源模型：{{name}}",
+        "sourceMissing": "请从左侧连一个 3D 模型",
+        "biped": "两足人形（Mixamo 骨架）",
+        "quadruped": "四足动物",
+        "action": "绑定",
+        "statusRunning": "绑定中…",
+        "statusSuccess": "已生成带骨骼的模型，可在创作面板「3D 模型」里查看",
+        "statusFailedGeneric": "绑定失败"
+      },
+      "meshyAnimation": {
+        "title": "Meshy 动作库",
+        "sourceConnected": "角色：{{name}}",
+        "sourceMissing": "请从左侧连一个角色模型（没绑定过会先自动绑定）",
+        "selected": "已选 {{count}}/{{max}}：{{names}}",
+        "selectedNone": "从下面选动作（最多 {{max}} 个）",
+        "searchPlaceholder": "搜索动作，例如 walk、slash",
+        "categories": {
+          "all": "全部分类",
+          "DailyActions": "日常",
+          "WalkAndRun": "走跑",
+          "Fighting": "战斗",
+          "BodyMovements": "身体动作",
+          "Dancing": "舞蹈",
+          "quadruped": "四足动物"
+        },
+        "edit": "改选动作",
+        "loading": "正在读取动作库…",
+        "more": "还有 {{count}} 个，换个搜索词缩小范围",
+        "action": "套用动作",
+        "statusRunning": "套用中…",
+        "statusSuccess": "已生成带动作的模型，可在创作面板「3D 模型」里查看",
+        "statusFailedGeneric": "套用动作失败"
       },
       "toModel": {
         "title": "2D 转 3D",

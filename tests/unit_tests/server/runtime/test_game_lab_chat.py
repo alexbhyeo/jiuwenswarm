@@ -4,7 +4,7 @@
 
 三件事必须钉住，否则"和剪辑助手一样但只能调处理卡片"这条要求会在别处悄悄失效：
 
-1. 工具表里**只有**游戏模式的七张处理卡片——多一个 ``generate_design_image``
+1. 工具表里**只有**游戏模式的九张处理卡片——多一个 ``generate_design_image``
    就等于把导演模式的生成能力漏进游戏实验室。
 2. 素材名称只通过 system 上下文给出，不额外开"读素材"工具，权限边界才清晰。
 3. 一轮对话要真的落盘（用户消息 + 助手消息），且卡片产出的名称要能回到模型
@@ -150,6 +150,20 @@ class _FakeCards:
         self._record("retarget", params)
         return {"status": "success", "asset": {"name": "主角 · 动画"}}
 
+    async def handle_game_assets_text_to_motion(self, params: dict) -> dict:
+        self.calls.append("text_to_motion")
+        self.submit_params.setdefault("text_to_motion", []).append(dict(params))
+        return {"placeholder_asset_id": "ph_8", "job_id": "job_8"}
+
+    async def handle_game_assets_video_to_motion(self, params: dict) -> dict:
+        self.calls.append("video_to_motion")
+        self.submit_params.setdefault("video_to_motion", []).append(dict(params))
+        return {"placeholder_asset_id": "ph_9", "job_id": "job_9"}
+
+    async def handle_game_assets_meshy_check_status(self, params: dict) -> dict:
+        self._record("motion", params)
+        return {"status": "success", "asset": {"name": "主角模型 · 文字转动作"}}
+
     # GameLabChat 通过 manager._store 读写对话
     @property
     def _store_ref(self) -> GameStore:
@@ -193,11 +207,13 @@ def test_tool_schema_contains_only_game_process_cards() -> None:
         "rig_check",
         "auto_rig",
         "retarget_animation",
+        "text_to_motion",
+        "video_to_motion",
     }
     serialized = json.dumps(LAB_TOOLS_SCHEMA, ensure_ascii=False)
     for director_tool in ("generate_design_image", "generate_shot_video", "generate_video_bridge"):
         assert director_tool not in serialized
-    assert len(LAB_TOOLS_SCHEMA) == 7
+    assert len(LAB_TOOLS_SCHEMA) == 9
 
 
 def test_asset_context_lists_ready_assets(isolated_root: Path, store: GameStore) -> None:
@@ -513,3 +529,90 @@ async def test_retarget_defaults_to_idle(isolated_root: Path, store: GameStore) 
 
     assert cards.submit_params["retarget"][0]["animation"] == "preset:idle"
     assert cards.submit_params["retarget"][0]["animate_in_place"] is False
+
+
+@pytest.mark.asyncio
+async def test_text_to_motion_tool_runs_the_meshy_card(isolated_root: Path, store: GameStore) -> None:
+    project = _project(store)
+    project = _add_model(store, project.project_id, "gasset_m", "主角模型")
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [
+            {
+                "content": "",
+                "tool_calls": [
+                    _tool_call("text_to_motion", {"asset_name": "主角模型", "prompt": "开心地挥手", "duration": 3, "mode": "swift"})
+                ],
+            },
+            {"content": "好了。"},
+        ]
+    )
+
+    result = await GameLabChat(_deps(script)).run_turn(cards, project, "让主角挥手")
+
+    assert cards.calls == ["text_to_motion"]
+    sent = cards.submit_params["text_to_motion"][0]
+    assert sent["source_asset_id"] == "gasset_m"
+    assert (sent["prompt"], sent["duration"], sent["mode"]) == ("开心地挥手", 3, "swift")
+    assert cards.check_params["motion"][0] == {"project_id": project.project_id, "placeholder_asset_id": "ph_8", "job_id": "job_8"}
+    assert any("文字转动作完成" in note for note in result["applied"])
+
+
+@pytest.mark.asyncio
+async def test_text_to_motion_tool_defaults(isolated_root: Path, store: GameStore) -> None:
+    project = _project(store)
+    project = _add_model(store, project.project_id, "gasset_m", "主角模型")
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [{"content": "", "tool_calls": [_tool_call("text_to_motion", {"asset_name": "主角模型", "prompt": "跳"})]}, {"content": "好"}]
+    )
+
+    await GameLabChat(_deps(script)).run_turn(cards, project, "让主角跳")
+
+    sent = cards.submit_params["text_to_motion"][0]
+    assert (sent["duration"], sent["mode"]) == (glc.DEFAULT_DURATION, glc.DEFAULT_MOTION_MODE)
+
+
+@pytest.mark.asyncio
+async def test_video_to_motion_tool_resolves_the_video_by_name(isolated_root: Path, store: GameStore) -> None:
+    project = _project(store)
+    project = _add_model(store, project.project_id, "gasset_m", "主角模型")
+    store.append_asset(
+        project.project_id,
+        GameAsset(asset_id="gasset_v", type="video", name="跳舞视频", file_path="/tmp/v.mp4", status="ready", params={}),
+    )
+    project = store.get_project(project.project_id)
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [
+            {"content": "", "tool_calls": [_tool_call("video_to_motion", {"asset_name": "主角模型", "video_name": "跳舞视频"})]},
+            {"content": "好了。"},
+        ]
+    )
+
+    await GameLabChat(_deps(script)).run_turn(cards, project, "让主角照视频跳舞")
+
+    assert cards.submit_params["video_to_motion"][0] == {
+        "project_id": project.project_id,
+        "source_asset_id": "gasset_m",
+        "video_asset_id": "gasset_v",
+    }
+
+
+@pytest.mark.asyncio
+async def test_video_to_motion_tool_rejects_a_non_video(isolated_root: Path, store: GameStore) -> None:
+    project = _project(store)
+    project = _add_model(store, project.project_id, "gasset_m", "主角模型")
+    cards = _FakeCards(store)
+    script = _TurnScript(
+        [
+            {"content": "", "tool_calls": [_tool_call("video_to_motion", {"asset_name": "主角模型", "video_name": "主角"})]},
+            {"content": "没有视频。"},
+        ]
+    )
+
+    await GameLabChat(_deps(script)).run_turn(cards, project, "照视频动")
+
+    assert cards.calls == []
+    tool_messages = [m for m in script.seen[1] if m.get("role") == "tool"]
+    assert "找不到名为「主角」的视频素材" in tool_messages[0]["content"]

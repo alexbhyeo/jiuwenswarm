@@ -436,9 +436,9 @@ export function GameRail({
                         <div
                           key={asset.asset_id}
                           className="game-rail-asset-item"
-                          draggable={c.key !== 'video' && asset.status === 'ready'}
+                          draggable={asset.status === 'ready'}
                           onDragStart={(e) => handleAssetDragStart(e, asset)}
-                          title={c.key !== 'video' ? t('gameWorkshop.rail.dragHint') : undefined}
+                          title={t('gameWorkshop.rail.dragHint')}
                           data-testid="game-workshop-rail-asset-item"
                           data-variant={asset.asset_id}
                         >

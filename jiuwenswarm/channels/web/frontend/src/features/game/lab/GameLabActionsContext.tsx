@@ -6,8 +6,10 @@ import type {
   GameMeshOpNodeData,
   GameRetargetNodeData,
   GameRigCheckNodeData,
+  GameTextToMotionNodeData,
   GameTextureNodeData,
   GameToModelNodeData,
+  GameVideoToMotionNodeData,
 } from './labTypes';
 
 /** 实验室画布节点可以调用的动作，由 GameLabCanvas 提供实现——与导演模式
@@ -36,6 +38,18 @@ export interface GameLabActions {
   submitAutoRig: (nodeId: string) => void;
   patchRetargetNode: (nodeId: string, patch: Partial<GameRetargetNodeData>) => void;
   submitRetarget: (nodeId: string) => void;
+  /** Meshy 动作卡片：文字转动作、视频转动作，以及在卡片上上传本地视频。 */
+  patchTextToMotionNode: (nodeId: string, patch: Partial<GameTextToMotionNodeData>) => void;
+  submitTextToMotion: (nodeId: string) => void;
+  patchVideoToMotionNode: (nodeId: string, patch: Partial<GameVideoToMotionNodeData>) => void;
+  submitVideoToMotion: (nodeId: string) => void;
+  uploadMotionVideo: (nodeId: string, file: File) => void;
+  /** Meshy 卡片：生图、图转3D、绑定、动作库（patch 接受各卡片自己的字段）。 */
+  patchMeshyNode: (nodeId: string, patch: Record<string, unknown>) => void;
+  submitMeshyImage: (nodeId: string) => void;
+  submitMeshyTo3d: (nodeId: string) => void;
+  submitMeshyRig: (nodeId: string) => void;
+  submitMeshyAnimation: (nodeId: string) => void;
   /** 「生成实验室流程图」：按项目里跑过的处理卡片整体重建画布（幂等，
    *  每次都是清空重画）。没有可画的卡片时返回 false 且不动画布。 */
   buildFlow: () => boolean;

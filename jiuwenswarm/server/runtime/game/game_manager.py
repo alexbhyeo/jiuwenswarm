@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import secrets
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,17 @@ from jiuwenswarm.server.runtime.game.game_item_animation import (
     RIG_MODEL_VERSION,
     GameItemAnimation,
     GameItemAnimationError,
+)
+from jiuwenswarm.server.runtime.game.game_item_meshy import (
+    DEFAULT_DURATION,
+    DEFAULT_IMAGE_MODEL,
+    DEFAULT_MOTION_MODE,
+    DEFAULT_POLYCOUNT,
+    RIG_REUSE_MARGIN_MS,
+    SKELETON,
+    GameItemMeshy,
+    GameItemMeshyError,
+    check_action_ids,
 )
 from jiuwenswarm.server.runtime.game.game_store import (
     GAME_ASSET_TYPES,
@@ -69,6 +81,17 @@ class GameRpcError(Exception):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+# Meshy cards, by asset ``params.source``.
+_MESHY_LABELS = {
+    "meshy_image": "Meshy 生图",
+    "meshy_to_3d": "Meshy 图转3D",
+    "meshy_rig": "Meshy 绑定",
+    "meshy_animation": "Meshy 动作库",
+    "text_to_motion": "文字转动作",
+    "video_to_motion": "视频转动作",
+}
 
 
 def _parse_face_limit(value: Any) -> int | None:
@@ -104,6 +127,7 @@ class GameManager:
         self._texture = GameItemTexture()
         self._animation = GameItemAnimation()
         self._lab_chat = GameLabChat()
+        self._meshy = GameItemMeshy()
 
     # ------------------------------------------------------------------
     # 项目
@@ -945,6 +969,402 @@ class GameManager:
         return {"project": project.to_dict(), "status": "success", "asset": asset.to_dict()}
 
     # ------------------------------------------------------------------
+    # Meshy 卡片：生图 / 图转 3D / 绑定 / 动作库 / 文字转动作 / 视频转动作
+    # （game_item_meshy.py）。每张卡片提交时落一个 pending 占位素材，进度
+    # （stage 与各 Meshy 任务 id）都记在占位素材的 params 里，统一由
+    # game.assets.meshy_check_status 推进，服务重启后也能接着轮询。
+    # ------------------------------------------------------------------
+    async def handle_game_assets_meshy_image(self, params: dict) -> dict:
+        """Meshy 生图: text to image, or image to image with reference images."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        prompt = str(params.get("prompt") or "").strip()
+        asset_type = str(params.get("type") or "character").strip()
+        if asset_type not in ("character", "world"):
+            raise GameRpcError("INVALID_PARAMS", "生图产出只能归到「角色」或「世界」")
+        reference_ids = [str(a).strip() for a in (params.get("reference_asset_ids") or []) if str(a).strip()]
+        by_id = {a.asset_id: a for a in project.assets}
+        missing = [
+            aid
+            for aid in reference_ids
+            if aid not in by_id or by_id[aid].status != "ready" or not by_id[aid].file_path
+            or by_id[aid].type not in ("character", "world", "image")
+        ]
+        if missing:
+            raise GameRpcError("INVALID_PARAMS", f"参考图素材不存在或未就绪: {', '.join(missing)}")
+        ai_model = str(params.get("ai_model") or DEFAULT_IMAGE_MODEL).strip()
+        aspect_ratio = str(params.get("aspect_ratio") or "1:1").strip()
+        pose_mode = str(params.get("pose_mode") or "").strip()
+        try:
+            task_id = await self._meshy.submit_image(
+                prompt,
+                [str(by_id[aid].file_path) for aid in reference_ids],
+                ai_model=ai_model,
+                aspect_ratio=aspect_ratio,
+                pose_mode=pose_mode,
+            )
+        except GameItemMeshyError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        name = str(params.get("name") or "").strip() or prompt[:24]
+        extra: dict[str, Any] = {
+            "prompt": prompt,
+            "ai_model": ai_model,
+            "aspect_ratio": aspect_ratio,
+            "asset_type": asset_type,
+            "name": name,
+        }
+        if reference_ids:
+            extra["reference_asset_ids"] = reference_ids
+        if pose_mode:
+            extra["pose_mode"] = pose_mode
+        return self._add_meshy_placeholder(
+            project, "meshy_image", task_id, extra,
+            source_asset_id=reference_ids[0] if reference_ids else None,
+            placeholder_type=asset_type, source_name=name,
+        )
+
+    async def handle_game_assets_meshy_to_3d(self, params: dict) -> dict:
+        """Meshy 图转 3D: a textured, remeshed (and by default A-posed) model."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source_asset_id = str(params.get("source_asset_id") or "").strip()
+        source = next((a for a in project.assets if a.asset_id == source_asset_id), None)
+        if source is None or source.type not in ("character", "world") or source.status != "ready" or not source.file_path:
+            raise GameRpcError("INVALID_PARAMS", "图转 3D 需要先连接一个已就绪的「角色」或「世界」图片")
+        pose_mode = str(params.get("pose_mode") if params.get("pose_mode") is not None else "a-pose").strip()
+        raw_polycount = params.get("target_polycount")
+        polycount = DEFAULT_POLYCOUNT if raw_polycount in (None, "") else raw_polycount
+        texture = params.get("texture") is not False
+        try:
+            task_id = await self._meshy.submit_image_to_3d(
+                source.file_path, pose_mode=pose_mode, target_polycount=polycount, texture=texture
+            )
+        except GameItemMeshyError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        extra = {"pose_mode": pose_mode, "target_polycount": polycount, "texture": texture}
+        return self._add_meshy_placeholder(project, "meshy_to_3d", task_id, extra, source_asset_id=source.asset_id, source_name=source.name)
+
+    async def handle_game_assets_meshy_rig(self, params: dict) -> dict:
+        """Meshy 绑定: a Mixamo skeleton (biped) or a four-legged one (quadruped)."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="Meshy 绑定")
+        rig_type = str(params.get("rig_type") or "biped").strip()
+        try:
+            task_id = await self._submit_meshy_rig(source, rig_type)
+        except GameItemMeshyError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        return self._add_meshy_placeholder(project, "meshy_rig", task_id, {"rig_type": rig_type}, source_asset_id=source.asset_id, source_name=source.name)
+
+    async def handle_game_assets_meshy_animation(self, params: dict) -> dict:
+        """Meshy 动作库: up to 10 library actions applied in one GLB."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="Meshy 动作库")
+        try:
+            action_ids = check_action_ids(params.get("action_ids"))
+        except GameItemMeshyError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        names = [str(n) for n in (params.get("action_names") or [])][: len(action_ids)]
+        extra: dict[str, Any] = {"action_ids": action_ids, "action_names": names}
+        return await self._start_motion(project, source, "meshy_animation", "", extra)
+
+    async def handle_game_meshy_animation_library(self, params: dict) -> dict:
+        """The Meshy animation library, for the 动作库 card's picker."""
+        try:
+            actions = await self._meshy.animation_library()
+        except GameItemMeshyError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        return {"actions": actions}
+
+    async def handle_game_assets_text_to_motion(self, params: dict) -> dict:
+        """Submit text to motion on a character model.
+
+        Starts the Meshy rig (or reuses the character's live rig) and the
+        motion task together; ``meshy_check_status`` applies the motion once
+        both are done.
+        """
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(
+            project, str(params.get("source_asset_id") or "").strip(), action="文字转动作"
+        )
+        prompt = str(params.get("prompt") or "").strip()
+        mode = str(params.get("mode") or DEFAULT_MOTION_MODE).strip()
+        raw_duration = params.get("duration")
+        duration = DEFAULT_DURATION if raw_duration in (None, "") else raw_duration
+        try:
+            motion_task_id = await self._meshy.submit_text_to_motion(prompt, duration, mode)
+        except GameItemMeshyError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        extra = {"prompt": prompt, "duration": float(duration), "mode": mode}
+        return await self._start_motion(project, source, "text_to_motion", motion_task_id, extra)
+
+    async def handle_game_assets_video_to_motion(self, params: dict) -> dict:
+        """Submit video to motion: a ready video asset drives a character model."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(
+            project, str(params.get("source_asset_id") or "").strip(), action="视频转动作"
+        )
+        video_asset_id = str(params.get("video_asset_id") or "").strip()
+        video = next((a for a in project.assets if a.asset_id == video_asset_id), None)
+        if video is None or video.type != "video" or video.status != "ready" or not video.file_path:
+            raise GameRpcError("INVALID_PARAMS", "视频转动作需要先连接一个已就绪的视频素材")
+        try:
+            motion_task_id = await self._meshy.submit_video_to_motion(video.file_path)
+        except GameItemMeshyError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        extra = {"video_asset_id": video_asset_id, "video_name": video.name}
+        return await self._start_motion(project, source, "video_to_motion", motion_task_id, extra)
+
+    async def _submit_meshy_rig(self, source: GameAsset, rig_type: str) -> str:
+        """Rig a character: from its Meshy image-to-3D task when still live,
+        otherwise by uploading the GLB."""
+        meshy_task_id = str((source.params or {}).get("meshy_task_id") or "")
+        task_expires = (source.params or {}).get("meshy_expires_at")
+        if meshy_task_id and isinstance(task_expires, (int, float)) and task_expires > time.time() * 1000 + RIG_REUSE_MARGIN_MS:
+            return await self._meshy.submit_rig_from_task(meshy_task_id, rig_type=rig_type)
+        return await self._meshy.submit_rig(source.file_path or "", rig_type=rig_type)
+
+    def _add_meshy_placeholder(
+        self,
+        project: GameProject,
+        kind: str,
+        task_id: str,
+        extra: dict[str, Any],
+        *,
+        source_asset_id: str | None,
+        source_name: str,
+        placeholder_type: str = "model",
+        stage: str = "task",
+    ) -> dict:
+        placeholder = GameAsset(
+            asset_id=f"gasset_{secrets.token_hex(4)}",
+            type=placeholder_type,
+            name=f"{_MESHY_LABELS[kind]}中…（来自 {source_name}）",
+            status="pending",
+            params={"source": kind, "stage": stage, "job_id": task_id, **extra},
+            source_asset_id=source_asset_id,
+        )
+        project = self._store.append_asset(project.project_id, placeholder)
+        return {
+            "project": project.to_dict(),
+            "placeholder_asset_id": placeholder.asset_id,
+            "job_id": task_id,
+        }
+
+    async def _start_motion(
+        self,
+        project: GameProject,
+        source: GameAsset,
+        kind: str,
+        motion_task_id: str,
+        extra: dict[str, Any],
+    ) -> dict:
+        rig = (source.params or {}).get("meshy_rig") or {}
+        rig_task_id = str(rig.get("task_id") or "")
+        expires_at = rig.get("expires_at")
+        reuse = bool(
+            rig_task_id
+            and isinstance(expires_at, (int, float))
+            and expires_at > time.time() * 1000 + RIG_REUSE_MARGIN_MS
+        )
+        if not reuse:
+            try:
+                rig_task_id = await self._submit_meshy_rig(source, "biped")
+            except GameItemMeshyError as exc:
+                raise GameRpcError(exc.code, str(exc)) from exc
+        state = {
+            # job_id is the motion task (or the rig, for the library card), so
+            # the card keeps the same submit/poll shape as the other cards.
+            "motion_task_id": motion_task_id,
+            "meshy_rig_task_id": rig_task_id,
+            "rig_ready": reuse,
+            **extra,
+        }
+        return self._add_meshy_placeholder(
+            project, kind, motion_task_id or rig_task_id, state,
+            source_asset_id=source.asset_id, source_name=source.name, stage="prepare",
+        )
+
+    async def handle_game_assets_meshy_check_status(self, params: dict) -> dict:
+        """Advance any Meshy card one step; see the section comment."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        placeholder_asset_id = str(params.get("placeholder_asset_id") or "").strip()
+        placeholder = next((a for a in project.assets if a.asset_id == placeholder_asset_id), None)
+        if placeholder is None or placeholder.status != "pending":
+            raise GameRpcError("ASSET_NOT_FOUND", f"未找到进行中的 Meshy 任务: {placeholder_asset_id}")
+        state = dict(placeholder.params or {})
+        kind = str(state.get("source") or "")
+        if kind not in _MESHY_LABELS:
+            raise GameRpcError("INVALID_PARAMS", "这个占位素材不是 Meshy 任务")
+        if state.get("stage") == "task":
+            return await self._advance_meshy_task(project, placeholder, state)
+        if state.get("stage") == "prepare":
+            return await self._advance_motion_prepare(project, placeholder, state)
+        return await self._advance_motion_apply(project, placeholder, state)
+
+    async def _advance_meshy_task(self, project: GameProject, placeholder: GameAsset, state: dict[str, Any]) -> dict:
+        kind = str(state["source"])
+        task = await self._meshy.get_task(str(state.get("job_id") or ""))
+        if task.status == "pending":
+            return {"project": project.to_dict(), "status": "pending"}
+        if task.status == "failed":
+            return self._finish_meshy_failed(project, placeholder.asset_id, f"Meshy {_MESHY_LABELS[kind]}失败: {task.error}")
+        save_dir = str(get_project_assets_dir(project.project_id))
+        output = task.output or {}
+        try:
+            if kind == "meshy_image":
+                urls = output.get("image_urls") or []
+                if not urls:
+                    return self._finish_meshy_failed(project, placeholder.asset_id, "Meshy 生图成功但没有返回图片")
+                file_path = await self._meshy.download_model(str(urls[0]), save_dir, prefix="image_meshy", suffix=".png")
+            elif kind == "meshy_to_3d":
+                url = str((output.get("model_urls") or {}).get("glb") or "")
+                if not url:
+                    return self._finish_meshy_failed(project, placeholder.asset_id, "Meshy 图转 3D 成功但没有返回 glb 模型")
+                file_path = await self._meshy.download_model(url, save_dir, prefix="model_meshy")
+            else:  # meshy_rig
+                url = str(output.get("rigged_character_glb_url") or "")
+                if not url:
+                    return self._finish_meshy_failed(project, placeholder.asset_id, "Meshy 绑定成功但没有返回 glb 模型")
+                file_path = await self._meshy.download_model(url, save_dir, prefix="model_meshy_rig")
+        except GameItemMeshyError as exc:
+            return {"project": project.to_dict(), "status": "pending", "error": str(exc)}
+
+        task_id = str(state.get("job_id") or "")
+        keep = ("prompt", "ai_model", "aspect_ratio", "pose_mode", "reference_asset_ids", "target_polycount", "texture", "rig_type")
+        result_params: dict[str, Any] = {key: state[key] for key in keep if key in state}
+        result_params["source"] = kind
+        asset_type = "model"
+        name = f"{self._meshy_source_name(placeholder, kind)} · {_MESHY_LABELS[kind]}"
+        if kind == "meshy_image":
+            asset_type = str(state.get("asset_type") or "character")
+            name = str(state.get("name") or "Meshy 图片")
+            result_params["meshy_task_id"] = task_id
+        elif kind == "meshy_to_3d":
+            result_params.update({"meshy_task_id": task_id, "meshy_expires_at": task.expires_at})
+            if output.get("face_count") is not None:
+                result_params["face_count"] = output.get("face_count")
+        else:
+            result_params.update({"skeleton": SKELETON, "meshy_rig_task_id": task_id})
+            result_params["meshy_rig"] = {"task_id": task_id, "expires_at": task.expires_at}
+            self._remember_meshy_rig(project, placeholder.source_asset_id, task_id, task.expires_at)
+            project = self._store.get_project(project.project_id) or project
+        project = self._store.delete_asset(project.project_id, placeholder.asset_id)
+        asset = GameAsset(
+            asset_id=f"gasset_{secrets.token_hex(4)}",
+            type=asset_type,
+            name=name,
+            file_path=file_path,
+            status="ready",
+            params=result_params,
+            source_asset_id=placeholder.source_asset_id,
+        )
+        project = self._store.append_asset(project.project_id, asset)
+        return {"project": project.to_dict(), "status": "success", "asset": asset.to_dict()}
+
+    async def _advance_motion_prepare(self, project: GameProject, placeholder: GameAsset, state: dict[str, Any]) -> dict:
+        kind = str(state["source"])
+        failed, waiting = None, False
+        if not state.get("rig_ready"):
+            rig = await self._meshy.get_task(str(state.get("meshy_rig_task_id") or ""))
+            if rig.status == "failed":
+                failed = f"Meshy 绑定角色失败: {rig.error}"
+            elif rig.status == "success":
+                state["rig_ready"] = True
+                self._remember_meshy_rig(project, placeholder.source_asset_id, str(state.get("meshy_rig_task_id")), rig.expires_at)
+            else:
+                waiting = True
+        if failed is None and state.get("motion_task_id"):
+            motion = await self._meshy.get_task(str(state.get("motion_task_id") or ""))
+            if motion.status == "failed":
+                failed = f"Meshy {_MESHY_LABELS[kind]}失败: {motion.error}"
+            elif motion.status == "pending":
+                waiting = True
+        if failed is not None:
+            return self._finish_meshy_failed(project, placeholder.asset_id, failed)
+        if waiting:
+            project = self._store.update_asset(project.project_id, placeholder.asset_id, params=state)
+            return {"project": project.to_dict(), "status": "pending"}
+        try:
+            animation_task_id = await self._meshy.submit_animation(
+                str(state["meshy_rig_task_id"]),
+                str(state.get("motion_task_id") or ""),
+                action_ids=list(state.get("action_ids") or []) or None,
+            )
+        except GameItemMeshyError as exc:
+            return self._finish_meshy_failed(project, placeholder.asset_id, str(exc))
+        state.update({"stage": "animate", "animation_task_id": animation_task_id})
+        project = self._store.update_asset(project.project_id, placeholder.asset_id, params=state)
+        return {"project": project.to_dict(), "status": "pending"}
+
+    async def _advance_motion_apply(self, project: GameProject, placeholder: GameAsset, state: dict[str, Any]) -> dict:
+        kind = str(state["source"])
+        animation = await self._meshy.get_task(str(state.get("animation_task_id") or ""))
+        if animation.status == "pending":
+            return {"project": project.to_dict(), "status": "pending"}
+        if animation.status == "failed":
+            return self._finish_meshy_failed(project, placeholder.asset_id, f"Meshy 套用动作失败: {animation.error}")
+        url = str(animation.output.get("animation_glb_url") or "")
+        if not url:
+            return self._finish_meshy_failed(project, placeholder.asset_id, "Meshy 套用动作成功但没有返回 glb 模型")
+        try:
+            model_path = await self._meshy.download_model(
+                url, str(get_project_assets_dir(project.project_id)), prefix="model_motion"
+            )
+        except GameItemMeshyError as exc:
+            return {"project": project.to_dict(), "status": "pending", "error": str(exc)}
+
+        source_name = self._meshy_source_name(placeholder, kind)
+        project = self._store.delete_asset(project.project_id, placeholder.asset_id)
+        result_params = {
+            key: state[key]
+            for key in ("prompt", "duration", "mode", "video_asset_id", "video_name", "action_ids", "action_names")
+            if key in state
+        }
+        result_params.update(
+            {
+                "source": kind,
+                "skeleton": SKELETON,
+                "meshy_rig_task_id": state.get("meshy_rig_task_id"),
+                "animation_task_id": state.get("animation_task_id"),
+            }
+        )
+        if state.get("motion_task_id"):
+            result_params["motion_task_id"] = state.get("motion_task_id")
+        label = _MESHY_LABELS[kind]
+        asset = GameAsset(
+            asset_id=f"gasset_{secrets.token_hex(4)}",
+            type="model",
+            name=f"{source_name} · {label}" if source_name else f"{label}模型",
+            file_path=model_path,
+            status="ready",
+            params=result_params,
+            source_asset_id=placeholder.source_asset_id,
+        )
+        project = self._store.append_asset(project.project_id, asset)
+        return {"project": project.to_dict(), "status": "success", "asset": asset.to_dict()}
+
+    @staticmethod
+    def _meshy_source_name(placeholder: GameAsset, kind: str) -> str:
+        return placeholder.name.removeprefix(f"{_MESHY_LABELS[kind]}中…（来自 ").removesuffix("）")
+
+    def _remember_meshy_rig(
+        self,
+        project: GameProject,
+        source_asset_id: str | None,
+        rig_task_id: str,
+        expires_at: int | None,
+    ) -> None:
+        """Keep a character's Meshy rig on it so the next motion card skips rigging."""
+        current = self._store.get_project(project.project_id) or project
+        source = next((a for a in current.assets if a.asset_id == source_asset_id), None)
+        if source is None or expires_at is None:
+            return
+        rig = {"task_id": rig_task_id, "expires_at": expires_at}
+        self._store.update_asset(project.project_id, source.asset_id, params={**(source.params or {}), "meshy_rig": rig})
+
+    def _finish_meshy_failed(self, project: GameProject, placeholder_asset_id: str, error: str) -> dict:
+        project = self._store.delete_asset(project.project_id, placeholder_asset_id)
+        return {"project": project.to_dict(), "status": "failed", "error": error}
+
+    # ------------------------------------------------------------------
     # 实验室画布（与导演模式 director.lab_canvas.save 同构）
     # ------------------------------------------------------------------
     async def handle_game_lab_canvas_save(self, params: dict) -> dict:
@@ -963,7 +1383,7 @@ class GameManager:
         """实验室助手：一条用户消息 + 处理卡片工具循环。
 
         与导演模式 ``director.edit_chat.send`` 同构（无状态直连模型 + tools/
-        tool_calls 循环），区别只在工具集：这里只暴露游戏模式的七张处理卡片，
+        tool_calls 循环），区别只在工具集：这里只暴露游戏模式的九张处理卡片，
         生成类能力（角色/世界/视频）不在实验室助手的权限内。
         """
         project = self._require_project(str(params.get("project_id") or "").strip())

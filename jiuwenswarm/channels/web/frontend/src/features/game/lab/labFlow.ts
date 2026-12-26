@@ -85,9 +85,21 @@ const CARD_BY_SOURCE: Record<string, { nodeType: string; inputHandle: string; ou
   // 不参与流程图还原（它只在卡片上给出能否绑定的结论）。
   auto_rig: { nodeType: 'auto_rig', inputHandle: 'model', outputHandle: 'result' },
   animation_retarget: { nodeType: 'retarget', inputHandle: 'model', outputHandle: 'result' },
+  // Meshy 动作卡片：都接角色模型、产出套好动作的模型；视频转动作另外接一个
+  // 视频节点（`video` 端口，见 inputHandleFor）。
+  text_to_motion: { nodeType: 'text_to_motion', inputHandle: 'model', outputHandle: 'result' },
+  video_to_motion: { nodeType: 'video_to_motion', inputHandle: 'model', outputHandle: 'result' },
+  // 只用 Meshy 的四张卡片：生图（参考图多条入边，同图生图）、图转3D、绑定、动作库。
+  meshy_image: { nodeType: 'meshy_image', inputHandle: 'image', outputHandle: 'image' },
+  meshy_to_3d: { nodeType: 'meshy_to_3d', inputHandle: 'image', outputHandle: 'model' },
+  meshy_rig: { nodeType: 'meshy_rig', inputHandle: 'model', outputHandle: 'result' },
+  meshy_animation: { nodeType: 'meshy_animation', inputHandle: 'model', outputHandle: 'result' },
 };
 
 const IMAGE_TYPES = new Set(['character', 'world', 'image']);
+/** Output handle of each asset node type (GameImageNode / GameVideoNode /
+ *  GameModelPartNode). */
+const SOURCE_HANDLE_BY_NODE: Record<string, string> = { image: 'image', video: 'video', model: 'out', model_part: 'out' };
 const ASSET_KEY_PREFIX = 'asset:';
 
 export function isImageAssetType(type: string): boolean {
@@ -97,9 +109,37 @@ export function isImageAssetType(type: string): boolean {
 /** 素材 -> 节点类型。分解产出用 `model_part`、其余 3D 产出用 `model`——与手动
  *  摆卡片时 `spawnModelResultNodes` 传的 type 一致（两者都渲染成
  *  GameModelPartNode，只是 class / testid 的 `model-part` 与 `model` 之分）。 */
-export function assetNodeType(type: string): 'image' | 'model' | 'model_part' {
+export function assetNodeType(type: string): 'image' | 'video' | 'model' | 'model_part' {
   if (isImageAssetType(type)) return 'image';
+  if (type === 'video') return 'video';
   return type === 'model_part' ? 'model_part' : 'model';
+}
+
+/** A Meshy card's settings, read back from its output's params. */
+function meshyCardData(nodeType: string, asset: FlowAsset | undefined): Record<string, unknown> {
+  const params = (asset?.params ?? {}) as Record<string, unknown>;
+  const pose = (value: unknown) => (value === 'a-pose' || value === 't-pose' ? value : '');
+  if (nodeType === 'meshy_image') {
+    return {
+      prompt: String(params.prompt ?? ''),
+      aiModel: String(params.ai_model ?? 'nano-banana-2'),
+      aspectRatio: String(params.aspect_ratio ?? '1:1'),
+      poseMode: pose(params.pose_mode),
+      assetType: asset?.type === 'world' ? 'world' : 'character',
+    };
+  }
+  if (nodeType === 'meshy_to_3d') {
+    return {
+      poseMode: pose(params.pose_mode),
+      polycount: Number(params.target_polycount ?? 30000) || 30000,
+      texture: params.texture !== false,
+    };
+  }
+  if (nodeType === 'meshy_rig') return { rigType: params.rig_type === 'quadruped' ? 'quadruped' : 'biped' };
+  return {
+    actionIds: Array.isArray(params.action_ids) ? params.action_ids.map(Number) : [],
+    actionNames: Array.isArray(params.action_names) ? params.action_names.map(String) : [],
+  };
 }
 
 /** The 2D-to-3D card's face cap, read back from its output's params. */
@@ -124,6 +164,9 @@ function inputAssetIdsOf(asset: FlowAsset): string[] {
     : [];
   if (refs.length > 0) return refs;
   const single = String(asset.source_asset_id ?? '');
+  const video = String(params.video_asset_id ?? '');
+  // 视频转动作有两个输入：角色模型（source_asset_id）和驱动它的视频。
+  if (sourceOf(asset) === 'video_to_motion' && video) return single ? [single, video] : [video];
   return single ? [single] : [];
 }
 
@@ -313,7 +356,7 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
       if (!asset) continue;
       const nodeType = assetNodeType(asset.type);
       const data =
-        nodeType === 'image'
+        nodeType === 'image' || nodeType === 'video'
           ? { assetId: asset.asset_id, filePath: asset.file_path ?? '', name: asset.name }
           : {
               assetId: asset.asset_id,
@@ -372,6 +415,16 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
                     status: 'success',
                     resultAssetId: card.outputAssetIds[0],
                   }
+                : card.nodeType.startsWith('meshy_')
+                  ? { ...meshyCardData(card.nodeType, outputAsset), status: 'success', resultAssetId: card.outputAssetIds[0] }
+                : card.nodeType === 'text_to_motion'
+                  ? {
+                      prompt: String(((outputAsset?.params ?? {}) as Record<string, unknown>).prompt ?? ''),
+                      duration: Number(((outputAsset?.params ?? {}) as Record<string, unknown>).duration ?? 4) || 4,
+                      mode: ((outputAsset?.params ?? {}) as Record<string, unknown>).mode === 'swift' ? 'swift' : 'prime',
+                      status: 'success',
+                      resultAssetId: card.outputAssetIds[0],
+                    }
                 : card.nodeType === 'to_model'
                   ? {
                       status: 'success',
@@ -390,9 +443,9 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
       edges.push({
         id: `e_${sourceId}__${card.key}`,
         source: sourceId,
-        sourceHandle: assetNodeType(inputAsset.type) === 'image' ? 'image' : 'out',
+        sourceHandle: SOURCE_HANDLE_BY_NODE[assetNodeType(inputAsset.type)] ?? 'out',
         target: card.key,
-        targetHandle: card.inputHandle,
+        targetHandle: inputAsset.type === 'video' ? 'video' : card.inputHandle,
       });
     }
     for (const outputId of card.outputAssetIds) {

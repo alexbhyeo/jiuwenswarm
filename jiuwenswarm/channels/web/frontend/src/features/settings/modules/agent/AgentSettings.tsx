@@ -36,7 +36,25 @@ const audioSlotTitleKeys = {
 type AudioSlot = keyof typeof audioSlotTitleKeys;
 // 3D 分解（游戏工坊 · 实验室）：只有固定的 REST 接口，没有模型/供应商/协议
 // 可选，字段比其它生成槽位少。
-const tripoFields = ['tripo_api_base', 'tripo_api_key'] as const;
+// Credential-only slots: one fixed REST API each, so no model, provider or
+// protocol to choose, just a base URL, a key and an on/off switch.
+type CredentialSlot = {
+  fields: readonly string[];
+  enabledField: string;
+  configTitleKey: string;
+};
+// 3D 分解（游戏工坊 · 实验室）。
+const tripoSlot: CredentialSlot = {
+  fields: ['tripo_api_base', 'tripo_api_key'],
+  enabledField: 'tripo_enabled',
+  configTitleKey: 'settingsPanel.agent.tripoConfigTitle',
+};
+// Meshy 动作（游戏工坊 · 实验室：文字转动作 / 视频转动作）。
+const meshySlot: CredentialSlot = {
+  fields: ['meshy_api_base', 'meshy_api_key'],
+  enabledField: 'meshy_enabled',
+  configTitleKey: 'settingsPanel.agent.meshyConfigTitle',
+};
 const generationSlotFields = ['provider', 'protocol', 'api_base', 'api_key', 'model'] as const;
 // 音频生成没有 context window 字段，后端也不认 music_gen_context_window_tokens。
 const generationSlotSettings: Record<GenerationSlot, { titleKey: string; contextWindow: boolean }> = {
@@ -600,7 +618,7 @@ export function EditChatSettings({ disabled }: SettingsCustomItemProps) {
   );
 }
 
-export function TripoSettings({ disabled }: SettingsCustomItemProps) {
+function CredentialSlotSettings({ disabled, slot }: SettingsCustomItemProps & { slot: CredentialSlot }) {
   const { t } = useTranslation();
   const { isConnected } = useSettingsServices();
   const { values, savingKeys, save } = useSettingsSource();
@@ -610,10 +628,10 @@ export function TripoSettings({ disabled }: SettingsCustomItemProps) {
   const [deleteError, setDeleteError] = useState('');
   const saveConfig: SaveConfig = (updates, operation) => save(updates, operation);
 
-  const configured = tripoFields.every((name) => String(values[name] ?? '').trim());
-  const enabled = configured && parseConfigBoolean(values.tripo_enabled);
-  const busy = [...tripoFields, 'tripo_enabled'].some((field) => savingKeys.has(field));
-  const name = t('settingsPanel.fields.tripo_enabled.title');
+  const configured = slot.fields.every((name) => String(values[name] ?? '').trim());
+  const enabled = configured && parseConfigBoolean(values[slot.enabledField]);
+  const busy = [...slot.fields, slot.enabledField].some((field) => savingKeys.has(field));
+  const name = t(`settingsPanel.fields.${slot.enabledField}.title`);
 
   const toggle = async (nextEnabled: boolean) => {
     if (nextEnabled && !configured) {
@@ -621,21 +639,21 @@ export function TripoSettings({ disabled }: SettingsCustomItemProps) {
       return;
     }
     try {
-      await saveConfig({ tripo_enabled: toConfigBoolean(nextEnabled) }, 'settingsPanel.fields.tripo_enabled.title');
+      await saveConfig({ [slot.enabledField]: toConfigBoolean(nextEnabled) }, `settingsPanel.fields.${slot.enabledField}.title`);
     } catch {
       // Surfaced via savingKeys/isConnected state already; nothing further to do here.
     }
   };
 
   const confirmDelete = async () => {
-    const updates: Record<string, string> = Object.fromEntries(tripoFields.map((field) => [field, '']));
-    if (parseConfigBoolean(values.tripo_enabled)) {
-      updates.tripo_enabled = toConfigBoolean(false);
+    const updates: Record<string, string> = Object.fromEntries(slot.fields.map((field) => [field, '']));
+    if (parseConfigBoolean(values[slot.enabledField])) {
+      updates[slot.enabledField] = toConfigBoolean(false);
     }
     setDeleting(true);
     setDeleteError('');
     try {
-      await saveConfig(updates, 'settingsPanel.fields.tripo_enabled.title');
+      await saveConfig(updates, `settingsPanel.fields.${slot.enabledField}.title`);
       setDeleteTarget(false);
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : t('settingsPanel.feedback.saveFailed'));
@@ -649,7 +667,7 @@ export function TripoSettings({ disabled }: SettingsCustomItemProps) {
       <SettingRow
         className="settings-agent-media__row"
         title={name}
-        description={t('settingsPanel.fields.tripo_enabled.description')}
+        description={t(`settingsPanel.fields.${slot.enabledField}.description`)}
         subSettings={
           configured ? (
             <div className="settings-agent-media__model-card">
@@ -692,12 +710,12 @@ export function TripoSettings({ disabled }: SettingsCustomItemProps) {
       </SettingRow>
       {dialog ? (
         <AgentConfigDialog
-          titleKey="settingsPanel.agent.tripoConfigTitle"
-          fields={tripoFields}
+          titleKey={slot.configTitleKey}
+          fields={slot.fields}
           config={values}
           save={
             dialog.enableOnSave
-              ? (updates, operation) => saveConfig({ ...updates, tripo_enabled: toConfigBoolean(true) }, operation)
+              ? (updates, operation) => saveConfig({ ...updates, [slot.enabledField]: toConfigBoolean(true) }, operation)
               : saveConfig
           }
           onClose={() => setDialog(null)}
@@ -716,4 +734,12 @@ export function TripoSettings({ disabled }: SettingsCustomItemProps) {
       />
     </>
   );
+}
+
+export function TripoSettings(props: SettingsCustomItemProps) {
+  return <CredentialSlotSettings {...props} slot={tripoSlot} />;
+}
+
+export function MeshySettings(props: SettingsCustomItemProps) {
+  return <CredentialSlotSettings {...props} slot={meshySlot} />;
 }

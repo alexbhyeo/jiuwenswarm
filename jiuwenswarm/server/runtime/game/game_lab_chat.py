@@ -9,7 +9,7 @@
 
 差别只有一处，也是本模块存在的理由：**工具集只有游戏模式的处理卡片**
 （素材分解 / 2D 转 3D / 网格补全 / 拓扑重构 / 骨骼检查 / 自动绑定 /
-动画重定向），不暴露导演模式的
+动画重定向 / 文字转动作 / 视频转动作），不暴露导演模式的
 generate_design_image / generate_shot_video / generate_video_bridge。游戏模式
 的"生成"（角色/世界/视频）属于创作页，不在实验室助手的权限里。
 
@@ -38,6 +38,12 @@ from jiuwenswarm.server.runtime.game.game_item_animation import (
     RIG_TYPES,
 )
 from jiuwenswarm.server.runtime.game.game_item_decompose import GAME_READY_FACE_LIMIT
+from jiuwenswarm.server.runtime.game.game_item_meshy import (
+    DEFAULT_DURATION,
+    DEFAULT_MOTION_MODE,
+    MOTION_MODES,
+    PROMPT_MAX_CHARS,
+)
 from jiuwenswarm.server.runtime.game.game_store import GameAsset, GameProject
 
 logger = logging.getLogger(__name__)
@@ -62,7 +68,7 @@ DEFAULT_POLL_INTERVAL_SECONDS = 3.0
 
 LAB_CHAT_SYSTEM_PROMPT = """你是 WorkSwarm 游戏工坊「实验室」里的助手。
 
-实验室里有十种处理卡片。文生图、图生图、纹理贴图由用户在画布上手动操作，不在你的工具表里。你**只能**调用下面七种卡片：
+实验室里有十二种处理卡片。文生图、图生图、纹理贴图由用户在画布上手动操作，不在你的工具表里。你**只能**调用下面九种卡片：
 - 素材分解 decompose_asset：把一张已就绪的「角色」或「世界」图片拆成多个 3D 部件。
 - 2D 转 3D image_to_model：把一张已就绪的「角色」或「世界」图片转成一个完整 3D 模型。模型要用在游戏里、绑定骨骼或做动画时传 game_ready=true，产出 5 万面的轻量模型。
 - 网格补全 mesh_complete：修复一个已就绪的 3D 模型/部件上的破洞，产出一个新模型。
@@ -70,6 +76,8 @@ LAB_CHAT_SYSTEM_PROMPT = """你是 WorkSwarm 游戏工坊「实验室」里的�
 - 骨骼检查 rig_check：检查一个 3D 模型能否绑定骨骼、推荐哪种骨架，不产出素材。
 - 自动绑定 auto_rig：给一个 3D 模型加上骨架，产出一个带骨架的模型。
 - 动画重定向 retarget_animation：给一个已经自动绑定的模型套用一个预设动画，产出一个带动画的模型。
+- 文字转动作 text_to_motion：按文字描述（如「开心地挥手」）用 Meshy 生成一段 2–10 秒的动作，直接套到一个角色模型上，产出一个带动画的模型；不需要先自动绑定。
+- 视频转动作 video_to_motion：照着项目里一个视频素材中的人物动作，用 Meshy 驱动一个角色模型，产出一个带动画的模型；不需要先自动绑定。
 
 规则：
 1. 你**不能**生成图片或视频（文生图/图生图卡片由用户手动操作，你没有对应工具），也不能修改工程代码。用户要新素材时，告诉他去画布上点「文生图/图生图」，或去「创作」页生成。
@@ -77,8 +85,9 @@ LAB_CHAT_SYSTEM_PROMPT = """你是 WorkSwarm 游戏工坊「实验室」里的�
 3. 一次只做用户要求的处理；不确定就先问，不要顺手把整条链路都跑完。用户明确要"做成带骨骼/带动画的角色"时，才按顺序跑：2D 转 3D（game_ready=true）→ 骨骼检查 → 自动绑定（rig_type 用骨骼检查推荐的骨架）→ 动画重定向。
 4. 不加 game_ready 的 2D 转 3D 模型常常超过一百万个面，文件几十 MB，放进游戏太重、绑定也慢；要用于游戏、绑定或动画的模型用 game_ready=true 生成，已有的高面数模型可以先做拓扑重构。
 5. 动画重定向只能用在自动绑定产出的模型上。preset:idle、preset:walk、preset:run 等人形动画只适用于 biped 骨架；其它骨架用对应的 preset:quadruped:walk、preset:hexapod:walk、preset:octopod:walk、preset:serpentine:march、preset:aquatic:march。
-6. 卡片是异步任务，工具返回时已经等到了结果（成功/失败），照实转述，不要编造产出名称。
-7. 最后用中文简要说明：调用了哪张卡片、产出了什么、下一步可以做什么。"""
+6. 预设动画不够用、用户描述了具体动作时用文字转动作；用户要模仿某个视频里的动作时用视频转动作（视频必须已经在项目素材里，没有就请用户在画布的视频转动作卡片上上传）。两张卡片都只适用于两条腿的人形角色。
+7. 卡片是异步任务，工具返回时已经等到了结果（成功/失败），照实转述，不要编造产出名称。
+8. 最后用中文简要说明：调用了哪张卡片、产出了什么、下一步可以做什么。"""
 
 
 def _tool(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -178,6 +187,33 @@ LAB_TOOLS_SCHEMA: list[dict[str, Any]] = [
             },
         },
         ["asset_name"],
+    ),
+    _tool(
+        "text_to_motion",
+        "文字转动作卡片（Meshy）：按动作描述生成一段动作并套到一个人形角色模型上，产出一个带动画的模型素材。",
+        {
+            "asset_name": {"type": "string", "description": "角色 3D 模型素材的名称"},
+            "prompt": {"type": "string", "description": f"动作描述，不超过 {PROMPT_MAX_CHARS} 个字符"},
+            "duration": {
+                "type": "number",
+                "description": f"动作时长（秒），2 到 10，0.5 的整数倍，默认 {DEFAULT_DURATION:g}",
+            },
+            "mode": {
+                "type": "string",
+                "enum": list(MOTION_MODES),
+                "description": f"prime 更精细，swift 更快更省，默认 {DEFAULT_MOTION_MODE}",
+            },
+        },
+        ["asset_name", "prompt"],
+    ),
+    _tool(
+        "video_to_motion",
+        "视频转动作卡片（Meshy）：照着一个视频素材里的人物动作驱动一个人形角色模型，产出一个带动画的模型素材。",
+        {
+            "asset_name": {"type": "string", "description": "角色 3D 模型素材的名称"},
+            "video_name": {"type": "string", "description": "视频素材的名称（见当前项目素材列表）"},
+        },
+        ["asset_name", "video_name"],
     ),
 ]
 
@@ -351,6 +387,10 @@ class GameLabChat:
                 return await self._run_rig(manager, project, source, args)
             if name == "retarget_animation":
                 return await self._run_retarget(manager, project, source, args)
+            if name == "text_to_motion":
+                return await self._run_text_to_motion(manager, project, source, args)
+            if name == "video_to_motion":
+                return await self._run_video_to_motion(manager, project, source, args)
             if name == "mesh_complete":
                 return await self._run_mesh(manager, project, source, "mesh_complete")
             return await self._run_mesh(manager, project, source, "mesh_decimate")
@@ -498,6 +538,42 @@ class GameLabChat:
             "动画重定向",
             manager.handle_game_assets_retarget,
             manager.handle_game_assets_retarget_status,
+            params,
+        )
+
+    async def _run_text_to_motion(
+        self, manager: Any, project: GameProject, source: GameAsset, args: dict[str, Any]
+    ) -> tuple[str, str]:
+        params: dict[str, Any] = {
+            "project_id": project.project_id,
+            "source_asset_id": source.asset_id,
+            "prompt": str(args.get("prompt") or "").strip(),
+            "duration": args.get("duration") if args.get("duration") not in (None, "") else DEFAULT_DURATION,
+            "mode": str(args.get("mode") or DEFAULT_MOTION_MODE).strip(),
+        }
+        return await self._run_model_card(
+            manager,
+            project,
+            "文字转动作",
+            manager.handle_game_assets_text_to_motion,
+            manager.handle_game_assets_meshy_check_status,
+            params,
+        )
+
+    async def _run_video_to_motion(
+        self, manager: Any, project: GameProject, source: GameAsset, args: dict[str, Any]
+    ) -> tuple[str, str]:
+        video_name = str(args.get("video_name") or "").strip()
+        video = resolve_asset_by_name(project, video_name)
+        if video is None or video.type != "video":
+            return f"找不到名为「{video_name}」的视频素材。\n{build_asset_context(project)}", ""
+        params = {"project_id": project.project_id, "source_asset_id": source.asset_id, "video_asset_id": video.asset_id}
+        return await self._run_model_card(
+            manager,
+            project,
+            "视频转动作",
+            manager.handle_game_assets_video_to_motion,
+            manager.handle_game_assets_meshy_check_status,
             params,
         )
 

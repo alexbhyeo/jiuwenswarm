@@ -32,6 +32,12 @@
  *   + 一张或多张参考图，调 generate_visual 的 reference_image_paths 产出
  *   一张角色/世界图片素材。
  *
+ * - `text_to_motion`：文字转动作卡片（Meshy），接一个角色模型 + 动作描述，
+ *   产出 1 个套好动作的角色模型（Meshy 绑定 + text-to-motion + animations）。
+ * - `video_to_motion`：视频转动作卡片（Meshy），接一个角色模型 + 一个 `video`
+ *   节点，产出 1 个照着视频动作的角色模型。
+ * - `video`：拖进画布或在视频转动作卡片上传的视频素材节点。
+ *
  * model/model_part 节点除了接收处理卡片产出时用的 `in` 入口（Position.Left）
  * 外，还有一个 `out` 出口（Position.Right），好让 mesh_complete/mesh_decimate
  * 这类"输入也是模型"的处理卡片能接到它们身上，形成链式处理
@@ -142,3 +148,65 @@ export type GameImageGenNodeData = {
   error?: string;
   resultAssetId?: string;
 };
+
+/** A video asset on the canvas (dragged from the rail or uploaded on a
+ *  video-to-motion card); its `video` handle feeds video-to-motion. */
+export type GameVideoNodeData = {
+  assetId: string;
+  filePath: string;
+  name: string;
+};
+
+/** Meshy text to motion: prompt (≤400 chars), 2–10 s in 0.5 s steps, and
+ *  `prime` (FBX, higher quality) or `swift` (BVH, cheaper). */
+export type GameTextToMotionNodeData = GameMeshOpNodeData & {
+  prompt: string;
+  duration: number;
+  mode: 'prime' | 'swift';
+};
+
+/** Meshy video to motion: a character model plus a connected video node.
+ *  `uploading` is set while a picked local video is being uploaded. */
+export type GameVideoToMotionNodeData = GameMeshOpNodeData & {
+  uploading?: boolean;
+};
+
+export const MOTION_DURATIONS = [2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+export const MOTION_PROMPT_MAX = 400;
+/** Meshy takes MP4, MOV or AVI up to 200 MB, 2–60 s long. */
+export const MOTION_VIDEO_MAX_BYTES = 200_000_000;
+export const MOTION_VIDEO_ACCEPT = '.mp4,.mov,.avi,video/mp4,video/quicktime,video/x-msvideo';
+
+/** Meshy 生图: text to image, or image to image when reference images are
+ *  connected (up to 5). `poseMode` only applies without references. */
+export type GameMeshyImageNodeData = GameMeshOpNodeData & {
+  prompt: string;
+  aiModel: string;
+  aspectRatio: string;
+  poseMode: '' | 'a-pose' | 't-pose';
+  assetType: 'character' | 'world';
+};
+
+/** Meshy 图转3D: textured, remeshed model; A-pose by default so it rigs well. */
+export type GameMeshyTo3dNodeData = GameMeshOpNodeData & {
+  poseMode: '' | 'a-pose' | 't-pose';
+  polycount: number;
+  texture: boolean;
+};
+
+/** Meshy 绑定: biped (Mixamo skeleton) or quadruped. */
+export type GameMeshyRigNodeData = GameMeshOpNodeData & {
+  rigType: 'biped' | 'quadruped';
+};
+
+/** Meshy 动作库: up to 10 library actions, applied in one GLB. */
+export type GameMeshyAnimationNodeData = GameMeshOpNodeData & {
+  actionIds: number[];
+  actionNames: string[];
+};
+
+export const MESHY_IMAGE_MODELS = ['nano-banana-2', 'nano-banana', 'nano-banana-pro', 'gpt-image-2'];
+export const MESHY_ASPECT_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9'];
+export const MESHY_POLYCOUNTS = [10_000, 30_000, 50_000, 100_000];
+export const MESHY_MAX_REFERENCES = 5;
+export const MESHY_MAX_ACTIONS = 10;

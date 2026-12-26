@@ -1900,6 +1900,7 @@
       "editChatConfigTitle": "Configure Edit chat model",
       "tripoConfigTitle": "Configure 3D decomposition credentials",
       "tripoConfigured": "Configured",
+      "meshyConfigTitle": "Configure Meshy motion credentials",
       "musicGenConfigTitle": "Configure music generation model",
       "toggleCapability": "Toggle {{name}} capability",
       "saveAndEnable": "Save and enable",
@@ -2328,6 +2329,18 @@
       "tripo_enabled": {
         "title": "3D decomposition",
         "description": "Enable splitting an image into separate 3D part assets in Game Workshop's Lab tab; disabling it keeps the saved credentials."
+      },
+      "meshy_api_base": {
+        "title": "API URL",
+        "placeholder": "e.g. https://api.meshy.ai/openapi/v2"
+      },
+      "meshy_api_key": {
+        "title": "API key",
+        "placeholder": "e.g. msy_..."
+      },
+      "meshy_enabled": {
+        "title": "Meshy motion",
+        "description": "Enable the text-to-motion and video-to-motion cards in Game Workshop's Lab tab, which make a motion with Meshy and apply it to a character; disabling it keeps the saved credentials."
       },
       "permissions_mode": {
         "title": "Global permission mode",
@@ -9808,7 +9821,7 @@
   "gameWorkshop": {
     "labChat": {
       "title": "Lab assistant",
-      "empty": "Tell me which asset to process: decompose, 2D to 3D, mesh completion or retopology. I can only run the lab process cards — I cannot generate new assets.",
+      "empty": "Tell me which asset to process: decompose, 2D to 3D, mesh completion, retopology, rig check, auto-rig, animation retarget, text to motion or video to motion. I can only run the lab process cards — I cannot generate new assets.",
       "placeholder": "e.g. decompose the hero into parts",
       "send": "Send",
       "thinking": "Running the process card…",
@@ -9885,7 +9898,13 @@
         "texture": "Texture",
         "rigCheck": "Rig check",
         "autoRig": "Auto rig",
-        "retarget": "Animation retarget"
+        "retarget": "Animation retarget",
+        "textToMotion": "Text to motion",
+        "videoToMotion": "Video to motion",
+        "meshyImage": "Meshy image",
+        "meshyTo3d": "Meshy image to 3D",
+        "meshyRig": "Meshy rig",
+        "meshyAnimation": "Meshy actions"
       },
       "rigTypes": {
         "biped": "Biped (humanoid)",
@@ -9997,6 +10016,98 @@
         "statusRunning": "Decomposing…",
         "statusSuccess": "Produced {{count}} parts — see \"Decomposed parts\" in the Create panel",
         "statusFailedGeneric": "Decomposition failed"
+      },
+      "textToMotion": {
+        "title": "Text to motion",
+        "sourceConnected": "Character: {{name}}",
+        "sourceMissing": "Connect a character 3D model from the left",
+        "promptPlaceholder": "Describe the motion, e.g. waves hello happily",
+        "duration": "{{seconds}} s long",
+        "modePrime": "Detailed (prime)",
+        "modeSwift": "Fast (swift, cheaper)",
+        "action": "Make motion",
+        "statusRunning": "Working… (rig, make, apply: about 1–2 min)",
+        "statusSuccess": "Animated model ready; see 3D models in the Create panel",
+        "statusFailedGeneric": "Couldn't make the motion"
+      },
+      "videoToMotion": {
+        "title": "Video to motion",
+        "sourceConnected": "Character: {{name}}",
+        "sourceMissing": "Connect a character 3D model from the left",
+        "videoConnected": "Video: {{name}}",
+        "videoMissing": "Connect a video, or upload one below (mp4/mov/avi, 2–60 s)",
+        "upload": "Upload video",
+        "uploading": "Uploading…",
+        "uploadFailed": "Couldn't upload the video: {{reason}}",
+        "tooLarge": "The video is over 200 MB",
+        "action": "Make motion",
+        "statusRunning": "Working… (rig, read motion, apply: about 1–3 min)",
+        "statusSuccess": "Animated model ready; see 3D models in the Create panel",
+        "statusFailedGeneric": "Couldn't make the motion"
+      },
+      "meshyPose": {
+        "none": "Pose: keep as drawn",
+        "aPose": "Pose: A-pose (best for rigging)",
+        "tPose": "Pose: T-pose"
+      },
+      "meshyImage": {
+        "title": "Meshy image",
+        "refsConnected": "{{count}} reference images connected (up to {{max}}); image to image",
+        "refsNone": "No reference images, so text to image; connect images on the left to use them",
+        "promptPlaceholder": "Describe the picture",
+        "aspect": "{{ratio}} frame",
+        "typeCharacter": "Save under Characters",
+        "typeWorld": "Save under World",
+        "action": "Make image",
+        "statusRunning": "Working…",
+        "statusSuccess": "Image ready; see Characters / World in the Create panel",
+        "statusFailedGeneric": "Couldn't make the image"
+      },
+      "meshyTo3d": {
+        "title": "Meshy image to 3D",
+        "sourceConnected": "Image: {{name}}",
+        "sourceMissing": "Connect a Character or World image from the left",
+        "polycount": "{{faces}} faces",
+        "texture": "Make textures",
+        "action": "Convert",
+        "statusRunning": "Converting… (about 1–3 min)",
+        "statusSuccess": "3D model ready; see 3D models in the Create panel",
+        "statusFailedGeneric": "Couldn't convert"
+      },
+      "meshyRig": {
+        "title": "Meshy rig",
+        "sourceConnected": "Model: {{name}}",
+        "sourceMissing": "Connect a 3D model from the left",
+        "biped": "Two-legged (Mixamo skeleton)",
+        "quadruped": "Four-legged",
+        "action": "Rig",
+        "statusRunning": "Rigging…",
+        "statusSuccess": "Rigged model ready; see 3D models in the Create panel",
+        "statusFailedGeneric": "Couldn't rig"
+      },
+      "meshyAnimation": {
+        "title": "Meshy actions",
+        "sourceConnected": "Character: {{name}}",
+        "sourceMissing": "Connect a character model from the left (it's rigged first if needed)",
+        "selected": "{{count}}/{{max}} picked: {{names}}",
+        "selectedNone": "Pick actions below (up to {{max}})",
+        "searchPlaceholder": "Search actions, e.g. walk, slash",
+        "categories": {
+          "all": "All categories",
+          "DailyActions": "Daily",
+          "WalkAndRun": "Walk and run",
+          "Fighting": "Fighting",
+          "BodyMovements": "Body moves",
+          "Dancing": "Dancing",
+          "quadruped": "Four-legged"
+        },
+        "edit": "Change actions",
+        "loading": "Loading the action library…",
+        "more": "{{count}} more; narrow the search",
+        "action": "Apply actions",
+        "statusRunning": "Applying…",
+        "statusSuccess": "Animated model ready; see 3D models in the Create panel",
+        "statusFailedGeneric": "Couldn't apply the actions"
       },
       "toModel": {
         "title": "2D to 3D",

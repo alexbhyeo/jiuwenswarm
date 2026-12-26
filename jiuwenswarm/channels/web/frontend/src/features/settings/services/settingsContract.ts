@@ -164,6 +164,10 @@ export const SETTINGS_CONFIG_FIELDS: readonly ConfigFieldContract[] = [
   envField('tripo_api_base', 'agent', 'text', 'TRIPO_API_BASE'),
   envField('tripo_api_key', 'agent', 'text', 'TRIPO_API_KEY'),
   envField('tripo_enabled', 'agent', 'boolean', 'TRIPO_ENABLED'),
+  // Meshy 动作：同样只有凭据和开关。
+  envField('meshy_api_base', 'agent', 'text', 'MESHY_API_BASE'),
+  envField('meshy_api_key', 'agent', 'text', 'MESHY_API_KEY'),
+  envField('meshy_enabled', 'agent', 'boolean', 'MESHY_ENABLED'),
   // Music generation - Design mode BGM slot (call_music_model).
   envField('music_gen_api_base', 'experimental', 'text', 'MUSIC_GEN_API_BASE'),
   envField('music_gen_api_key', 'experimental', 'text', 'MUSIC_GEN_API_KEY'),

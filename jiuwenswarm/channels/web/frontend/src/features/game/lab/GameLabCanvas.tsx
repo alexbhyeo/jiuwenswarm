@@ -26,6 +26,7 @@ import { GameLabActionsProvider } from './GameLabActionsContext';
 import { buildLabFlow } from './labFlow';
 import {
   GAME_ASSET_DRAG_MIME,
+  MOTION_VIDEO_MAX_BYTES,
   type GameAssetDragPayload,
   type GameAutoRigNodeData,
   type GameDecomposeNodeData,
@@ -34,8 +35,14 @@ import {
   type GameModelPartNodeData,
   type GameRetargetNodeData,
   type GameRigCheckNodeData,
+  type GameTextToMotionNodeData,
   type GameTextureNodeData,
   type GameToModelNodeData,
+  type GameVideoToMotionNodeData,
+  type GameMeshyAnimationNodeData,
+  type GameMeshyImageNodeData,
+  type GameMeshyRigNodeData,
+  type GameMeshyTo3dNodeData,
 } from './labTypes';
 import { GameImageNode } from './nodes/GameImageNode';
 import { GameModelPartNode } from './nodes/GameModelPartNode';
@@ -45,6 +52,14 @@ import { GameMeshOpNode } from './nodes/GameMeshOpNode';
 import { GameTextureNode } from './nodes/GameTextureNode';
 import { GameText2ImageNode, GameImageRefNode } from './nodes/GameImageGenNode';
 import { GameAutoRigNode, GameRetargetNode, GameRigCheckNode } from './nodes/GameAnimationNodes';
+import { GameTextToMotionNode, GameVideoToMotionNode } from './nodes/GameMotionNodes';
+import {
+  GameMeshyAnimationNode,
+  GameMeshyImageNode,
+  GameMeshyRigNode,
+  GameMeshyTo3dNode,
+} from './nodes/GameMeshyNodes';
+import { GameVideoNode } from './nodes/GameVideoNode';
 import './gameLab.css';
 
 const nodeTypes: NodeTypes = {
@@ -64,6 +79,15 @@ const nodeTypes: NodeTypes = {
   rig_check: GameRigCheckNode,
   auto_rig: GameAutoRigNode,
   retarget: GameRetargetNode,
+  // Meshy 动作卡片（GameMotionNodes.tsx）与它们的视频输入节点。
+  text_to_motion: GameTextToMotionNode,
+  video_to_motion: GameVideoToMotionNode,
+  video: GameVideoNode,
+  // Meshy 卡片（GameMeshyNodes.tsx）：生图、图转3D、绑定、动作库。
+  meshy_image: GameMeshyImageNode,
+  meshy_to_3d: GameMeshyTo3dNode,
+  meshy_rig: GameMeshyRigNode,
+  meshy_animation: GameMeshyAnimationNode,
   // 文生图/图生图共用同一个组件（GameImageGenNode.tsx），两者只差一个参考
   // 图端口和几句文案。
   text2image: GameText2ImageNode,
@@ -106,14 +130,39 @@ const animationGroupIcon = (
 );
 
 type ToolrailMenu = 'image' | 'model' | 'animation' | null;
-type ImageProcessKind = 'text2image' | 'imageRef' | 'decompose' | 'toModel';
+type ImageProcessKind = 'text2image' | 'imageRef' | 'decompose' | 'toModel' | 'meshyImage' | 'meshyTo3d';
 // 顺序即侧边菜单顺序：先放两个"生成图片"的卡片（与导演模式同一分组、同一
-// 先后），再接原来的 2D 转 3D / 分解图。
-const IMAGE_PROCESS_KINDS: ImageProcessKind[] = ['text2image', 'imageRef', 'toModel', 'decompose'];
+// 先后），再接原来的 2D 转 3D / 分解图，最后是只用 Meshy 的生图、图转3D。
+const IMAGE_PROCESS_KINDS: ImageProcessKind[] = ['text2image', 'imageRef', 'toModel', 'decompose', 'meshyImage', 'meshyTo3d'];
 type ModelProcessKind = 'meshComplete' | 'meshDecimate' | 'texture';
 const MODEL_PROCESS_KINDS: ModelProcessKind[] = ['meshComplete', 'meshDecimate', 'texture'];
-type AnimationProcessKind = 'rigCheck' | 'autoRig' | 'retarget';
-const ANIMATION_PROCESS_KINDS: AnimationProcessKind[] = ['rigCheck', 'autoRig', 'retarget'];
+type AnimationProcessKind =
+  | 'rigCheck'
+  | 'autoRig'
+  | 'retarget'
+  | 'textToMotion'
+  | 'videoToMotion'
+  | 'meshyRig'
+  | 'meshyAnimation';
+const ANIMATION_PROCESS_KINDS: AnimationProcessKind[] = [
+  'rigCheck',
+  'autoRig',
+  'retarget',
+  'meshyRig',
+  'meshyAnimation',
+  'textToMotion',
+  'videoToMotion',
+];
+
+/** Every card polled through game.assets.meshy_check_status. */
+const MESHY_NODE_TYPES = new Set([
+  'text_to_motion',
+  'video_to_motion',
+  'meshy_image',
+  'meshy_to_3d',
+  'meshy_rig',
+  'meshy_animation',
+]);
 
 function nextNodeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -175,7 +224,7 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
         // reference_image_paths 是列表）；其余卡片同一个目标端口只保留
         // 最新一条，与导演模式 onConnect 里的例外一致。
         const targetNode = nodes.find((n) => n.id === connection.target);
-        if (targetNode?.type === 'image_ref') {
+        if (targetNode?.type === 'image_ref' || targetNode?.type === 'meshy_image') {
           return addEdge({ ...connection, animated: false }, eds);
         }
         const filtered = eds.filter(
@@ -253,6 +302,20 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
 
   const patchRetargetNode = useCallback(
     (nodeId: string, patch: Partial<GameRetargetNodeData>) => {
+      setNodes((nds) => nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...patch } } : n)));
+    },
+    [setNodes]
+  );
+
+  const patchTextToMotionNode = useCallback(
+    (nodeId: string, patch: Partial<GameTextToMotionNodeData>) => {
+      setNodes((nds) => nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...patch } } : n)));
+    },
+    [setNodes]
+  );
+
+  const patchVideoToMotionNode = useCallback(
+    (nodeId: string, patch: Partial<GameVideoToMotionNodeData>) => {
       setNodes((nds) => nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...patch } } : n)));
     },
     [setNodes]
@@ -872,6 +935,211 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
     [nodes, edges, onProjectUpdate, patchRetargetNode, pollRetarget]
   );
 
+  // Meshy 动作卡片共用一条轮询：后端 meshy_check_status 自己推进
+  // "绑定 + 生成动作 -> 套用动作" 两段，前端只管一轮轮调同一个 RPC。
+  const pollMotion = useCallback(
+    (nodeId: string, placeholderAssetId: string, jobId: string, resultHandle = 'result') => {
+      const patch = (p: Partial<GameTextToMotionNodeData>) =>
+        setNodes((nds) => nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...p } } : n)));
+      const tick = async () => {
+        try {
+          const result = await gameApi.checkMeshyStatus(projectIdRef.current, placeholderAssetId, jobId);
+          onProjectUpdate(result.project);
+          if (result.status === 'pending') {
+            pollTimers.current.set(nodeId, setTimeout(tick, DECOMPOSE_POLL_INTERVAL_MS));
+            return;
+          }
+          pollTimers.current.delete(nodeId);
+          if (result.status === 'success') {
+            patch({ status: 'success', resultAssetId: result.asset?.asset_id });
+            const asset = result.asset;
+            if (asset && (asset.type === 'character' || asset.type === 'world')) spawnImageResultNode(nodeId, asset);
+            else if (asset) spawnModelResultNodes(nodeId, resultHandle, 'model', [asset]);
+          } else {
+            patch({ status: 'failed', error: result.error });
+          }
+        } catch (err) {
+          pollTimers.current.delete(nodeId);
+          patch({ status: 'failed', error: err instanceof Error ? err.message : String(err) });
+        }
+      };
+      pollTimers.current.set(nodeId, setTimeout(tick, DECOMPOSE_POLL_INTERVAL_MS));
+    },
+    [onProjectUpdate, setNodes, spawnImageResultNode, spawnModelResultNodes]
+  );
+
+  const connectedAssetId = useCallback(
+    (nodeId: string, handle: string): string | undefined => {
+      const connection = edges.find((e) => e.target === nodeId && e.targetHandle === handle);
+      const sourceNode = connection ? nodes.find((n) => n.id === connection.source) : null;
+      return (sourceNode?.data as { assetId?: string } | undefined)?.assetId;
+    },
+    [nodes, edges]
+  );
+
+  const startMotion = useCallback(
+    (
+      nodeId: string,
+      request: Promise<{ project: GameProject; placeholder_asset_id: string; job_id: string }>,
+      resultHandle = 'result'
+    ) => {
+      const patch = (p: Partial<GameTextToMotionNodeData>) =>
+        setNodes((nds) => nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...p } } : n)));
+      patch({ status: 'submitting', error: undefined });
+      void request
+        .then((result) => {
+          onProjectUpdate(result.project);
+          patch({ status: 'pending', placeholderAssetId: result.placeholder_asset_id, jobId: result.job_id });
+          pollMotion(nodeId, result.placeholder_asset_id, result.job_id, resultHandle);
+        })
+        .catch((err) => patch({ status: 'failed', error: err instanceof Error ? err.message : String(err) }));
+    },
+    [onProjectUpdate, pollMotion, setNodes]
+  );
+
+  const submitTextToMotion = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      const data = node.data as GameTextToMotionNodeData;
+      startMotion(nodeId, gameApi.textToMotion(projectIdRef.current, modelId, data.prompt, data.duration, data.mode));
+    },
+    [nodes, connectedAssetId, startMotion]
+  );
+
+  const submitVideoToMotion = useCallback(
+    (nodeId: string) => {
+      const modelId = connectedAssetId(nodeId, 'model');
+      const videoId = connectedAssetId(nodeId, 'video');
+      if (!modelId || !videoId) return;
+      startMotion(nodeId, gameApi.videoToMotion(projectIdRef.current, modelId, videoId));
+    },
+    [connectedAssetId, startMotion]
+  );
+
+  const patchMeshyNode = useCallback(
+    (nodeId: string, patch: Record<string, unknown>) => {
+      setNodes((nds) => nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...patch } } : n)));
+    },
+    [setNodes]
+  );
+
+  const submitMeshyImage = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      if (!node) return;
+      const data = node.data as GameMeshyImageNodeData;
+      const referenceAssetIds = edges
+        .filter((e) => e.target === nodeId && e.targetHandle === 'image')
+        .map((e) => (nodes.find((n) => n.id === e.source)?.data as { assetId?: string } | undefined)?.assetId)
+        .filter((assetId): assetId is string => Boolean(assetId));
+      startMotion(
+        nodeId,
+        gameApi.meshyImage(projectIdRef.current, {
+          prompt: data.prompt,
+          referenceAssetIds,
+          aiModel: data.aiModel,
+          aspectRatio: data.aspectRatio,
+          poseMode: referenceAssetIds.length ? '' : data.poseMode,
+          assetType: data.assetType,
+        }),
+        'image'
+      );
+    },
+    [nodes, edges, startMotion]
+  );
+
+  const submitMeshyTo3d = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const imageId = connectedAssetId(nodeId, 'image');
+      if (!node || !imageId) return;
+      const data = node.data as GameMeshyTo3dNodeData;
+      startMotion(
+        nodeId,
+        gameApi.meshyTo3d(projectIdRef.current, imageId, {
+          poseMode: data.poseMode,
+          polycount: data.polycount,
+          texture: data.texture,
+        }),
+        'model'
+      );
+    },
+    [nodes, connectedAssetId, startMotion]
+  );
+
+  const submitMeshyRig = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      startMotion(nodeId, gameApi.meshyRig(projectIdRef.current, modelId, (node.data as GameMeshyRigNodeData).rigType));
+    },
+    [nodes, connectedAssetId, startMotion]
+  );
+
+  const submitMeshyAnimation = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      const data = node.data as GameMeshyAnimationNodeData;
+      startMotion(nodeId, gameApi.meshyAnimation(projectIdRef.current, modelId, data.actionIds, data.actionNames));
+    },
+    [nodes, connectedAssetId, startMotion]
+  );
+
+  /** Upload a local video for a video-to-motion card: register it as a video
+   *  asset, put a video node left of the card and connect it. */
+  const uploadMotionVideo = useCallback(
+    (nodeId: string, file: File) => {
+      if (file.size > MOTION_VIDEO_MAX_BYTES) {
+        patchVideoToMotionNode(nodeId, { status: 'failed', error: t('gameWorkshop.lab.videoToMotion.tooLarge') });
+        return;
+      }
+      patchVideoToMotionNode(nodeId, { uploading: true, error: undefined, status: 'idle' });
+      void gameApi
+        .uploadVideo(projectIdRef.current, file)
+        .then(({ project: next, asset }) => {
+          onProjectUpdate(next);
+          const card = nodes.find((n) => n.id === nodeId);
+          const videoNodeId = nextNodeId('video');
+          const position = card ? { x: card.position.x - 260, y: card.position.y + 120 } : { x: 0, y: 0 };
+          setNodes((nds) =>
+            nds.concat({
+              id: videoNodeId,
+              type: 'video',
+              position,
+              data: { assetId: asset.asset_id, filePath: asset.file_path ?? '', name: asset.name },
+            })
+          );
+          setEdges((eds) =>
+            eds
+              .filter((e) => !(e.target === nodeId && e.targetHandle === 'video'))
+              .concat({
+                id: `e_${videoNodeId}__${nodeId}`,
+                source: videoNodeId,
+                sourceHandle: 'video',
+                target: nodeId,
+                targetHandle: 'video',
+              })
+          );
+          patchVideoToMotionNode(nodeId, { uploading: false });
+        })
+        .catch((err) => {
+          patchVideoToMotionNode(nodeId, {
+            uploading: false,
+            status: 'failed',
+            error: t('gameWorkshop.lab.videoToMotion.uploadFailed', {
+              reason: err instanceof Error ? err.message : String(err),
+            }),
+          });
+        });
+    },
+    [nodes, onProjectUpdate, patchVideoToMotionNode, setEdges, setNodes, t]
+  );
+
   // 画布从持久化快照挂载时，任何还停在 "pending" 的处理卡片轮询循环早就
   // 随上一次页面会话一起没了——setTimeout 链是纯内存状态，刷新/重新打开
   // 项目不会恢复它，卡片就会永远显示"提交中…/xx中…"，即使后端那边任务
@@ -894,6 +1162,7 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
         | (GameRigCheckNodeData & { status?: string })
         | (GameAutoRigNodeData & { status?: string })
         | (GameRetargetNodeData & { status?: string })
+        | (GameTextToMotionNodeData & { status?: string })
         | undefined;
       if (!data || typeof data.status !== 'string') return;
 
@@ -924,6 +1193,10 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
         } else if (node.type === 'retarget') {
           const d = data as GameRetargetNodeData;
           if (d.placeholderAssetId && d.jobId) pollRetarget(node.id, d.placeholderAssetId, d.jobId);
+        } else if (MESHY_NODE_TYPES.has(node.type ?? '')) {
+          const d = data as GameTextToMotionNodeData;
+          const handle = node.type === 'meshy_image' ? 'image' : node.type === 'meshy_to_3d' ? 'model' : 'result';
+          if (d.placeholderAssetId && d.jobId) pollMotion(node.id, d.placeholderAssetId, d.jobId, handle);
         }
       } else if (data.status === 'submitting') {
         const error = t('gameWorkshop.lab.resumeLostError');
@@ -939,6 +1212,12 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
           patchAutoRigNode(node.id, { status: 'failed', error });
         } else if (node.type === 'retarget') {
           patchRetargetNode(node.id, { status: 'failed', error });
+        } else if (node.type === 'text_to_motion') {
+          patchTextToMotionNode(node.id, { status: 'failed', error });
+        } else if (node.type === 'video_to_motion') {
+          patchVideoToMotionNode(node.id, { status: 'failed', error, uploading: false });
+        } else if (MESHY_NODE_TYPES.has(node.type ?? '')) {
+          patchMeshyNode(node.id, { status: 'failed', error });
         } else if (node.type === 'text2image' || node.type === 'image_ref') {
           // 文生图/图生图是同步调用，刷新后同样不知道后端是否已经出图
           // （素材可能已经登记进项目，见上方 pending 的注释），按同一取舍
@@ -968,12 +1247,13 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
       } catch {
         return;
       }
-      if (payload.type !== 'character' && payload.type !== 'world') return;
+      const isVideo = payload.type === 'video';
+      if (payload.type !== 'character' && payload.type !== 'world' && !isVideo) return;
       const position = screenToFlowPosition({ x: e.clientX, y: e.clientY });
       setNodes((nds) =>
         nds.concat({
-          id: nextNodeId('image'),
-          type: 'image',
+          id: nextNodeId(isVideo ? 'video' : 'image'),
+          type: isVideo ? 'video' : 'image',
           position,
           data: { assetId: payload.assetId, filePath: payload.filePath, name: payload.name },
         })
@@ -1044,6 +1324,67 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
             type: 'auto_rig',
             position: center,
             data: { status: 'idle', rigType: 'biped', spec: 'tripo' } satisfies GameAutoRigNodeData,
+          })
+        );
+      } else if (kind === 'meshyImage') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('meshy_image'),
+            type: 'meshy_image',
+            position: center,
+            data: {
+              status: 'idle',
+              prompt: '',
+              aiModel: 'nano-banana-2',
+              aspectRatio: '1:1',
+              poseMode: '',
+              assetType: 'character',
+            } satisfies GameMeshyImageNodeData,
+          })
+        );
+      } else if (kind === 'meshyTo3d') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('meshy_to_3d'),
+            type: 'meshy_to_3d',
+            position: center,
+            data: { status: 'idle', poseMode: 'a-pose', polycount: 30_000, texture: true } satisfies GameMeshyTo3dNodeData,
+          })
+        );
+      } else if (kind === 'meshyRig') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('meshy_rig'),
+            type: 'meshy_rig',
+            position: center,
+            data: { status: 'idle', rigType: 'biped' } satisfies GameMeshyRigNodeData,
+          })
+        );
+      } else if (kind === 'meshyAnimation') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('meshy_animation'),
+            type: 'meshy_animation',
+            position: center,
+            data: { status: 'idle', actionIds: [], actionNames: [] } satisfies GameMeshyAnimationNodeData,
+          })
+        );
+      } else if (kind === 'textToMotion') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('text_to_motion'),
+            type: 'text_to_motion',
+            position: center,
+            data: { status: 'idle', prompt: '', duration: 4, mode: 'prime' } satisfies GameTextToMotionNodeData,
+          })
+        );
+      } else if (kind === 'videoToMotion') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('video_to_motion'),
+            type: 'video_to_motion',
+            position: center,
+            data: { status: 'idle' } satisfies GameVideoToMotionNodeData,
           })
         );
       } else if (kind === 'retarget') {
@@ -1117,6 +1458,16 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
         submitAutoRig,
         patchRetargetNode,
         submitRetarget,
+        patchTextToMotionNode,
+        submitTextToMotion,
+        patchVideoToMotionNode,
+        submitVideoToMotion,
+        uploadMotionVideo,
+        patchMeshyNode,
+        submitMeshyImage,
+        submitMeshyTo3d,
+        submitMeshyRig,
+        submitMeshyAnimation,
         buildFlow,
       }}
     >

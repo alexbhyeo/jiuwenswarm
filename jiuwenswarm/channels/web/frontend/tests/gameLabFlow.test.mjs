@@ -284,6 +284,95 @@ test('2D 转 3D：选了「适合绑定」的卡片还原时带回面数，未�
   assert.equal('faceLimit' in adaptive.data, false);
 });
 
+test('文字转动作：卡片接模型的 out 口，带回描述/时长/模式', () => {
+  const flow = buildLabFlow({
+    assets: [
+      image('img'),
+      produced('m1', '主角 · 2D转3D', 'to_model', 'img'),
+      produced('t1', '主角 · 文字转动作', 'text_to_motion', 'm1', {
+        params: { source: 'text_to_motion', prompt: '挥手', duration: 3.5, mode: 'swift' },
+      }),
+    ],
+  });
+
+  const card = flow.nodes.find((n) => n.type === 'text_to_motion');
+  assert.ok(card);
+  assert.deepEqual(
+    { prompt: card.data.prompt, duration: card.data.duration, mode: card.data.mode, result: card.data.resultAssetId },
+    { prompt: '挥手', duration: 3.5, mode: 'swift', result: 't1' }
+  );
+  const input = flow.edges.find((e) => e.target === card.id);
+  assert.equal(input.source, 'asset:m1');
+  assert.equal(input.sourceHandle, 'out');
+  assert.equal(input.targetHandle, 'model');
+  const output = flow.edges.find((e) => e.source === card.id);
+  assert.equal(output.sourceHandle, 'result');
+  assert.equal(output.target, 'asset:t1');
+});
+
+test('视频转动作：模型连 model 口、视频节点连 video 口', () => {
+  const video = { asset_id: 'v1', type: 'video', name: '跳舞视频', file_path: '/tmp/v1.mp4', status: 'ready', params: {} };
+  const flow = buildLabFlow({
+    assets: [
+      image('img'),
+      video,
+      produced('m1', '主角 · 2D转3D', 'to_model', 'img'),
+      produced('vm', '主角 · 视频转动作', 'video_to_motion', 'm1', {
+        params: { source: 'video_to_motion', video_asset_id: 'v1', video_name: '跳舞视频' },
+      }),
+    ],
+  });
+
+  const card = flow.nodes.find((n) => n.type === 'video_to_motion');
+  assert.ok(card);
+  assert.equal(card.data.resultAssetId, 'vm');
+  const videoNode = flow.nodes.find((n) => n.id === 'asset:v1');
+  assert.equal(videoNode.type, 'video');
+  assert.equal(videoNode.data.filePath, '/tmp/v1.mp4');
+  const inputs = flow.edges.filter((e) => e.target === card.id);
+  const byHandle = Object.fromEntries(inputs.map((e) => [e.targetHandle, e]));
+  assert.equal(byHandle.model.source, 'asset:m1');
+  assert.equal(byHandle.model.sourceHandle, 'out');
+  assert.equal(byHandle.video.source, 'asset:v1');
+  assert.equal(byHandle.video.sourceHandle, 'video');
+  assert.ok(card.position.x > videoNode.position.x, 'the card sits right of its video');
+});
+
+test('Meshy 卡片：生图（多张参考图）→ 图转3D → 绑定 → 动作库，各自带回设置', () => {
+  const flow = buildLabFlow({
+    assets: [
+      image('poster', '海报'),
+      { ...image('ci', '主角 Meshy'), params: { source: 'meshy_image', prompt: '只画主角', ai_model: 'nano-banana-2', aspect_ratio: '1:1', reference_asset_ids: ['poster'] }, source_asset_id: 'poster' },
+      produced('m3', '主角 · Meshy 图转3D', 'meshy_to_3d', 'ci', { params: { source: 'meshy_to_3d', pose_mode: 'a-pose', target_polycount: 30000, texture: true } }),
+      produced('mr', '主角 · Meshy 绑定', 'meshy_rig', 'm3', { params: { source: 'meshy_rig', rig_type: 'biped' } }),
+      produced('ma', '主角 · Meshy 动作库', 'meshy_animation', 'mr', { params: { source: 'meshy_animation', action_ids: [0, 97], action_names: ['Idle', 'Left Slash'] } }),
+    ],
+  });
+
+  const byType = Object.fromEntries(flow.nodes.filter((n) => n.type.startsWith('meshy_')).map((n) => [n.type, n]));
+  assert.deepEqual(Object.keys(byType).sort(), ['meshy_animation', 'meshy_image', 'meshy_rig', 'meshy_to_3d']);
+  assert.equal(byType.meshy_image.data.prompt, '只画主角');
+  assert.equal(byType.meshy_image.data.aiModel, 'nano-banana-2');
+  assert.equal(byType.meshy_image.data.assetType, 'character');
+  assert.deepEqual(
+    { pose: byType.meshy_to_3d.data.poseMode, polycount: byType.meshy_to_3d.data.polycount, texture: byType.meshy_to_3d.data.texture },
+    { pose: 'a-pose', polycount: 30000, texture: true }
+  );
+  assert.equal(byType.meshy_rig.data.rigType, 'biped');
+  assert.deepEqual(byType.meshy_animation.data.actionIds, [0, 97]);
+  assert.deepEqual(byType.meshy_animation.data.actionNames, ['Idle', 'Left Slash']);
+
+  const into = (type) => flow.edges.filter((e) => e.target === byType[type].id);
+  const outOf = (type) => flow.edges.find((e) => e.source === byType[type].id);
+  assert.deepEqual(into('meshy_image').map((e) => [e.source, e.sourceHandle, e.targetHandle]), [['asset:poster', 'image', 'image']]);
+  assert.equal(outOf('meshy_image').sourceHandle, 'image');
+  assert.deepEqual(into('meshy_to_3d').map((e) => [e.source, e.targetHandle]), [['asset:ci', 'image']]);
+  assert.equal(outOf('meshy_to_3d').sourceHandle, 'model');
+  assert.deepEqual(into('meshy_rig').map((e) => [e.source, e.sourceHandle, e.targetHandle]), [['asset:m3', 'out', 'model']]);
+  assert.deepEqual(into('meshy_animation').map((e) => [e.source, e.targetHandle]), [['asset:mr', 'model']]);
+  assert.equal(outOf('meshy_animation').sourceHandle, 'result');
+});
+
 test('未知来源、pending 素材、指向已删素材的卡片都按规则跳过容错', () => {
   const flow = buildLabFlow({
     assets: [
