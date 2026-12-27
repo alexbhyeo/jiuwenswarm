@@ -71,6 +71,7 @@ export function GameModelPartNode({ id, type, data }: NodeProps & { data: GameMo
             src={modelUrl}
             alt={data.name}
             className="nodrag game-lab-node-model-thumb"
+            autoplay
             onClick={() => setViewerOpen(true)}
             data-testid={testid('-thumb')}
             {...modelViewerLighting(lighting)}

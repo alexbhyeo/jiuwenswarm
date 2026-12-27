@@ -61,6 +61,7 @@ export function ModelViewerModal({
             src={src}
             alt={alt}
             camera-controls
+            autoplay
             style={{ width: '100%', height: '100%' }}
             {...modelViewerLighting(lighting)}
           />

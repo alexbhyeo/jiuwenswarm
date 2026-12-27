@@ -19,6 +19,8 @@ declare global {
         'environment-image'?: string;
         'camera-controls'?: boolean;
         'auto-rotate'?: boolean;
+        /** Play the model's first clip on load (animated props such as a turning wheel). */
+        autoplay?: boolean;
         'disable-zoom'?: boolean;
         ar?: boolean;
       };

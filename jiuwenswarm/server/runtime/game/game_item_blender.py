@@ -36,6 +36,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 SCRIPT_PATH = Path(__file__).parent / "blender_scripts" / "refine_model.py"
+WHEEL_SPIN_SCRIPT = Path(__file__).parent / "blender_scripts" / "wheel_spin.py"
 RUN_TIMEOUT_SECONDS = 600
 VERSION_TIMEOUT_SECONDS = 30
 # Blender loads whole models into memory; run at most this many at once.
@@ -45,6 +46,9 @@ _OUTPUT_TAIL_CHARS = 1500
 # Card options.
 CLEANUP_HEIGHTS = (0.0, 1.0, 1.5, 1.7, 1.8, 2.0, 3.0)
 ROTATIONS = (0, 90, 180, 270)
+# Ferris wheel spin: capsule count (0 = as many as the model shows) and seconds per turn.
+WHEEL_CAPSULES = (0, 16, 20, 24, 28, 32, 40)
+WHEEL_PERIODS = (10, 15, 20, 30, 60)
 
 _run_slots = asyncio.Semaphore(MAX_PARALLEL_RUNS)
 _version_cache: dict[str, str] = {}
@@ -168,8 +172,34 @@ def check_cleanup_options(params: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def run_blender_job(blender: str, job: dict[str, Any], *, timeout: float = RUN_TIMEOUT_SECONDS) -> dict[str, Any]:
-    """Run ``refine_model.py`` on one job; returns the script's result dict.
+def check_wheel_spin_options(params: dict[str, Any]) -> dict[str, Any]:
+    """Validate the Ferris wheel spin card's options.
+
+    Raises:
+        GameItemBlenderError: An option is outside its preset list.
+    """
+    try:
+        capsules = int(params.get("capsules") or 0)
+        period = int(params.get("period") or 20)
+    except (TypeError, ValueError) as exc:
+        raise GameItemBlenderError("INVALID_PARAMS", "吊舱数量和旋转周期必须是数字") from exc
+    if capsules not in WHEEL_CAPSULES:
+        raise GameItemBlenderError("INVALID_PARAMS", f"吊舱数量只能是 {', '.join(map(str, WHEEL_CAPSULES))}（0 为按模型）")
+    if period not in WHEEL_PERIODS:
+        raise GameItemBlenderError("INVALID_PARAMS", f"旋转一圈只能是 {', '.join(map(str, WHEEL_PERIODS))} 秒")
+    return {"capsules": capsules, "period": period, "level": params.get("level", True) is not False}
+
+
+async def run_blender_job(
+    blender: str,
+    job: dict[str, Any],
+    *,
+    timeout: float = RUN_TIMEOUT_SECONDS,
+    script: Path = SCRIPT_PATH,
+) -> dict[str, Any]:
+    """Run a fixed Blender script (``refine_model.py`` by default) on one job.
+
+    Returns the script's result dict.
 
     Raises:
         GameItemBlenderError: Blender failed, timed out or wrote no result.
@@ -182,7 +212,7 @@ async def run_blender_job(blender: str, job: dict[str, Any], *, timeout: float =
             try:
                 proc = await asyncio.create_subprocess_exec(
                     blender, "-b", "--factory-startup", "-noaudio", "--python-exit-code", "3",
-                    "--python", str(SCRIPT_PATH), "--", str(job_path),
+                    "--python", str(script), "--", str(job_path),
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
                 )
             except OSError as exc:

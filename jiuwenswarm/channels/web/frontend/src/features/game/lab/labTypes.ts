@@ -246,6 +246,17 @@ export type GameBlenderCleanupNodeData = GameMeshOpNodeData & {
   repair: boolean;
 };
 
+/** 摩天轮旋转 (Blender): rebuild a Ferris wheel model's wheel and make it turn.
+ *  `capsules` 0 keeps the count the model shows; `period` is seconds per turn;
+ *  `level` keeps every capsule upright while the wheel turns. */
+export type GameWheelSpinNodeData = GameMeshOpNodeData & {
+  capsules: number;
+  period: number;
+  level: boolean;
+};
+export const WHEEL_CAPSULES = [0, 16, 20, 24, 28, 32, 40];
+export const WHEEL_PERIODS = [10, 15, 20, 30, 60];
+
 /** 动作合并: several animated models of one skeleton into one GLB. The first
  *  connected model keeps its mesh; the others only give their clips. */
 export type GameActionMergeNodeData = GameMeshOpNodeData;

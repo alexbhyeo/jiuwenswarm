@@ -98,12 +98,14 @@ const CARD_BY_SOURCE: Record<string, { nodeType: string; inputHandle: string; ou
   meshy_animation: { nodeType: 'meshy_animation', inputHandle: 'model', outputHandle: 'result' },
   // 模型精修卡片：模型清理、动作合并（多个输入模型，记在 reference_asset_ids）。
   blender_cleanup: { nodeType: 'blender_cleanup', inputHandle: 'model', outputHandle: 'result' },
+  // 摩天轮旋转：模型进、带 spin 动作的模型出。
+  wheel_spin: { nodeType: 'wheel_spin', inputHandle: 'model', outputHandle: 'result' },
   action_merge: { nodeType: 'action_merge', inputHandle: 'model', outputHandle: 'result' },
   // 动作编辑：模型进、模型出；卡片还原后会重新读取连接模型的片段列表。
   clip_edit: { nodeType: 'clip_edit', inputHandle: 'model', outputHandle: 'result' },
 };
 
-const REFINE_CARD_TYPES: Record<string, true> = { blender_cleanup: true, action_merge: true, clip_edit: true };
+const REFINE_CARD_TYPES: Record<string, true> = { blender_cleanup: true, wheel_spin: true, action_merge: true, clip_edit: true };
 
 /** A refining card's settings, read back from its output's params. */
 function refineCardData(nodeType: string, asset: FlowAsset | undefined): Record<string, unknown> {
@@ -115,6 +117,13 @@ function refineCardData(nodeType: string, asset: FlowAsset | undefined): Record<
       ground: params.ground !== false,
       center: params.center !== false,
       repair: params.repair !== false,
+    };
+  }
+  if (nodeType === 'wheel_spin') {
+    return {
+      capsules: Number(params.capsules ?? 0) || 0,
+      period: Number(params.period ?? 20) || 20,
+      level: params.level !== false,
     };
   }
   if (nodeType === 'clip_edit') return { clips: [] };

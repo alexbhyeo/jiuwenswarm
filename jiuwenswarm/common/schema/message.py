@@ -812,6 +812,7 @@ _ensure_req_method("GAME_ASSETS_MESHY_CHECK_STATUS", "game.assets.meshy_check_st
 _ensure_req_method("GAME_MESHY_ANIMATION_LIBRARY", "game.meshy.animation_library")
 _ensure_req_method("GAME_BLENDER_STATUS", "game.blender.status")
 _ensure_req_method("GAME_ASSETS_BLENDER_CLEANUP", "game.assets.blender_cleanup")
+_ensure_req_method("GAME_ASSETS_WHEEL_SPIN", "game.assets.wheel_spin")
 _ensure_req_method("GAME_ASSETS_ACTION_MERGE", "game.assets.action_merge")
 _ensure_req_method("GAME_ASSETS_REFINE_CHECK_STATUS", "game.assets.refine_check_status")
 _ensure_req_method("GAME_ASSETS_CLIPS", "game.assets.clips")

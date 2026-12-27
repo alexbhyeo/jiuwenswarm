@@ -134,6 +134,7 @@ export type GameRefineStatus = {
 };
 
 export type GameCleanupOptions = { height: number; rotateDeg: number; ground: boolean; center: boolean; repair: boolean };
+export type GameWheelSpinOptions = { capsules: number; period: number; level: boolean };
 
 export type GameMeshOpSubmitResult = {
   project: GameProject;
@@ -226,6 +227,7 @@ const METHOD = {
   meshyAnimationLibrary: 'game.meshy.animation_library',
   blenderStatus: 'game.blender.status',
   assetsBlenderCleanup: 'game.assets.blender_cleanup',
+  assetsWheelSpin: 'game.assets.wheel_spin',
   assetsActionMerge: 'game.assets.action_merge',
   assetsRefineCheckStatus: 'game.assets.refine_check_status',
   assetsClips: 'game.assets.clips',
@@ -648,6 +650,18 @@ export const gameApi = {
         ground: options.ground,
         center: options.center,
         repair: options.repair,
+      },
+      { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
+    ),
+  wheelSpin: async (projectId: string, sourceAssetId: string, options: GameWheelSpinOptions): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsWheelSpin,
+      {
+        project_id: projectId,
+        source_asset_id: sourceAssetId,
+        capsules: options.capsules,
+        period: options.period,
+        level: options.level,
       },
       { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
     ),

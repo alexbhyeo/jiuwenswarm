@@ -402,6 +402,61 @@ def test_job_lost_to_restart_fails_the_card(manager: gm.GameManager, project: An
     assert "服务重启" in result["error"]
 
 
+def test_wheel_spin_option_checks() -> None:
+    assert gib.check_wheel_spin_options({}) == {"capsules": 0, "period": 20, "level": True}
+    assert gib.check_wheel_spin_options({"capsules": 28, "period": 30, "level": False}) == {
+        "capsules": 28, "period": 30, "level": False}
+    for bad in ({"capsules": 27}, {"period": 7}, {"capsules": "many"}):
+        with pytest.raises(gib.GameItemBlenderError):
+            gib.check_wheel_spin_options(bad)
+
+
+def test_merge_clips_joins_every_clip(tmp_path: Path) -> None:
+    src = make_glb(tmp_path / "two.glb", clips=("Wheel", "Capsule"))
+    out = tmp_path / "one.glb"
+    assert glb.merge_clips(str(src), str(out), "spin") == 2
+    doc = glb.read_glb(out).doc
+    assert [a["name"] for a in doc["animations"]] == ["spin"]
+    anim = doc["animations"][0]
+    assert len(anim["channels"]) == 2 and len(anim["samplers"]) == 2
+    assert sorted(ch["sampler"] for ch in anim["channels"]) == [0, 1]
+
+
+def test_merge_clips_refuses_a_still_model(tmp_path: Path) -> None:
+    src = make_glb(tmp_path / "still.glb", skinned=False)
+    with pytest.raises(glb.GlbError):
+        glb.merge_clips(str(src), str(tmp_path / "out.glb"), "spin")
+
+
+def test_wheel_spin_needs_blender(manager: gm.GameManager, project: Any, no_blender: None) -> None:
+    with pytest.raises(gm.GameRpcError) as err:
+        asyncio.run(manager.handle_game_assets_wheel_spin({"project_id": project.project_id, "source_asset_id": "g_static"}))
+    assert err.value.code == "BLENDER_UNAVAILABLE"
+    assert all(a["status"] != "pending" for a in manager._store.get_project(project.project_id).to_dict()["assets"])
+
+
+@posix_only
+def test_wheel_spin_with_blender_makes_one_spin_clip(manager: gm.GameManager, project: Any, tmp_path: Path,
+                                                     monkeypatch: pytest.MonkeyPatch, no_blender: None) -> None:
+    monkeypatch.setenv("BLENDER_PATH", str(_fake_blender(tmp_path)))
+
+    async def run() -> dict:
+        submit = await manager.handle_game_assets_wheel_spin(
+            {"project_id": project.project_id, "source_asset_id": "g_anim_a", "capsules": 28, "period": 30}
+        )
+        assert submit["engine"] == "blender"
+        return await _finish(manager, project.project_id, submit["placeholder_asset_id"], submit["job_id"])
+
+    result = asyncio.run(run())
+    assert result["status"] == "success"
+    asset = result["asset"]
+    assert asset["name"] == "Hang Tuah · Meshy 动作库 · 摩天轮旋转"
+    assert asset["params"]["source"] == "wheel_spin"
+    assert asset["params"]["capsules"] == 28 and asset["params"]["period"] == 30
+    assert glb.clip_info(asset["file_path"]) == [{"name": "spin", "duration": pytest.approx(2.0)}]
+    assert not list(Path(asset["file_path"]).parent.glob("*_raw.glb"))
+
+
 def test_status_rpc_reports_engine(manager: gm.GameManager, no_blender: None) -> None:
     result = asyncio.run(manager.handle_game_blender_status({}))
     assert result == {"blender": {"available": False, "path": None, "version": None, "enabled": True, "error": None}}

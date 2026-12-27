@@ -571,6 +571,24 @@ test('精修：模型清理卡片还原卡片设置，两次清理各画一张�
   );
 });
 
+test('摩天轮旋转：卡片还原吊舱数量、周期和吊舱水平，产出标记为带动作', () => {
+  const flow = buildLabFlow({
+    assets: [
+      refined('w', '摩天轮 · 2D转3D', 'to_model', null),
+      refined('s', '摩天轮 · 2D转3D · 摩天轮旋转', 'wheel_spin', 'w', { capsules: 28, period: 30, level: false, clips: ['spin'] }),
+    ],
+  });
+  const card = flow.nodes.find((n) => n.type === 'wheel_spin');
+  assert.ok(card);
+  assert.deepEqual(
+    { capsules: card.data.capsules, period: card.data.period, level: card.data.level, status: card.data.status },
+    { capsules: 28, period: 30, level: false, status: 'success' }
+  );
+  assert.ok(flow.edges.some((e) => e.source === 'asset:w' && e.target === card.id && e.targetHandle === 'model'));
+  const output = flow.nodes.find((n) => n.id === 'asset:s');
+  assert.equal(output.data.hasClips, true);
+});
+
 test('精修：动作合并卡片接回每个输入模型，产出带骨骼和动作标记', () => {
   const flow = buildLabFlow({
     assets: [

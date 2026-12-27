@@ -512,6 +512,7 @@ export function GameRail({
                               <model-viewer
                                 src={part.file_path ? rawFileUrl(part.file_path) : undefined}
                                 alt={part.name}
+                                autoplay
                                 style={{ width: '100%', height: '100%', cursor: 'pointer' }}
                                 onClick={() =>
                                   part.file_path &&
@@ -585,6 +586,7 @@ export function GameRail({
                           <model-viewer
                             src={asset.file_path ? rawFileUrl(asset.file_path) : undefined}
                             alt={asset.name}
+                            autoplay
                             style={{ width: '100%', height: '100%', cursor: 'pointer' }}
                             onClick={() =>
                               asset.file_path &&

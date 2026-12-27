@@ -9922,6 +9922,7 @@
         "meshyRig": "Meshy 绑定",
         "meshyAnimation": "Meshy 动作库",
         "blenderCleanup": "模型清理",
+        "wheelSpin": "摩天轮旋转",
         "actionMerge": "动作合并",
         "clipEdit": "动作编辑",
         "exportGame": "导出到游戏"
@@ -10177,6 +10178,21 @@
         "statusRunning": "清理中…",
         "statusSuccess": "清理后的模型已生成，可在创作面板的 3D 模型中查看",
         "statusFailedGeneric": "模型清理失败"
+      },
+      "wheelSpin": {
+        "title": "摩天轮旋转",
+        "sourceConnected": "模型：{{name}}",
+        "sourceMissing": "从左侧连接一个摩天轮 3D 模型（未绑定骨骼）",
+        "needsBlender": "需要 Blender：请先安装 Blender 或在设置中填写路径",
+        "capsulesAuto": "吊舱数量：按模型",
+        "capsules": "{{count}} 个吊舱",
+        "period": "转一圈 {{seconds}} 秒",
+        "level": "吊舱保持水平",
+        "hint": "自动测量转轴和轮圈，换上结构规整的转轮（轮毂、辐条、桁架、吊舱支架），保留底座、支架和树木。",
+        "action": "生成旋转",
+        "statusRunning": "重建转轮中…",
+        "statusSuccess": "会转的摩天轮已生成（动作 spin），可在创作面板的 3D 模型中查看",
+        "statusFailedGeneric": "摩天轮旋转失败"
       },
       "actionMerge": {
         "title": "动作合并",

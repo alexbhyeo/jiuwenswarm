@@ -10,6 +10,9 @@ import {
   type GameActionMergeNodeData,
   type GameBlenderCleanupNodeData,
   type GameModelPartNodeData,
+  type GameWheelSpinNodeData,
+  WHEEL_CAPSULES,
+  WHEEL_PERIODS,
 } from '../labTypes';
 import { Footer, Header, useConnected } from './GameMeshyNodes';
 
@@ -102,6 +105,60 @@ export function GameBlenderCleanupNode({ id, data }: NodeProps & { data: GameBle
           {hasBlender ? t(`${prefix}.repair`) : t(`${prefix}.repairNeedsBlender`)}
         </label>
         <Footer data={data} prefix={prefix} onSubmit={() => actions.submitBlenderCleanup(id)} disabled={!model} testid={testid} />
+      </div>
+      <Handle type="source" position={Position.Right} id="result" />
+    </div>
+  );
+}
+
+/** 摩天轮旋转卡片（需要 Blender）：测量摩天轮模型的转轴、轮毂、轮圈和吊舱，
+ *  换上结构规整的新转轮（轮毂、交叉拉索辐条、双层桁架轮圈、吊舱支架），
+ *  吊舱沿用模型里的样子，输出一个循环的 spin 动作；吊舱可保持水平。 */
+export function GameWheelSpinNode({ id, data }: NodeProps & { data: GameWheelSpinNodeData }) {
+  const { t } = useTranslation();
+  const actions = useGameLabActions();
+  const [model] = useConnected<GameModelPartNodeData>(id, 'model');
+  const status = useRefineStatus();
+  const hasBlender = Boolean(status?.blender.available);
+  const busy = data.status === 'submitting' || data.status === 'pending';
+  const testid = 'game-workshop-lab-wheel-spin-node';
+  const prefix = 'gameWorkshop.lab.wheelSpin';
+  const patch = (p: Partial<GameWheelSpinNodeData>) => actions.patchMeshyNode(id, p);
+
+  return (
+    <div className="game-lab-node game-lab-node--motion" data-testid={testid}>
+      <Handle type="target" position={Position.Left} id="model" />
+      <Header id={id} title={t(`${prefix}.title`)} testid={testid} />
+      <div className="game-lab-node-body nodrag">
+        <div className="game-lab-node-connected-hint">
+          {model ? t(`${prefix}.sourceConnected`, { name: model.name }) : t(`${prefix}.sourceMissing`)}
+        </div>
+        {status && (
+          <EngineLine
+            testid={testid}
+            text={hasBlender ? t('gameWorkshop.lab.refine.engineBlender', { version: status.blender.version }) : t(`${prefix}.needsBlender`)}
+          />
+        )}
+        <select className="game-lab-node-granularity" value={String(data.capsules)} disabled={busy} onChange={(e) => patch({ capsules: Number(e.target.value) })} data-testid={`${testid}-capsules`}>
+          {WHEEL_CAPSULES.map((n) => (
+            <option key={n} value={String(n)}>
+              {n ? t(`${prefix}.capsules`, { count: n }) : t(`${prefix}.capsulesAuto`)}
+            </option>
+          ))}
+        </select>
+        <select className="game-lab-node-granularity" value={String(data.period)} disabled={busy} onChange={(e) => patch({ period: Number(e.target.value) })} data-testid={`${testid}-period`}>
+          {WHEEL_PERIODS.map((s) => (
+            <option key={s} value={String(s)}>
+              {t(`${prefix}.period`, { seconds: s })}
+            </option>
+          ))}
+        </select>
+        <label className="game-lab-node-checkbox">
+          <input type="checkbox" checked={data.level} disabled={busy} onChange={(e) => patch({ level: e.target.checked })} data-testid={`${testid}-level`} />
+          {t(`${prefix}.level`)}
+        </label>
+        <div className="game-lab-node-connected-hint">{t(`${prefix}.hint`)}</div>
+        <Footer data={data} prefix={prefix} onSubmit={() => actions.submitWheelSpin(id)} disabled={!model || (status !== null && !hasBlender)} testid={testid} />
       </div>
       <Handle type="source" position={Position.Right} id="result" />
     </div>

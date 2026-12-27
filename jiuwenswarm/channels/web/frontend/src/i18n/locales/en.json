@@ -9923,6 +9923,7 @@
         "meshyRig": "Meshy rig",
         "meshyAnimation": "Meshy actions",
         "blenderCleanup": "Model cleanup",
+        "wheelSpin": "Ferris wheel spin",
         "actionMerge": "Merge actions",
         "clipEdit": "Edit clips",
         "exportGame": "Export to game"
@@ -10178,6 +10179,21 @@
         "statusRunning": "Cleaning up…",
         "statusSuccess": "Cleaned model ready; see 3D models in the Create panel",
         "statusFailedGeneric": "Couldn't clean up the model"
+      },
+      "wheelSpin": {
+        "title": "Ferris wheel spin",
+        "sourceConnected": "Model: {{name}}",
+        "sourceMissing": "Connect a Ferris wheel 3D model (not rigged) on the left",
+        "needsBlender": "Needs Blender: install Blender or set its path in Settings",
+        "capsulesAuto": "Capsules: as in the model",
+        "capsules": "{{count}} capsules",
+        "period": "{{seconds}} s per turn",
+        "level": "Keep capsules level",
+        "hint": "Measures the axle and rim, rebuilds a clean wheel (hub, spokes, truss, capsule mounts) and keeps the base, supports and trees.",
+        "action": "Make it spin",
+        "statusRunning": "Rebuilding the wheel…",
+        "statusSuccess": "The spinning Ferris wheel is ready (clip: spin). See it under 3D models in the creation panel",
+        "statusFailedGeneric": "Ferris wheel spin failed"
       },
       "actionMerge": {
         "title": "Merge actions",

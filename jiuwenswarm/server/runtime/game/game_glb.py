@@ -335,6 +335,31 @@ def rename_clips(path: str, names: list[str]) -> list[str]:
     return [str(a["name"]) for a in animations]
 
 
+def merge_clips(path: str, out_path: str, name: str) -> int:
+    """Join all of the file's clips into one clip called ``name``.
+
+    Blender writes one clip per animated object; viewers and the game play a
+    single clip, so a multi-part motion (a wheel and its capsules) has to be
+    one clip. Returns how many clips were joined.
+
+    Raises:
+        GlbError: The file is not a readable GLB or has no clips.
+    """
+    model = read_glb(path)
+    animations = model.doc.get("animations") or []
+    if not animations:
+        raise GlbError("NO_CLIPS", "模型没有动作")
+    channels: list[dict[str, Any]] = []
+    samplers: list[dict[str, Any]] = []
+    for anim in animations:
+        base = len(samplers)
+        samplers.extend(anim.get("samplers") or [])
+        channels.extend({**ch, "sampler": int(ch["sampler"]) + base} for ch in anim.get("channels") or [])
+    model.doc["animations"] = [{"name": name, "channels": channels, "samplers": samplers}]
+    write_glb(model, out_path)
+    return len(animations)
+
+
 def clip_info(path: str) -> list[dict[str, Any]]:
     """Each clip's name and length in seconds, in file order."""
     model = read_glb(path)

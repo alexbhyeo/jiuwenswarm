@@ -52,6 +52,7 @@ export interface GameLabActions {
   submitMeshyAnimation: (nodeId: string) => void;
   /** Refining cards (GameRefineNodes.tsx); settings go through patchMeshyNode. */
   submitBlenderCleanup: (nodeId: string) => void;
+  submitWheelSpin: (nodeId: string) => void;
   submitActionMerge: (nodeId: string) => void;
   /** Clip editor and export cards (GameToolNodes.tsx); settings go through patchMeshyNode. */
   loadClips: (nodeId: string, assetId: string) => void;

@@ -83,6 +83,7 @@ GAME_FORWARD_METHODS: frozenset[str] = frozenset({
     "game.meshy.animation_library",
     "game.blender.status",
     "game.assets.blender_cleanup",
+    "game.assets.wheel_spin",
     "game.assets.action_merge",
     "game.assets.refine_check_status",
     "game.assets.clips",

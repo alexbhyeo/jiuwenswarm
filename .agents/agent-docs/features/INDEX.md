@@ -539,6 +539,7 @@ generated: true
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-settings"></a>
 
@@ -624,6 +625,7 @@ generated: true
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 
@@ -928,6 +930,7 @@ generated: true
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261205_1142_openjiuwen-security-jiuwenbox](F_20261205_1142_openjiuwen-security-jiuwenbox.md) | feature | Swarm 本机 JiuwenBox 切换至 openjiuwen-security | NickFuryXXX | 无独立 D：本次按已确认的本地启动和调用范围迁移，沿用 sandbox 配置契约。 |
 
 <a id="module-jiuwenswarm-server-runtime-design"></a>
@@ -956,6 +959,7 @@ generated: true
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-game"></a>
 
@@ -968,6 +972,7 @@ generated: true
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-gateway_adapter"></a>
 

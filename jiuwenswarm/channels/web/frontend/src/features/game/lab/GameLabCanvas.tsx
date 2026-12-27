@@ -47,6 +47,7 @@ import {
   type GameMeshyRigNodeData,
   type GameMeshyTo3dNodeData,
   type GameBlenderCleanupNodeData,
+  type GameWheelSpinNodeData,
   type GameActionMergeNodeData,
   type GameClipEditNodeData,
   type GameExportNodeData,
@@ -68,7 +69,7 @@ import {
 } from './nodes/GameMeshyNodes';
 import { GameVideoNode } from './nodes/GameVideoNode';
 import { LightingToggle } from './nodes/LightingToggle';
-import { GameActionMergeNode, GameBlenderCleanupNode } from './nodes/GameRefineNodes';
+import { GameActionMergeNode, GameBlenderCleanupNode, GameWheelSpinNode } from './nodes/GameRefineNodes';
 import { GameClipEditNode, GameExportNode } from './nodes/GameToolNodes';
 import './gameLab.css';
 
@@ -100,6 +101,7 @@ const nodeTypes: NodeTypes = {
   meshy_animation: GameMeshyAnimationNode,
   // 模型精修卡片（GameRefineNodes.tsx）：模型清理、动作合并。
   blender_cleanup: GameBlenderCleanupNode,
+  wheel_spin: GameWheelSpinNode,
   action_merge: GameActionMergeNode,
   // 动作编辑与导出到游戏（GameToolNodes.tsx）。
   clip_edit: GameClipEditNode,
@@ -150,8 +152,8 @@ type ImageProcessKind = 'text2image' | 'imageRef' | 'decompose' | 'toModel' | 'm
 // 顺序即侧边菜单顺序：先放两个"生成图片"的卡片（与导演模式同一分组、同一
 // 先后），再接原来的 2D 转 3D / 分解图，最后是只用 Meshy 的生图、图转3D。
 const IMAGE_PROCESS_KINDS: ImageProcessKind[] = ['text2image', 'imageRef', 'toModel', 'decompose', 'meshyImage', 'meshyTo3d'];
-type ModelProcessKind = 'meshComplete' | 'meshDecimate' | 'texture' | 'blenderCleanup' | 'exportGame';
-const MODEL_PROCESS_KINDS: ModelProcessKind[] = ['meshComplete', 'meshDecimate', 'texture', 'blenderCleanup', 'exportGame'];
+type ModelProcessKind = 'meshComplete' | 'meshDecimate' | 'texture' | 'blenderCleanup' | 'wheelSpin' | 'exportGame';
+const MODEL_PROCESS_KINDS: ModelProcessKind[] = ['meshComplete', 'meshDecimate', 'texture', 'blenderCleanup', 'wheelSpin', 'exportGame'];
 type AnimationProcessKind =
   | 'rigCheck'
   | 'autoRig'
@@ -185,7 +187,7 @@ const MESHY_NODE_TYPES = new Set([
 ]);
 
 /** Refining cards, polled through game.assets.refine_check_status. */
-const REFINE_NODE_TYPES = new Set(['blender_cleanup', 'action_merge', 'clip_edit']);
+const REFINE_NODE_TYPES = new Set(['blender_cleanup', 'wheel_spin', 'action_merge', 'clip_edit']);
 
 function nextNodeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1142,6 +1144,22 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
     [nodes, connectedAssetId, startMotion]
   );
 
+  const submitWheelSpin = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      const data = node.data as GameWheelSpinNodeData;
+      startMotion(
+        nodeId,
+        gameApi.wheelSpin(projectIdRef.current, modelId, { capsules: data.capsules, period: data.period, level: data.level }),
+        'result',
+        true
+      );
+    },
+    [nodes, connectedAssetId, startMotion]
+  );
+
   const submitActionMerge = useCallback(
     (nodeId: string) => {
       // Edge order is connection order: the first model keeps its mesh.
@@ -1550,6 +1568,15 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
             data: { status: 'idle', height: 0, rotateDeg: 0, ground: true, center: true, repair: true } satisfies GameBlenderCleanupNodeData,
           })
         );
+      } else if (kind === 'wheelSpin') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('wheel_spin'),
+            type: 'wheel_spin',
+            position: center,
+            data: { status: 'idle', capsules: 0, period: 20, level: true } satisfies GameWheelSpinNodeData,
+          })
+        );
       } else if (kind === 'clipEdit') {
         setNodes((nds) =>
           nds.concat({
@@ -1668,6 +1695,7 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
         submitMeshyRig,
         submitMeshyAnimation,
         submitBlenderCleanup,
+        submitWheelSpin,
         submitActionMerge,
         loadClips,
         submitClipEdit,
