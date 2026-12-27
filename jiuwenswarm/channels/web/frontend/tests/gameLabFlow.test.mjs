@@ -589,6 +589,25 @@ test('摩天轮旋转：卡片还原吊舱数量、周期和吊舱水平，产�
   assert.equal(output.data.hasClips, true);
 });
 
+test('持杖行走：卡片还原持杖手、节奏和步幅，产出带骨骼和动作标记', () => {
+  const flow = buildLabFlow({
+    assets: [
+      refined('r', '守护神 · 自动绑定', 'auto_rig', null),
+      refined('w', '守护神 · 自动绑定 · 持杖行走', 'staff_walk', 'r', { hand: 'right', seconds: 1.5, stride: 0.46, clips: ['walk'], joints: 23 }),
+      refined('d', '守护神 · 自动绑定 · 持杖行走', 'staff_walk', 'r', {}),
+    ],
+  });
+  const settings = (id) => {
+    const { hand, seconds, stride, status } = flow.nodes.find((n) => n.type === 'staff_walk' && n.id.endsWith(`:${id}`)).data;
+    return { hand, seconds, stride, status };
+  };
+  assert.deepEqual(settings('w'), { hand: 'right', seconds: 1.5, stride: 0.46, status: 'success' });
+  assert.deepEqual(settings('d'), { hand: 'auto', seconds: 1.25, stride: 0.36, status: 'success' });
+  const output = flow.nodes.find((n) => n.id === 'asset:w');
+  assert.equal(output.data.skinned, true);
+  assert.equal(output.data.hasClips, true);
+});
+
 test('精修：动作合并卡片接回每个输入模型，产出带骨骼和动作标记', () => {
   const flow = buildLabFlow({
     assets: [

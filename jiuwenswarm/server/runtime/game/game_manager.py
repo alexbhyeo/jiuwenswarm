@@ -56,8 +56,10 @@ from jiuwenswarm.server.runtime.game.game_item_meshy import (
 from jiuwenswarm.server.runtime.game.game_item_blender import (
     GameItemBlenderError,
     blender_status,
+    STAFF_WALK_SCRIPT,
     WHEEL_SPIN_SCRIPT,
     check_cleanup_options,
+    check_staff_walk_options,
     check_wheel_spin_options,
     find_blender,
     run_blender_job,
@@ -118,6 +120,7 @@ _REFINE_LABELS = {
     "action_merge": "动作合并",
     "clip_edit": "动作编辑",
     "wheel_spin": "摩天轮旋转",
+    "staff_walk": "持杖行走",
 }
 MAX_MERGE_INPUTS = 20
 # Text / video to motion: readable clip names (Meshy names clips after task ids).
@@ -1530,6 +1533,35 @@ class GameManager:
 
         return self._start_refine_job(project, source, "wheel_spin", "blender", options, work)
 
+    async def handle_game_assets_staff_walk(self, params: dict) -> dict:
+        """持杖行走: a walk in which a rigged character really uses the staff it holds."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="持杖行走")
+        try:
+            options = check_staff_walk_options(params)
+        except GameItemBlenderError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        blender = find_blender()
+        if not blender:
+            raise GameRpcError("BLENDER_UNAVAILABLE", "持杖行走需要 Blender，请先安装 Blender 或在设置中填写路径")
+        out_path = self._refine_output_path(str(get_project_assets_dir(project.project_id)), "staff_walk")
+        input_path = source.file_path or ""
+
+        async def work() -> dict[str, Any]:
+            job = {"input": input_path, "outputs": [out_path], "staff_walk": options}
+            result = await run_blender_job(blender, job, script=STAFF_WALK_SCRIPT)
+            # ``hand`` keeps the card's choice (auto); ``staff_hand`` is the hand that was found.
+            # ``speed`` (heights per second) is what a game moves the character at so the feet do not slide.
+            found = {
+                "triangles": result["outputs"][0].get("triangles"),
+                "staff_hand": result.get("hand"),
+                "speed": result.get("speed"),
+                "qa": result.get("qa"),
+            }
+            return {"path": out_path, "params": {"skeleton": "mixamo", **{k: v for k, v in found.items() if v is not None}}}
+
+        return self._start_refine_job(project, source, "staff_walk", "blender", options, work)
+
     async def handle_game_assets_action_merge(self, params: dict) -> dict:
         """动作合并: every clip of the connected models in one GLB (built in, no Blender needed)."""
         project = self._require_project(str(params.get("project_id") or "").strip())
@@ -1660,7 +1692,8 @@ class GameManager:
         if kind == "action_merge":
             source_name = source_name.split(" · ")[0]
         keep = ("engine", "height", "rotate_deg", "ground", "center", "repair", "triangles_before", "reference_asset_ids",
-                "meshy_rig", "skeleton", "clip_plan", "capsules", "capsules_model", "period", "level")
+                "meshy_rig", "skeleton", "clip_plan", "capsules", "capsules_model", "period", "level",
+                "hand", "seconds", "stride")
         base_params = {key: state[key] for key in keep if key in state}
         stats = {**await self._read_stats(item["path"]), **(item.get("params") or {})}
         suffix = f" {item['suffix']}" if item.get("suffix") else ""

@@ -9923,6 +9923,7 @@
         "meshyAnimation": "Meshy 动作库",
         "blenderCleanup": "模型清理",
         "wheelSpin": "摩天轮旋转",
+        "staffWalk": "持杖行走",
         "actionMerge": "动作合并",
         "clipEdit": "动作编辑",
         "exportGame": "导出到游戏"
@@ -10193,6 +10194,32 @@
         "statusRunning": "重建转轮中…",
         "statusSuccess": "会转的摩天轮已生成（动作 spin），可在创作面板的 3D 模型中查看",
         "statusFailedGeneric": "摩天轮旋转失败"
+      },
+      "staffWalk": {
+        "title": "持杖行走",
+        "sourceConnected": "模型：{{name}}",
+        "sourceMissing": "从左侧连接一个已绑定骨骼、手里握着长杖的双足角色",
+        "needsBlender": "需要 Blender：请先安装 Blender 或在设置中填写路径",
+        "hand": {
+          "auto": "持杖手：自动识别",
+          "left": "持杖手：左手",
+          "right": "持杖手：右手"
+        },
+        "pace": {
+          "brisk": "节奏：轻快（1 秒两步）",
+          "normal": "节奏：正常（1.25 秒两步）",
+          "stately": "节奏：庄重（1.5 秒两步）"
+        },
+        "stride": {
+          "small": "步幅：小",
+          "normal": "步幅：正常",
+          "large": "步幅：大"
+        },
+        "hint": "手杖与另一侧的脚同时落地，落地后不打滑；原地循环行走。杖要伸到地面附近，短刀、扳手等短道具不适用。",
+        "action": "生成持杖行走",
+        "statusRunning": "重建权重并生成行走…",
+        "statusSuccess": "持杖行走已生成（动作 walk），可在创作面板的 3D 模型中查看",
+        "statusFailedGeneric": "持杖行走失败"
       },
       "actionMerge": {
         "title": "动作合并",

@@ -457,6 +457,56 @@ def test_wheel_spin_with_blender_makes_one_spin_clip(manager: gm.GameManager, pr
     assert not list(Path(asset["file_path"]).parent.glob("*_raw.glb"))
 
 
+def test_staff_walk_option_checks() -> None:
+    assert gib.check_staff_walk_options({}) == {"hand": "auto", "seconds": 1.25, "stride": 0.36}
+    assert gib.check_staff_walk_options({"hand": "Left", "seconds": 1.5, "stride": 0.46}) == {
+        "hand": "left", "seconds": 1.5, "stride": 0.46}
+    for bad in ({"hand": "both"}, {"seconds": 9}, {"stride": 0.9}, {"seconds": "slow"}):
+        with pytest.raises(gib.GameItemBlenderError):
+            gib.check_staff_walk_options(bad)
+
+
+def test_staff_walk_needs_blender(manager: gm.GameManager, project: Any, no_blender: None) -> None:
+    with pytest.raises(gm.GameRpcError) as err:
+        asyncio.run(manager.handle_game_assets_staff_walk({"project_id": project.project_id, "source_asset_id": "g_rigged"}))
+    assert err.value.code == "BLENDER_UNAVAILABLE"
+    assert all(a["status"] != "pending" for a in manager._store.get_project(project.project_id).to_dict()["assets"])
+
+
+@posix_only
+def test_staff_walk_keeps_the_card_settings(manager: gm.GameManager, project: Any, tmp_path: Path,
+                                            monkeypatch: pytest.MonkeyPatch, no_blender: None) -> None:
+    monkeypatch.setenv("BLENDER_PATH", str(_fake_blender(tmp_path)))
+
+    async def run() -> dict:
+        submit = await manager.handle_game_assets_staff_walk(
+            {"project_id": project.project_id, "source_asset_id": "g_anim_b", "hand": "right", "stride": 0.46}
+        )
+        return await _finish(manager, project.project_id, submit["placeholder_asset_id"], submit["job_id"])
+
+    asset = asyncio.run(run())["asset"]
+    assert asset["name"].endswith(" · 持杖行走")
+    params = asset["params"]
+    assert (params["source"], params["hand"], params["seconds"], params["stride"]) == ("staff_walk", "right", 1.25, 0.46)
+    assert params["skeleton"] == "mixamo"
+    assert "speed" not in params    # the stand-in Blender reports none
+
+
+@posix_only
+def test_staff_walk_failure_leaves_no_model(manager: gm.GameManager, project: Any, tmp_path: Path,
+                                            monkeypatch: pytest.MonkeyPatch, no_blender: None) -> None:
+    monkeypatch.setenv("BLENDER_PATH", str(_fake_blender(tmp_path, fail=True)))
+    before = len(manager._store.get_project(project.project_id).assets)
+
+    async def run() -> dict:
+        submit = await manager.handle_game_assets_staff_walk({"project_id": project.project_id, "source_asset_id": "g_rigged"})
+        return await _finish(manager, project.project_id, submit["placeholder_asset_id"], submit["job_id"])
+
+    result = asyncio.run(run())
+    assert result["status"] == "failed" and "持杖行走失败" in result["error"]
+    assert len(result["project"]["assets"]) == before
+
+
 def test_status_rpc_reports_engine(manager: gm.GameManager, no_blender: None) -> None:
     result = asyncio.run(manager.handle_game_blender_status({}))
     assert result == {"blender": {"available": False, "path": None, "version": None, "enabled": True, "error": None}}
@@ -489,3 +539,86 @@ def test_real_blender_cleanup(tmp_path: Path) -> None:
     points = glb._world_points(glb.read_glb(clean_out))
     assert points[:, 1].min() == pytest.approx(0.0, abs=1e-3)
     assert (points[:, 0].max() + points[:, 0].min()) / 2 == pytest.approx(0.0, abs=1e-3)
+
+
+# A small figure of cylinders with a Mixamo skeleton, facing +X (as Tripo exports) and holding a staff.
+_FIGURE = """
+import sys, bpy
+from mathutils import Matrix, Vector
+out, staff = sys.argv[-2], sys.argv[-1] == "staff"
+bpy.ops.wm.read_factory_settings(use_empty=True)
+J = {"Hips": (0, 0, .9), "Spine": (0, 0, 1.0), "Spine1": (0, 0, 1.1), "Spine2": (0, 0, 1.2), "Neck": (0, 0, 1.4), "Head": (0, 0, 1.5)}
+P = {"Hips": None, "Spine": "Hips", "Spine1": "Spine", "Spine2": "Spine1", "Neck": "Spine2", "Head": "Neck"}
+for s, x in (("Left", 1), ("Right", -1)):
+    for n, p, q in (("Shoulder", "Spine2", (.05, 0, 1.35)), ("Arm", "Shoulder", (.2, 0, 1.35)), ("ForeArm", "Arm", (.38, .02, 1.12)),
+                    ("Hand", "ForeArm", (.5, -.08, .95)), ("UpLeg", "Hips", (.12, 0, .85)), ("Leg", "UpLeg", (.13, -.04, .48)),
+                    ("Foot", "Leg", (.13, 0, .1)), ("ToeBase", "Foot", (.13, -.12, .03))):
+        J[s + n] = (q[0] * x, q[1], q[2]); P[s + n] = p if p in ("Spine2", "Hips") else s + p
+arm = bpy.data.objects.new("rig", bpy.data.armatures.new("rig")); bpy.context.scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm; bpy.ops.object.mode_set(mode="EDIT")
+for n, h in J.items():
+    b = arm.data.edit_bones.new("mixamorig:" + n); b.head = h; b.tail = Vector(h) + Vector((0, 0, .05))
+for n, p in P.items():
+    if p: arm.data.edit_bones["mixamorig:" + n].parent = arm.data.edit_bones["mixamorig:" + p]
+bpy.ops.object.mode_set(mode="OBJECT")
+parts = []
+def rod(a, b, r, bone):
+    a, b = Vector(a), Vector(b)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=16, radius=r, depth=(b - a).length)
+    o = bpy.context.object; o.data.transform(Matrix.Translation((a + b) / 2) @ (b - a).to_track_quat("Z", "Y").to_matrix().to_4x4())
+    o.vertex_groups.new(name="mixamorig:" + bone).add(list(range(len(o.data.vertices))), 1, "REPLACE"); parts.append(o)
+rod((0, 0, .85), (0, 0, 1.4), .15, "Spine1"); rod((0, 0, 1.45), (0, 0, 1.8), .13, "Head")
+for s, x in (("Left", 1), ("Right", -1)):
+    j = lambda n: J[s + n]
+    rod(j("Arm"), j("ForeArm"), .05, s + "Arm"); rod(j("ForeArm"), j("Hand"), .045, s + "ForeArm")
+    rod(j("Hand"), Vector(j("Hand")) + Vector((.03 * x, -.03, -.08)), .05, s + "Hand")
+    rod(j("UpLeg"), j("Leg"), .07, s + "UpLeg"); rod(j("Leg"), j("Foot"), .06, s + "Leg")
+    rod((.13 * x, .06, .03), (.13 * x, -.17, .03), .03, s + "Foot")
+if staff: rod((-.53, -.12, .01), (-.6, -.14, 1.75), .02, "RightHand")
+bpy.ops.object.select_all(action="DESELECT")
+for o in parts: o.select_set(True)
+bpy.context.view_layer.objects.active = parts[0]; bpy.ops.object.join(); body = bpy.context.object
+body.parent = arm; body.modifiers.new("a", "ARMATURE").object = arm; arm.matrix_world = Matrix.Rotation(1.5708, 4, "Z")
+bpy.ops.export_scene.gltf(filepath=out, export_format="GLB")
+"""
+
+
+def _figure(tmp_path: Path, *, staff: bool) -> Path:
+    import subprocess
+
+    script, out = tmp_path / "figure.py", tmp_path / f"figure_{staff}.glb"
+    script.write_text(_FIGURE, encoding="utf-8")
+    subprocess.run([str(_real_blender()), "-b", "--factory-startup", "-noaudio", "--python-exit-code", "3", "--python", str(script),
+                    "--", str(out), "staff" if staff else "none"], check=True, capture_output=True, timeout=120)
+    return out
+
+
+@pytest.mark.skipif(_real_blender() is None, reason="Blender is not installed")
+def test_real_blender_staff_walk(tmp_path: Path) -> None:
+    out = tmp_path / "walk.glb"
+    chain = {"name": "Tassel", "parent": "Hips", "points": [[0, 0.09, 0.6], [0, 0.09, 0.5]], "boxes": [[[-0.1, 0.05, 0.4], [0.1, 0.2, 0.7]]]}
+    job = {"input": str(_figure(tmp_path, staff=True)), "outputs": [str(out)], "staff_walk": {"hand": "auto", "seconds": 1.25, "stride": 0.36}}
+    result = asyncio.run(gib.run_blender_job(_real_blender() or "", job, timeout=120, script=gib.STAFF_WALK_SCRIPT))
+    assert result["hand"] == "right"
+    qa = result["qa"]
+    assert qa["staff_slip"] < 0.002 and qa["foot_slip"] < 0.01 and qa["loop_gap"] < 0.001
+    stats = glb.glb_stats(str(out))
+    assert stats["clips"] == ["walk"] and stats["height"] == pytest.approx(1.8, abs=0.05)
+    names = [n.get("name") for n in glb.read_glb(out).doc["nodes"]]
+    assert "Staff" in names and "mixamorig:Hips" in names
+    # turned from +X to the front: he is wider (X) than deep (Z) at rest
+    points = glb._world_points(glb.read_glb(out))
+    assert np.ptp(points[:, 0]) > np.ptp(points[:, 2])
+
+    job["fixes"] = {"chains": [chain]}
+    asyncio.run(gib.run_blender_job(_real_blender() or "", job, timeout=120, script=gib.STAFF_WALK_SCRIPT))
+    assert "Tassel1" in [n.get("name") for n in glb.read_glb(out).doc["nodes"]]
+
+
+@pytest.mark.skipif(_real_blender() is None, reason="Blender is not installed")
+def test_real_blender_staff_walk_refuses_empty_hands(tmp_path: Path) -> None:
+    out = tmp_path / "walk.glb"
+    job = {"input": str(_figure(tmp_path, staff=False)), "outputs": [str(out)], "staff_walk": {}}
+    with pytest.raises(gib.GameItemBlenderError, match="没有找到"):
+        asyncio.run(gib.run_blender_job(_real_blender() or "", job, timeout=120, script=gib.STAFF_WALK_SCRIPT))
+    assert not out.exists()

@@ -135,6 +135,7 @@ export type GameRefineStatus = {
 
 export type GameCleanupOptions = { height: number; rotateDeg: number; ground: boolean; center: boolean; repair: boolean };
 export type GameWheelSpinOptions = { capsules: number; period: number; level: boolean };
+export type GameStaffWalkOptions = { hand: 'auto' | 'left' | 'right'; seconds: number; stride: number };
 
 export type GameMeshOpSubmitResult = {
   project: GameProject;
@@ -228,6 +229,7 @@ const METHOD = {
   blenderStatus: 'game.blender.status',
   assetsBlenderCleanup: 'game.assets.blender_cleanup',
   assetsWheelSpin: 'game.assets.wheel_spin',
+  assetsStaffWalk: 'game.assets.staff_walk',
   assetsActionMerge: 'game.assets.action_merge',
   assetsRefineCheckStatus: 'game.assets.refine_check_status',
   assetsClips: 'game.assets.clips',
@@ -662,6 +664,18 @@ export const gameApi = {
         capsules: options.capsules,
         period: options.period,
         level: options.level,
+      },
+      { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
+    ),
+  staffWalk: async (projectId: string, sourceAssetId: string, options: GameStaffWalkOptions): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsStaffWalk,
+      {
+        project_id: projectId,
+        source_asset_id: sourceAssetId,
+        hand: options.hand,
+        seconds: options.seconds,
+        stride: options.stride,
       },
       { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
     ),

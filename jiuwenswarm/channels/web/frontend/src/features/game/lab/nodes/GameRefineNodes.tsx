@@ -10,7 +10,11 @@ import {
   type GameActionMergeNodeData,
   type GameBlenderCleanupNodeData,
   type GameModelPartNodeData,
+  type GameStaffWalkNodeData,
   type GameWheelSpinNodeData,
+  STAFF_HANDS,
+  STAFF_PACES,
+  STAFF_STRIDES,
   WHEEL_CAPSULES,
   WHEEL_PERIODS,
 } from '../labTypes';
@@ -159,6 +163,63 @@ export function GameWheelSpinNode({ id, data }: NodeProps & { data: GameWheelSpi
         </label>
         <div className="game-lab-node-connected-hint">{t(`${prefix}.hint`)}</div>
         <Footer data={data} prefix={prefix} onSubmit={() => actions.submitWheelSpin(id)} disabled={!model || (status !== null && !hasBlender)} testid={testid} />
+      </div>
+      <Handle type="source" position={Position.Right} id="result" />
+    </div>
+  );
+}
+
+/** 持杖行走卡片（需要 Blender）：连一个已绑定、手里握着长杖的角色，输出循环的
+ *  walk 动作。杖和拳头作为一个整体移动，与另一侧的脚同时落地，落地后杖尖不动；
+ *  披风一类的表面不再跟着手臂走。找不到手杖或检查不通过时报错，不产出模型。 */
+export function GameStaffWalkNode({ id, data }: NodeProps & { data: GameStaffWalkNodeData }) {
+  const { t } = useTranslation();
+  const actions = useGameLabActions();
+  const [model] = useConnected<GameModelPartNodeData>(id, 'model');
+  const status = useRefineStatus();
+  const hasBlender = Boolean(status?.blender.available);
+  const busy = data.status === 'submitting' || data.status === 'pending';
+  const testid = 'game-workshop-lab-staff-walk-node';
+  const prefix = 'gameWorkshop.lab.staffWalk';
+  const patch = (p: Partial<GameStaffWalkNodeData>) => actions.patchMeshyNode(id, p);
+
+  return (
+    <div className="game-lab-node game-lab-node--motion" data-testid={testid}>
+      <Handle type="target" position={Position.Left} id="model" />
+      <Header id={id} title={t(`${prefix}.title`)} testid={testid} />
+      <div className="game-lab-node-body nodrag">
+        <div className="game-lab-node-connected-hint">
+          {model ? t(`${prefix}.sourceConnected`, { name: model.name }) : t(`${prefix}.sourceMissing`)}
+        </div>
+        {status && (
+          <EngineLine
+            testid={testid}
+            text={hasBlender ? t('gameWorkshop.lab.refine.engineBlender', { version: status.blender.version }) : t(`${prefix}.needsBlender`)}
+          />
+        )}
+        <select className="game-lab-node-granularity" value={data.hand} disabled={busy} onChange={(e) => patch({ hand: e.target.value as GameStaffWalkNodeData['hand'] })} data-testid={`${testid}-hand`}>
+          {STAFF_HANDS.map((hand) => (
+            <option key={hand} value={hand}>
+              {t(`${prefix}.hand.${hand}`)}
+            </option>
+          ))}
+        </select>
+        <select className="game-lab-node-granularity" value={String(data.seconds)} disabled={busy} onChange={(e) => patch({ seconds: Number(e.target.value) })} data-testid={`${testid}-pace`}>
+          {STAFF_PACES.map((p) => (
+            <option key={p.id} value={String(p.seconds)}>
+              {t(`${prefix}.pace.${p.id}`)}
+            </option>
+          ))}
+        </select>
+        <select className="game-lab-node-granularity" value={String(data.stride)} disabled={busy} onChange={(e) => patch({ stride: Number(e.target.value) })} data-testid={`${testid}-stride`}>
+          {STAFF_STRIDES.map((s) => (
+            <option key={s.id} value={String(s.stride)}>
+              {t(`${prefix}.stride.${s.id}`)}
+            </option>
+          ))}
+        </select>
+        <div className="game-lab-node-connected-hint">{t(`${prefix}.hint`)}</div>
+        <Footer data={data} prefix={prefix} onSubmit={() => actions.submitStaffWalk(id)} disabled={!model || (status !== null && !hasBlender)} testid={testid} />
       </div>
       <Handle type="source" position={Position.Right} id="result" />
     </div>

@@ -48,6 +48,7 @@ import {
   type GameMeshyTo3dNodeData,
   type GameBlenderCleanupNodeData,
   type GameWheelSpinNodeData,
+  type GameStaffWalkNodeData,
   type GameActionMergeNodeData,
   type GameClipEditNodeData,
   type GameExportNodeData,
@@ -69,7 +70,7 @@ import {
 } from './nodes/GameMeshyNodes';
 import { GameVideoNode } from './nodes/GameVideoNode';
 import { LightingToggle } from './nodes/LightingToggle';
-import { GameActionMergeNode, GameBlenderCleanupNode, GameWheelSpinNode } from './nodes/GameRefineNodes';
+import { GameActionMergeNode, GameBlenderCleanupNode, GameStaffWalkNode, GameWheelSpinNode } from './nodes/GameRefineNodes';
 import { GameClipEditNode, GameExportNode } from './nodes/GameToolNodes';
 import './gameLab.css';
 
@@ -102,6 +103,7 @@ const nodeTypes: NodeTypes = {
   // 模型精修卡片（GameRefineNodes.tsx）：模型清理、动作合并。
   blender_cleanup: GameBlenderCleanupNode,
   wheel_spin: GameWheelSpinNode,
+  staff_walk: GameStaffWalkNode,
   action_merge: GameActionMergeNode,
   // 动作编辑与导出到游戏（GameToolNodes.tsx）。
   clip_edit: GameClipEditNode,
@@ -162,6 +164,7 @@ type AnimationProcessKind =
   | 'videoToMotion'
   | 'meshyRig'
   | 'meshyAnimation'
+  | 'staffWalk'
   | 'actionMerge'
   | 'clipEdit';
 const ANIMATION_PROCESS_KINDS: AnimationProcessKind[] = [
@@ -172,6 +175,7 @@ const ANIMATION_PROCESS_KINDS: AnimationProcessKind[] = [
   'meshyAnimation',
   'textToMotion',
   'videoToMotion',
+  'staffWalk',
   'actionMerge',
   'clipEdit',
 ];
@@ -187,7 +191,7 @@ const MESHY_NODE_TYPES = new Set([
 ]);
 
 /** Refining cards, polled through game.assets.refine_check_status. */
-const REFINE_NODE_TYPES = new Set(['blender_cleanup', 'wheel_spin', 'action_merge', 'clip_edit']);
+const REFINE_NODE_TYPES = new Set(['blender_cleanup', 'wheel_spin', 'staff_walk', 'action_merge', 'clip_edit']);
 
 function nextNodeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -1160,6 +1164,22 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
     [nodes, connectedAssetId, startMotion]
   );
 
+  const submitStaffWalk = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      const data = node.data as GameStaffWalkNodeData;
+      startMotion(
+        nodeId,
+        gameApi.staffWalk(projectIdRef.current, modelId, { hand: data.hand, seconds: data.seconds, stride: data.stride }),
+        'result',
+        true
+      );
+    },
+    [nodes, connectedAssetId, startMotion]
+  );
+
   const submitActionMerge = useCallback(
     (nodeId: string) => {
       // Edge order is connection order: the first model keeps its mesh.
@@ -1577,6 +1597,15 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
             data: { status: 'idle', capsules: 0, period: 20, level: true } satisfies GameWheelSpinNodeData,
           })
         );
+      } else if (kind === 'staffWalk') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('staff_walk'),
+            type: 'staff_walk',
+            position: center,
+            data: { status: 'idle', hand: 'auto', seconds: 1.25, stride: 0.36 } satisfies GameStaffWalkNodeData,
+          })
+        );
       } else if (kind === 'clipEdit') {
         setNodes((nds) =>
           nds.concat({
@@ -1696,6 +1725,7 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
         submitMeshyAnimation,
         submitBlenderCleanup,
         submitWheelSpin,
+        submitStaffWalk,
         submitActionMerge,
         loadClips,
         submitClipEdit,

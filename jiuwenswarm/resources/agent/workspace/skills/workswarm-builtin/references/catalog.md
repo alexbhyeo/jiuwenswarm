@@ -74,6 +74,12 @@
 | [skvm-general](capabilities/skvm-general/SKILL.md) | SKVM 通用开发 |
 | [skvm-jit](capabilities/skvm-jit/SKILL.md) | SKVM JIT 开发与调试 |
 
+## 3D 角色
+
+| 能力 | 适用任务与检索词 |
+| --- | --- |
+| [staff-walk-rigging](capabilities/staff-walk-rigging/SKILL.md) | 3D 角色拄杖、持矛行走；实验室「持杖行走」卡片处理不了的疑难角色：找不到手杖、披风撕扯、尾巴变形 |
+
 ## 科研与论文
 
 | 能力 | 适用任务与检索词 |

@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 
-"""Model refining cards: cleanup and action merge.
+"""Model refining cards: cleanup, action merge, Ferris wheel spin and staff walk.
 
 Blender is optional. Each card picks an engine when it is submitted:
 
@@ -9,10 +9,12 @@ Card            Blender found                Blender missing
 ==============  ===========================  ==============================
 cleanup         Blender: repair + transform  built-in: transform only
 action merge    built-in (``game_glb``)      built-in (``game_glb``)
+wheel spin      Blender: rebuild and turn    not available
+staff walk      Blender: reweight and walk   not available
 ==============  ===========================  ==============================
 
-Blender runs headless (``blender -b --factory-startup``) with the fixed
-script ``blender_scripts/refine_model.py`` and a JSON job file. Cards only
+Blender runs headless (``blender -b --factory-startup``) with one of the fixed
+scripts in ``blender_scripts/`` and a JSON job file. Cards only
 pass preset options; no caller-provided Python ever reaches Blender.
 
 Settings (``.env``): ``BLENDER_ENABLED`` (empty means on) and an optional
@@ -37,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 SCRIPT_PATH = Path(__file__).parent / "blender_scripts" / "refine_model.py"
 WHEEL_SPIN_SCRIPT = Path(__file__).parent / "blender_scripts" / "wheel_spin.py"
+STAFF_WALK_SCRIPT = Path(__file__).parent / "blender_scripts" / "staff_walk.py"
 RUN_TIMEOUT_SECONDS = 600
 VERSION_TIMEOUT_SECONDS = 30
 # Blender loads whole models into memory; run at most this many at once.
@@ -49,6 +52,10 @@ ROTATIONS = (0, 90, 180, 270)
 # Ferris wheel spin: capsule count (0 = as many as the model shows) and seconds per turn.
 WHEEL_CAPSULES = (0, 16, 20, 24, 28, 32, 40)
 WHEEL_PERIODS = (10, 15, 20, 30, 60)
+# Staff walk: which hand holds the staff, seconds per two steps, half stride / leg length.
+STAFF_HANDS = ("auto", "left", "right")
+STAFF_SECONDS = (1.0, 1.25, 1.5)
+STAFF_STRIDES = (0.26, 0.36, 0.46)
 
 _run_slots = asyncio.Semaphore(MAX_PARALLEL_RUNS)
 _version_cache: dict[str, str] = {}
@@ -188,6 +195,27 @@ def check_wheel_spin_options(params: dict[str, Any]) -> dict[str, Any]:
     if period not in WHEEL_PERIODS:
         raise GameItemBlenderError("INVALID_PARAMS", f"旋转一圈只能是 {', '.join(map(str, WHEEL_PERIODS))} 秒")
     return {"capsules": capsules, "period": period, "level": params.get("level", True) is not False}
+
+
+def check_staff_walk_options(params: dict[str, Any]) -> dict[str, Any]:
+    """Validate the staff walk card's options.
+
+    Raises:
+        GameItemBlenderError: An option is outside its preset list.
+    """
+    hand = str(params.get("hand") or "auto").strip().lower()
+    try:
+        seconds = float(params.get("seconds") or 1.25)
+        stride = float(params.get("stride") or 0.36)
+    except (TypeError, ValueError) as exc:
+        raise GameItemBlenderError("INVALID_PARAMS", "节奏和步幅必须是数字") from exc
+    if hand not in STAFF_HANDS:
+        raise GameItemBlenderError("INVALID_PARAMS", f"持杖手只能是 {', '.join(STAFF_HANDS)}")
+    if seconds not in STAFF_SECONDS:
+        raise GameItemBlenderError("INVALID_PARAMS", f"每两步只能是 {', '.join(map(str, STAFF_SECONDS))} 秒")
+    if stride not in STAFF_STRIDES:
+        raise GameItemBlenderError("INVALID_PARAMS", f"步幅只能是 {', '.join(map(str, STAFF_STRIDES))}")
+    return {"hand": hand, "seconds": seconds, "stride": stride}
 
 
 async def run_blender_job(

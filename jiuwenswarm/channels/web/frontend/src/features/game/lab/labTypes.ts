@@ -257,6 +257,26 @@ export type GameWheelSpinNodeData = GameMeshOpNodeData & {
 export const WHEEL_CAPSULES = [0, 16, 20, 24, 28, 32, 40];
 export const WHEEL_PERIODS = [10, 15, 20, 30, 60];
 
+/** 持杖行走 (Blender): a walk in which a rigged character plants the staff it
+ *  holds. `seconds` is one cycle (two steps); `stride` is half a stride as a
+ *  share of the leg length. */
+export type GameStaffWalkNodeData = GameMeshOpNodeData & {
+  hand: 'auto' | 'left' | 'right';
+  seconds: number;
+  stride: number;
+};
+export const STAFF_HANDS: GameStaffWalkNodeData['hand'][] = ['auto', 'left', 'right'];
+export const STAFF_PACES = [
+  { id: 'brisk', seconds: 1 },
+  { id: 'normal', seconds: 1.25 },
+  { id: 'stately', seconds: 1.5 },
+];
+export const STAFF_STRIDES = [
+  { id: 'small', stride: 0.26 },
+  { id: 'normal', stride: 0.36 },
+  { id: 'large', stride: 0.46 },
+];
+
 /** 动作合并: several animated models of one skeleton into one GLB. The first
  *  connected model keeps its mesh; the others only give their clips. */
 export type GameActionMergeNodeData = GameMeshOpNodeData;

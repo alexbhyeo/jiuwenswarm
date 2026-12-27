@@ -540,6 +540,7 @@ generated: true
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261228_0012_game-lab-staff-walk](F_20261228_0012_game-lab-staff-walk.md) | F | 游戏工坊实验室——持杖行走卡片与 staff-walk-rigging 技能 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-settings"></a>
 
@@ -626,6 +627,7 @@ generated: true
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261228_0012_game-lab-staff-walk](F_20261228_0012_game-lab-staff-walk.md) | F | 游戏工坊实验室——持杖行走卡片与 staff-walk-rigging 技能 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 
@@ -761,6 +763,7 @@ generated: true
 |---|---|---|---|---|
 | [F_20261103_1149_builtin-skill-catalog](builtin-skill-catalog.md) | F | 内置能力总目录实施记录 | kdgmpw | [D-20261103-1123-builtin-skill-catalog](../designs/active/D_20261103_1123_builtin-skill-catalog/design.md) |
 | [F_20261124_1556_app-market-ai-roles](F_20261124_1556_app-market-ai-roles.md) | F | 应用市场 AI 角色清单与接入指引 | kdgmpw | 无独立 D：依据对话中确认的 Skill 优化、角色清单及已安装应用详情范围实施，沿用现有发布和应用会话契约。 |
+| [F_20261228_0012_game-lab-staff-walk](F_20261228_0012_game-lab-staff-walk.md) | F | 游戏工坊实验室——持杖行走卡片与 staff-walk-rigging 技能 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-resources-agent-workspace-skills-workswarm-builtin"></a>
 
@@ -931,6 +934,7 @@ generated: true
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261228_0012_game-lab-staff-walk](F_20261228_0012_game-lab-staff-walk.md) | F | 游戏工坊实验室——持杖行走卡片与 staff-walk-rigging 技能 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261205_1142_openjiuwen-security-jiuwenbox](F_20261205_1142_openjiuwen-security-jiuwenbox.md) | feature | Swarm 本机 JiuwenBox 切换至 openjiuwen-security | NickFuryXXX | 无独立 D：本次按已确认的本地启动和调用范围迁移，沿用 sandbox 配置契约。 |
 
 <a id="module-jiuwenswarm-server-runtime-design"></a>
@@ -960,6 +964,7 @@ generated: true
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261228_0012_game-lab-staff-walk](F_20261228_0012_game-lab-staff-walk.md) | F | 游戏工坊实验室——持杖行走卡片与 staff-walk-rigging 技能 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-game"></a>
 
@@ -973,6 +978,7 @@ generated: true
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261227_1847_game-lab-wheel-spin](F_20261227_1847_game-lab-wheel-spin.md) | F | 游戏工坊实验室——摩天轮旋转卡片与动画模型自动播放 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261228_0012_game-lab-staff-walk](F_20261228_0012_game-lab-staff-walk.md) | F | 游戏工坊实验室——持杖行走卡片与 staff-walk-rigging 技能 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-gateway_adapter"></a>
 

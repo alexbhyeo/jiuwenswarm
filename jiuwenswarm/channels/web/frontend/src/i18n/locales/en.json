@@ -9924,6 +9924,7 @@
         "meshyAnimation": "Meshy actions",
         "blenderCleanup": "Model cleanup",
         "wheelSpin": "Ferris wheel spin",
+        "staffWalk": "Staff walk",
         "actionMerge": "Merge actions",
         "clipEdit": "Edit clips",
         "exportGame": "Export to game"
@@ -10194,6 +10195,32 @@
         "statusRunning": "Rebuilding the wheel…",
         "statusSuccess": "The spinning Ferris wheel is ready (clip: spin). See it under 3D models in the creation panel",
         "statusFailedGeneric": "Ferris wheel spin failed"
+      },
+      "staffWalk": {
+        "title": "Staff walk",
+        "sourceConnected": "Model: {{name}}",
+        "sourceMissing": "Connect a rigged two-legged character holding a long staff on the left",
+        "needsBlender": "Needs Blender: install Blender or set its path in Settings",
+        "hand": {
+          "auto": "Staff hand: detect",
+          "left": "Staff hand: left",
+          "right": "Staff hand: right"
+        },
+        "pace": {
+          "brisk": "Pace: brisk (two steps in 1 s)",
+          "normal": "Pace: normal (two steps in 1.25 s)",
+          "stately": "Pace: stately (two steps in 1.5 s)"
+        },
+        "stride": {
+          "small": "Stride: short",
+          "normal": "Stride: normal",
+          "large": "Stride: long"
+        },
+        "hint": "The staff lands with the opposite foot and does not slip while planted; the walk loops on the spot. The staff must reach near the floor, so knives and wrenches do not work.",
+        "action": "Make the staff walk",
+        "statusRunning": "Rebuilding weights and walking…",
+        "statusSuccess": "The staff walk is ready (clip: walk). See it under 3D models in the creation panel",
+        "statusFailedGeneric": "Staff walk failed"
       },
       "actionMerge": {
         "title": "Merge actions",

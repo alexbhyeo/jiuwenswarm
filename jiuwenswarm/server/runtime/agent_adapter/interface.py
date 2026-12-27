@@ -1964,6 +1964,7 @@ _GAME_ROUTES: dict[ReqMethod, str] = {
     ReqMethod.GAME_BLENDER_STATUS: "handle_game_blender_status",
     ReqMethod.GAME_ASSETS_BLENDER_CLEANUP: "handle_game_assets_blender_cleanup",
     ReqMethod.GAME_ASSETS_WHEEL_SPIN: "handle_game_assets_wheel_spin",
+    ReqMethod.GAME_ASSETS_STAFF_WALK: "handle_game_assets_staff_walk",
     ReqMethod.GAME_ASSETS_ACTION_MERGE: "handle_game_assets_action_merge",
     ReqMethod.GAME_ASSETS_REFINE_CHECK_STATUS: "handle_game_assets_refine_check_status",
     ReqMethod.GAME_ASSETS_CLIPS: "handle_game_assets_clips",
