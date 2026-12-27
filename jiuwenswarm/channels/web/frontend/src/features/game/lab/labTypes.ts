@@ -117,7 +117,13 @@ export type GameToModelNodeData = GameSingleResultNodeData & {
 /** 网格补全/拓扑重构卡片共用的数据形状——跟 GameToModelNodeData 一样
  *  （都是"接一个输入节点、提交一次、轮询到成功产出一个结果"），只是输入
  *  节点换成了模型而不是图片，也没有面数选项，见 GameMeshOpNode.tsx。*/
-export type GameMeshOpNodeData = GameSingleResultNodeData;
+export type GameMeshOpNodeData = GameSingleResultNodeData & {
+  /** Retopology only: target triangle count (Tripo face_limit); unset = automatic. */
+  faceLimit?: number;
+};
+
+/** Retopology target triangle counts (Tripo accepts 500–20,000). */
+export const DECIMATE_FACE_LIMITS = [20_000, 15_000, 10_000, 5_000, 2_000];
 
 /** 纹理贴图卡片的数据形状：与网格处理同为"接一个模型、提交一次、轮询到
  *  成功产出一个模型"，只是多了可选的风格提示词与贴图质量两个参数。 */
@@ -248,3 +254,45 @@ export type GameActionMergeNodeData = GameMeshOpNodeData;
 export const CLEANUP_HEIGHTS = [0, 1, 1.5, 1.7, 1.8, 2, 3];
 export const CLEANUP_ROTATIONS = [0, 90, 180, 270];
 export const ACTION_MERGE_MAX_INPUTS = 20;
+
+/** One clip row on the clip editor card. `index` is its position in the
+ *  source file; row order on the card is the output order. */
+export type GameClipRow = { index: number; name: string; duration: number; keep: boolean; inPlace: boolean };
+
+/** 动作编辑: rename, drop, reorder clips and make them play in place. */
+export type GameClipEditNodeData = GameMeshOpNodeData & {
+  clips: GameClipRow[];
+  /** Asset the rows were read from; a different connected model reloads them. */
+  loadedFor?: string;
+  loadError?: string;
+};
+
+export type GameExportCheck = {
+  key: 'triangles' | 'file_size' | 'skeleton' | 'clips';
+  ok: boolean;
+  value: number | string[];
+  limit: number | string | string[];
+  detail?: string;
+  missing?: string[];
+};
+
+/** 导出到游戏: budget check, then copy into the game's folder. */
+export type GameExportNodeData = {
+  status: 'idle' | 'checking' | 'exporting' | 'done' | 'failed';
+  targetDir: string;
+  fileName: string;
+  maxTriangles: number;
+  maxMb: number;
+  skeleton: 'none' | 'rigged' | 'mixamo';
+  requiredClips: string;
+  overwrite: boolean;
+  checks?: GameExportCheck[];
+  passed?: boolean;
+  checkedFor?: string;
+  exportedPath?: string;
+  exportedAt?: number;
+  error?: string;
+};
+
+export const EXPORT_TRIANGLE_LIMITS = [0, 5_000, 10_000, 15_000, 20_000, 30_000, 50_000];
+export const EXPORT_SIZE_LIMITS = [0, 2, 3, 5, 10, 20];

@@ -25,6 +25,7 @@ from jiuwenswarm.server.runtime.game.game_item_decompose import (
     GameItemDecomposeError,
 )
 from jiuwenswarm.server.runtime.game.game_item_mesh_ops import (
+    DECIMATE_FACE_LIMITS,
     MESH_COMPLETE_STAGE_SEGMENT,
     GameItemMeshOps,
     GameItemMeshOpsError,
@@ -59,7 +60,23 @@ from jiuwenswarm.server.runtime.game.game_item_blender import (
     find_blender,
     run_blender_job,
 )
-from jiuwenswarm.server.runtime.game.game_glb import GlbError, glb_stats, merge_actions, normalize_transform, rename_clips
+from jiuwenswarm.server.runtime.game.game_glb import (
+    ClipPlan,
+    GlbError,
+    clip_info,
+    edit_clips,
+    glb_stats,
+    merge_actions,
+    normalize_transform,
+    rename_clips,
+)
+from jiuwenswarm.server.runtime.game.game_export import (
+    GameExportError,
+    check_model,
+    export_model,
+    parse_spec,
+    resolve_target,
+)
 from jiuwenswarm.server.runtime.game.game_store import (
     GAME_ASSET_TYPES,
     GameAsset,
@@ -96,6 +113,7 @@ class GameRpcError(Exception):
 _REFINE_LABELS = {
     "blender_cleanup": "模型清理",
     "action_merge": "动作合并",
+    "clip_edit": "动作编辑",
 }
 MAX_MERGE_INPUTS = 20
 # Text / video to motion: readable clip names (Meshy names clips after task ids).
@@ -667,9 +685,14 @@ class GameManager:
         project = self._require_project(str(params.get("project_id") or "").strip())
         source_asset_id = str(params.get("source_asset_id") or "").strip()
         source = self._require_model_source(project, source_asset_id, action="拓扑重构")
+        face_limit = params.get("face_limit")
+        if face_limit in (None, "", 0):
+            face_limit = None
+        elif isinstance(face_limit, bool) or not isinstance(face_limit, int) or face_limit not in DECIMATE_FACE_LIMITS:
+            raise GameRpcError("INVALID_PARAMS", f"目标面数只能是 {', '.join(map(str, DECIMATE_FACE_LIMITS))}，或留空自动")
 
         try:
-            task_id = await self._mesh_ops.submit_mesh_decimate(source.file_path)
+            task_id = await self._mesh_ops.submit_mesh_decimate(source.file_path, face_limit=face_limit)
         except GameItemMeshOpsError as exc:
             raise GameRpcError(exc.code, str(exc)) from exc
 
@@ -678,7 +701,7 @@ class GameManager:
             type="model",
             name=f"拓扑重构中…（来自 {source.name}）",
             status="pending",
-            params={"source": "mesh_decimate", "job_id": task_id},
+            params={"source": "mesh_decimate", "job_id": task_id, **({"face_limit": face_limit} if face_limit else {})},
             source_asset_id=source_asset_id,
         )
         project = self._store.append_asset(project.project_id, placeholder)
@@ -717,7 +740,7 @@ class GameManager:
             name=f"{source_name} · 拓扑重构" if source_name else "拓扑重构模型",
             file_path=status.model_file_path,
             status="ready",
-            params={"source": "mesh_decimate"},
+            params={"source": "mesh_decimate", **({"face_limit": source.params["face_limit"]} if source and source.params.get("face_limit") else {})},
             source_asset_id=source_asset_id,
         )
         project = self._store.append_asset(project.project_id, asset)
@@ -1498,6 +1521,68 @@ class GameManager:
                 extra[key] = base.params[key]
         return self._start_refine_job(project, base, "action_merge", "builtin", extra, work)
 
+    async def handle_game_assets_clips(self, params: dict) -> dict:
+        """The clips in a model (name and length), for the clip editor and viewer."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="读取动作")
+        try:
+            clips = await asyncio.to_thread(clip_info, source.file_path or "")
+        except GlbError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        return {"clips": clips}
+
+    async def handle_game_assets_clip_edit(self, params: dict) -> dict:
+        """动作编辑: rename, drop, reorder clips and make clips play in place (built in)."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="动作编辑")
+        raw = params.get("clips")
+        if not isinstance(raw, list) or not raw:
+            raise GameRpcError("INVALID_PARAMS", "至少保留一段动作")
+        plan: list[ClipPlan] = []
+        for item in raw:
+            if not isinstance(item, dict) or isinstance(item.get("index"), bool) or not isinstance(item.get("index"), int):
+                raise GameRpcError("INVALID_PARAMS", "动作序号无效")
+            plan.append(ClipPlan(index=item["index"], name=_clip_name(item.get("name")), in_place=bool(item.get("in_place"))))
+        save_dir = str(get_project_assets_dir(project.project_id))
+        out_path = self._refine_output_path(save_dir, "clips")
+        input_path = source.file_path or ""
+
+        async def work() -> dict[str, Any]:
+            names = await asyncio.to_thread(edit_clips, input_path, out_path, plan)
+            return {"path": out_path, "suffix": f"{len(names)} 段", "params": {"clips": names}}
+
+        extra: dict[str, Any] = {"clip_plan": [{"index": p.index, "name": p.name, "in_place": p.in_place} for p in plan]}
+        for key in ("meshy_rig", "skeleton"):
+            if key in (source.params or {}):
+                extra[key] = source.params[key]
+        return self._start_refine_job(project, source, "clip_edit", "builtin", extra, work)
+
+    async def handle_game_assets_export_check(self, params: dict) -> dict:
+        """导出到游戏 · 检查: measure the model against the game's budget."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="导出到游戏")
+        try:
+            spec = parse_spec(params)
+            return await asyncio.to_thread(check_model, source.file_path or "", spec)
+        except GameExportError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+
+    async def handle_game_assets_export(self, params: dict) -> dict:
+        """导出到游戏: check, then copy the model into the game's folder."""
+        project = self._require_project(str(params.get("project_id") or "").strip())
+        source = self._require_model_source(project, str(params.get("source_asset_id") or "").strip(), action="导出到游戏")
+        try:
+            spec = parse_spec(params)
+            target = resolve_target(str(params.get("target_dir") or ""), str(params.get("file_name") or ""))
+            report = await asyncio.to_thread(check_model, source.file_path or "", spec)
+            written = await asyncio.to_thread(export_model, source.file_path or "", target, overwrite=bool(params.get("overwrite")))
+        except GameExportError as exc:
+            raise GameRpcError(exc.code, str(exc)) from exc
+        exports = list((source.params or {}).get("exports") or [])[-9:]
+        exports.append({"path": written["path"], "at": written["at"], "passed": report["passed"]})
+        project = self._store.update_asset(project.project_id, source.asset_id, params={**(source.params or {}), "exports": exports})
+        return {"project": project.to_dict(), **report, "export": written}
+
     async def handle_game_assets_refine_check_status(self, params: dict) -> dict:
         """Advance a refining card: report its background job once finished."""
         project = self._require_project(str(params.get("project_id") or "").strip())
@@ -1535,7 +1620,8 @@ class GameManager:
         source_name = placeholder.name.removeprefix(f"{_REFINE_LABELS[kind]}中…（来自 ").removesuffix("）")
         if kind == "action_merge":
             source_name = source_name.split(" · ")[0]
-        keep = ("engine", "height", "rotate_deg", "ground", "center", "repair", "triangles_before", "reference_asset_ids", "meshy_rig", "skeleton")
+        keep = ("engine", "height", "rotate_deg", "ground", "center", "repair", "triangles_before", "reference_asset_ids",
+                "meshy_rig", "skeleton", "clip_plan")
         base_params = {key: state[key] for key in keep if key in state}
         stats = {**await self._read_stats(item["path"]), **(item.get("params") or {})}
         suffix = f" {item['suffix']}" if item.get("suffix") else ""

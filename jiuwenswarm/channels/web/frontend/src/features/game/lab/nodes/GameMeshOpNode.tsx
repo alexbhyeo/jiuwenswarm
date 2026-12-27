@@ -1,7 +1,7 @@
 import { Handle, Position, useNodeConnections, useNodesData, type NodeProps } from '@xyflow/react';
 import { useTranslation } from 'react-i18next';
 import { useGameLabActions } from '../GameLabActionsContext';
-import type { GameMeshOpNodeData, GameModelPartNodeData } from '../labTypes';
+import { DECIMATE_FACE_LIMITS, type GameMeshOpNodeData, type GameModelPartNodeData } from '../labTypes';
 
 const trashIcon = (
   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -56,6 +56,22 @@ export function GameMeshOpNode({ id, type, data }: NodeProps & { data: GameMeshO
             ? t(`gameWorkshop.lab.${kind}.sourceConnected`, { name: connectedModel.name })
             : t(`gameWorkshop.lab.${kind}.sourceMissing`)}
         </div>
+        {isDecimate && (
+          <select
+            className="game-lab-node-granularity"
+            value={String(data.faceLimit ?? 0)}
+            disabled={busy}
+            onChange={(e) => actions.patchMeshOpNode(id, { faceLimit: Number(e.target.value) || undefined })}
+            data-testid={testid('-face-limit')}
+          >
+            <option value="0">{t('gameWorkshop.lab.meshDecimate.faceAuto')}</option>
+            {DECIMATE_FACE_LIMITS.map((count) => (
+              <option key={count} value={String(count)}>
+                {t('gameWorkshop.lab.meshDecimate.faceTarget', { faces: count.toLocaleString('en-US') })}
+              </option>
+            ))}
+          </select>
+        )}
         <button
           type="button"
           className="game-lab-node-decompose-button"

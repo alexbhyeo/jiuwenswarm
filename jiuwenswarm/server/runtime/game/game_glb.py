@@ -8,13 +8,18 @@ where it is not installed:
 - ``merge_actions``: copy the animation clips of several GLBs that share a
   skeleton (bones matched by node name) into the first one, so a character
   ships as one file with every clip. Mesh, textures and skin of the first
-  GLB are kept byte for byte.
+  GLB are kept byte for byte. When a bone's parent sits differently in the
+  two files (Meshy's action-library GLBs rotate the armature 90° about X,
+  its motion GLBs do not), that bone's keys are converted into the first
+  file's parent frame so the clip plays in the same place.
 - ``normalize_transform``: stand a model on the ground, centred, turned
   and scaled to a height, by wrapping the scene in one new root node. The
   mesh data is not touched, so it works on rigged and animated models too.
 - ``glb_stats``: triangles, vertices, joints and clips, for the card.
 - ``rename_clips``: give animation clips readable names (Meshy names motion
   clips after its task ids).
+- ``clip_info`` / ``edit_clips``: list clips with their length; rename, drop
+  and reorder them, and make a clip play "in place" (no forward travel).
 
 Only binary glTF 2.0 with one embedded buffer is handled, which is what
 Meshy, Tripo and Blender write.
@@ -157,6 +162,74 @@ class MergeResult:
     skipped_channels: int
 
 
+def _quat_from_matrix(m: np.ndarray) -> np.ndarray:
+    """Rotation part of a 3x3 matrix as an (x, y, z, w) quaternion."""
+    r = m / np.linalg.norm(m, axis=0)
+    w = math.sqrt(max(0.0, 1.0 + r[0, 0] + r[1, 1] + r[2, 2])) / 2
+    x = math.copysign(math.sqrt(max(0.0, 1.0 + r[0, 0] - r[1, 1] - r[2, 2])) / 2, r[2, 1] - r[1, 2])
+    y = math.copysign(math.sqrt(max(0.0, 1.0 - r[0, 0] + r[1, 1] - r[2, 2])) / 2, r[0, 2] - r[2, 0])
+    z = math.copysign(math.sqrt(max(0.0, 1.0 - r[0, 0] - r[1, 1] + r[2, 2])) / 2, r[1, 0] - r[0, 1])
+    q = np.array([x, y, z, w])
+    return q / np.linalg.norm(q)
+
+
+def _quat_mul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """a * b for (x, y, z, w) quaternions; ``b`` may be an (n, 4) array."""
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b[..., 0], b[..., 1], b[..., 2], b[..., 3]
+    return np.stack([
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ], axis=-1)
+
+
+def _parent_worlds(doc: dict[str, Any]) -> dict[str, np.ndarray]:
+    """World matrix of each named node's parent (identity at the scene root)."""
+    world = _world_matrices(doc)
+    parent: dict[int, int] = {}
+    for i, node in enumerate(doc.get("nodes") or []):
+        for child in node.get("children") or []:
+            parent[int(child)] = i
+    out = {}
+    for i, node in enumerate(doc.get("nodes") or []):
+        name = str(node.get("name") or "")
+        if name:
+            out[name] = world.get(parent[i], np.eye(4)) if i in parent else np.eye(4)
+    return out
+
+
+def _convert_keys(model: Glb, accessor: int, path: str, change: np.ndarray, cubic: bool) -> int:
+    """Rewrite translation/rotation keys from one parent frame into another
+    (``change`` = inverse(new parent world) @ old parent world). Returns the
+    new accessor index; scale keys are left alone."""
+    values = _accessor_array(model, accessor)
+    if path == "translation":
+        linear = change[:3, :3]
+        out = values @ linear.T
+        if cubic:
+            out = out.reshape(-1, 3, 3)
+            out[:, 1] += change[:3, 3]
+            out = out.reshape(-1, 3)
+        else:
+            out += change[:3, 3]
+    else:
+        out = _quat_mul(_quat_from_matrix(change[:3, :3]), values)
+    out = np.ascontiguousarray(out, dtype=np.float32)
+    raw = out.tobytes()
+    _pad(model.bin, 0)
+    views = model.doc.setdefault("bufferViews", [])
+    views.append({"buffer": 0, "byteOffset": len(model.bin), "byteLength": len(raw)})
+    model.bin += raw
+    acc: dict[str, Any] = {"bufferView": len(views) - 1, "componentType": 5126, "count": len(out),
+                           "type": "VEC3" if path == "translation" else "VEC4"}
+    if path == "translation":
+        acc.update({"min": out.min(axis=0).tolist(), "max": out.max(axis=0).tolist()})
+    model.doc["accessors"].append(acc)
+    return len(model.doc["accessors"]) - 1
+
+
 def merge_actions(paths: list[str], out_path: str, *, clip_labels: list[list[str]] | None = None) -> MergeResult:
     """Put every clip of ``paths[1:]`` into ``paths[0]`` and write ``out_path``.
 
@@ -173,6 +246,7 @@ def merge_actions(paths: list[str], out_path: str, *, clip_labels: list[list[str
     if not base.doc.get("skins"):
         raise GlbError("INVALID_PARAMS", "第一个模型没有骨骼，请先绑定再合并动作")
     base_nodes = {str(n.get("name") or ""): i for i, n in enumerate(base.doc.get("nodes") or []) if n.get("name")}
+    base_parents = _parent_worlds(base.doc)
     animations = base.doc.setdefault("animations", [])
     used = {str(a.get("name") or "") for a in animations}
     for i, anim in enumerate(animations):
@@ -183,6 +257,14 @@ def merge_actions(paths: list[str], out_path: str, *, clip_labels: list[list[str
     for file_index, path in enumerate(paths[1:], start=1):
         src = read_glb(path)
         src_nodes = src.doc.get("nodes") or []
+        src_parents = _parent_worlds(src.doc)
+        # Bones whose parent frame differs between the files need converting.
+        changes: dict[str, np.ndarray] = {}
+        for name, src_world in src_parents.items():
+            if name in base_parents:
+                change = np.linalg.inv(base_parents[name]) @ src_world
+                if not np.allclose(change, np.eye(4), atol=1e-5):
+                    changes[name] = change
         for anim_index, anim in enumerate(src.doc.get("animations") or []):
             copied: dict[int, int] = {}
             samplers: list[dict[str, Any]] = []
@@ -196,6 +278,21 @@ def merge_actions(paths: list[str], out_path: str, *, clip_labels: list[list[str
                     skipped += 1
                     continue
                 s_index = int(channel["sampler"])
+                change = changes.get(name)
+                if change is not None and target.get("path") in ("translation", "rotation"):
+                    # Converted keys are specific to this channel; give it its own sampler.
+                    sampler = dict(anim["samplers"][s_index])
+                    in_acc = int(sampler["input"])
+                    if in_acc not in copied:
+                        copied[in_acc] = _append_accessor(base, src, in_acc)
+                    sampler["input"] = copied[in_acc]
+                    out_index = _append_accessor(base, src, int(sampler["output"]))
+                    sampler["output"] = _convert_keys(base, out_index, target["path"], change,
+                                                      sampler.get("interpolation") == "CUBICSPLINE")
+                    samplers.append(sampler)
+                    channels.append({"sampler": len(samplers) - 1,
+                                     "target": {"node": base_nodes[name], "path": target.get("path")}})
+                    continue
                 if s_index not in sampler_map:
                     sampler = dict(anim["samplers"][s_index])
                     for key in ("input", "output"):
@@ -236,6 +333,115 @@ def rename_clips(path: str, names: list[str]) -> list[str]:
         anim["name"] = _unique(wanted, used)
     write_glb(model, path)
     return [str(a["name"]) for a in animations]
+
+
+def clip_info(path: str) -> list[dict[str, Any]]:
+    """Each clip's name and length in seconds, in file order."""
+    model = read_glb(path)
+    accessors = model.doc.get("accessors") or []
+    clips = []
+    for anim in model.doc.get("animations") or []:
+        length = 0.0
+        for sampler in anim.get("samplers") or []:
+            top = (accessors[int(sampler["input"])].get("max") or [0.0])[0]
+            length = max(length, float(top))
+        clips.append({"name": str(anim.get("name") or ""), "duration": round(length, 3)})
+    return clips
+
+
+@dataclass
+class ClipPlan:
+    """One clip to keep: its index in the source file, new name and whether
+    to remove its forward travel."""
+
+    index: int
+    name: str
+    in_place: bool = False
+
+
+def _skeleton_roots(doc: dict[str, Any]) -> set[int]:
+    """Joints with no joint above them (the hips of a humanoid rig)."""
+    joints = {int(j) for skin in doc.get("skins") or [] for j in skin.get("joints") or []}
+    parent: dict[int, int] = {}
+    for i, node in enumerate(doc.get("nodes") or []):
+        for child in node.get("children") or []:
+            parent[int(child)] = i
+    roots = set()
+    for joint in joints:
+        up = parent.get(joint)
+        while up is not None and up not in joints:
+            up = parent.get(up)
+        if up is None:
+            roots.add(joint)
+    return roots
+
+
+def _flatten_travel(model: Glb, anim: dict[str, Any], roots: set[int]) -> int:
+    """Hold the skeleton root's horizontal position at its first key (y keeps
+    its bob). Writes new output data; returns how many channels changed."""
+    changed = 0
+    for channel in anim.get("channels") or []:
+        target = channel.get("target") or {}
+        if target.get("path") != "translation" or target.get("node") not in roots:
+            continue
+        sampler = anim["samplers"][int(channel["sampler"])]
+        values = _accessor_array(model, int(sampler["output"])).astype(np.float32)
+        if sampler.get("interpolation") == "CUBICSPLINE":
+            keys = values.reshape(-1, 3, 3)
+            keys[:, 1, 0] = keys[0, 1, 0]
+            keys[:, 1, 2] = keys[0, 1, 2]
+            keys[:, (0, 2), 0] = 0.0
+            keys[:, (0, 2), 2] = 0.0
+            values = keys.reshape(-1, 3)
+        else:
+            values[:, 0] = values[0, 0]
+            values[:, 2] = values[0, 2]
+        raw = np.ascontiguousarray(values, dtype=np.float32).tobytes()
+        _pad(model.bin, 0)
+        views = model.doc.setdefault("bufferViews", [])
+        views.append({"buffer": 0, "byteOffset": len(model.bin), "byteLength": len(raw)})
+        model.bin += raw
+        model.doc["accessors"].append({
+            "bufferView": len(views) - 1,
+            "componentType": 5126,
+            "count": len(values),
+            "type": "VEC3",
+            "min": values.min(axis=0).tolist(),
+            "max": values.max(axis=0).tolist(),
+        })
+        sampler["output"] = len(model.doc["accessors"]) - 1
+        changed += 1
+    return changed
+
+
+def edit_clips(in_path: str, out_path: str, plan: list[ClipPlan]) -> list[str]:
+    """Keep only the planned clips, in plan order, renamed, optionally in place.
+
+    Dropped clips' data stays in the buffer unreferenced (animation data is
+    small next to textures). Returns the new clip names.
+
+    Raises:
+        GlbError: Bad plan (empty, unknown or repeated index) or unreadable file.
+    """
+    model = read_glb(in_path)
+    animations = model.doc.get("animations") or []
+    if not plan:
+        raise GlbError("INVALID_PARAMS", "至少保留一段动作")
+    indexes = [p.index for p in plan]
+    if len(set(indexes)) != len(indexes) or any(i < 0 or i >= len(animations) for i in indexes):
+        raise GlbError("INVALID_PARAMS", "动作序号无效或重复")
+    roots = _skeleton_roots(model.doc)
+    used: set[str] = set()
+    kept = []
+    for step in plan:
+        anim = animations[step.index]
+        if step.in_place:
+            _flatten_travel(model, anim, roots)
+        anim["name"] = _unique(step.name.strip() or str(anim.get("name") or f"Clip {step.index + 1}"), used)
+        kept.append(anim)
+    model.doc["animations"] = kept
+    write_glb(model, out_path)
+    return [str(a["name"]) for a in kept]
 
 
 def _label(labels: list[list[str]] | None, file_index: int, anim_index: int, default: str) -> str:

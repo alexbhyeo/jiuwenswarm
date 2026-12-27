@@ -22,9 +22,9 @@
   减面重拓扑。``mesh/decimate`` 的 ``input`` 直接接受 file_token，不需要
   先过 segment，是普通的单段"提交 -> 轮询 -> 下载"，与
   ``game_item_decompose.submit_to_model``/``poll_to_model`` 同构。
-  ``face_limit``/``model``/``quad`` 都不开放成用户可选参数（省略时 Tripo3D
-  按 adaptive 策略自动定目标面数、默认不输出四边面），这功能目前只是"一键
-  优化"，不需要一整套减面参数面板。
+  ``face_limit`` 可选（三角面 500–20000，见 ``DECIMATE_FACE_LIMITS``，卡片上
+  给几档预设；省略时 Tripo3D 按 adaptive 策略自动定目标面数）。``model``/
+  ``quad`` 不开放（默认 v2.0、不输出四边面）。
 
 两条流水线共用的上传/鉴权/错误解析在 ``game_tripo_client.py``。
 """
@@ -56,6 +56,9 @@ logger = logging.getLogger(__name__)
 MESH_COMPLETE_STAGE_SEGMENT = "segment"
 MESH_COMPLETE_STAGE_COMPLETE = "complete"
 
+
+# Retopology target triangle counts offered on the card (Tripo accepts 500-20,000).
+DECIMATE_FACE_LIMITS = (20_000, 15_000, 10_000, 5_000, 2_000)
 
 class GameItemMeshOpsError(Exception):
     """带 code 的网格处理失败，与 ``GameItemDecomposeError`` 同一个形状。"""
@@ -170,7 +173,7 @@ class GameItemMeshOps:
     # ------------------------------------------------------------------
     # 拓扑重构：upload -> mesh/decimate（单段）
     # ------------------------------------------------------------------
-    async def submit_mesh_decimate(self, model_path: str) -> str:
+    async def submit_mesh_decimate(self, model_path: str, *, face_limit: int | None = None) -> str:
         if not tripo_configured():
             raise GameItemMeshOpsError("NOT_CONFIGURED", "Tripo3D 拓扑重构未配置，请先在设置中配置「3D 分解」。")
         path = Path(model_path)
@@ -181,7 +184,7 @@ class GameItemMeshOps:
             # 同 submit_mesh_complete：上传的是模型文件，放宽到 300s。
             async with httpx.AsyncClient(timeout=300, verify=get_requests_verify()) as client:
                 file_token = await upload_file(client, path)
-                task_id = await self._submit_decimate(client, file_token)
+                task_id = await self._submit_decimate(client, file_token, face_limit)
         except TRANSIENT_HTTP_ERRORS as exc:
             raise GameItemMeshOpsError("UNREACHABLE", f"连接 Tripo3D 失败: {exc!r}") from exc
         except (httpx.HTTPError, RuntimeError) as exc:
@@ -239,8 +242,11 @@ class GameItemMeshOps:
     async def _submit_complete(self, client: httpx.AsyncClient, segment_task_id: str) -> str:
         return await self._submit(client, "/mesh/complete", {"input": segment_task_id}, "网格补全")
 
-    async def _submit_decimate(self, client: httpx.AsyncClient, file_token: str) -> str:
-        return await self._submit(client, "/mesh/decimate", {"input": file_token}, "拓扑重构")
+    async def _submit_decimate(self, client: httpx.AsyncClient, file_token: str, face_limit: int | None) -> str:
+        body: dict[str, Any] = {"input": file_token}
+        if face_limit:
+            body["face_limit"] = face_limit
+        return await self._submit(client, "/mesh/decimate", body, "拓扑重构")
 
     async def _submit(self, client: httpx.AsyncClient, path: str, body: dict[str, Any], label: str) -> str:
         resp = await client.post(f"{api_base()}{path}", headers=headers(), json=body)

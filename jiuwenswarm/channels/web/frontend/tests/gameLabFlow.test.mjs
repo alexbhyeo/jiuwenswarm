@@ -594,3 +594,20 @@ test('精修：动作合并卡片接回每个输入模型，产出带骨骼和�
   assert.equal(output.data.skinned, true);
   assert.equal(output.data.hasClips, true);
 });
+
+test('动作编辑卡片接回源模型，还原后重新读取片段；拓扑重构还原目标面数', () => {
+  const flow = buildLabFlow({
+    assets: [
+      refined('a', '角色 · 动作库', 'meshy_animation', null, { clips: ['Idle', 'Wave'], joints: 28 }),
+      refined('e', '角色 · 动作编辑 1 段', 'clip_edit', 'a', { clips: ['Wave'], joints: 28 }),
+      refined('d', '角色 · 拓扑重构', 'mesh_decimate', 'a', { face_limit: 15000 }),
+    ],
+  });
+  const edit = flow.nodes.find((n) => n.type === 'clip_edit');
+  assert.ok(edit);
+  assert.deepEqual(edit.data.clips, []);
+  assert.equal(edit.data.status, 'success');
+  assert.ok(flow.edges.some((e) => e.source === 'asset:a' && e.target === edit.id && e.targetHandle === 'model'));
+  const decimate = flow.nodes.find((n) => n.type === 'mesh_decimate');
+  assert.equal(decimate.data.faceLimit, 15000);
+});

@@ -1,5 +1,6 @@
 import '@google/model-viewer';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -62,6 +63,7 @@ export function SkeletonModelViewer({
   onActivate,
   testId,
 }: SkeletonModelViewerProps) {
+  const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<THREE.Timer | null>(null);
   const [lighting] = useLabLighting();
@@ -78,6 +80,10 @@ export function SkeletonModelViewer({
   const [animated, setAnimated] = useState(cached?.animated ?? false);
   const [hovered, setHovered] = useState(false);
   const [liveReady, setLiveReady] = useState(false);
+  // Enlarged viewer only: every clip in the file, and the one playing.
+  const [clips, setClips] = useState<{ name: string; duration: number }[]>([]);
+  const [clipIndex, setClipIndex] = useState(0);
+  const playClipRef = useRef<((index: number) => void) | null>(null);
   const live = interactive || (hovered && animated);
 
   useEffect(() => {
@@ -258,9 +264,19 @@ export function SkeletonModelViewer({
 
           const updateOverlay = showSkeleton ? buildSkeletonOverlay(gltf.scene) : null;
           if (gltf.animations.length > 0) {
-            mixer = new THREE.AnimationMixer(gltf.scene);
-            mixer.clipAction(gltf.animations[0]).play();
+            const clipMixer = new THREE.AnimationMixer(gltf.scene);
+            mixer = clipMixer;
+            const actions = gltf.animations.map((clip) => clipMixer.clipAction(clip));
+            actions[0].play();
             setAnimated(true);
+            if (interactive) {
+              setClips(gltf.animations.map((clip, i) => ({ name: clip.name || `#${i + 1}`, duration: clip.duration })));
+              setClipIndex(0);
+              playClipRef.current = (index: number) => {
+                actions.forEach((action) => action.stop());
+                actions[index]?.reset().play();
+              };
+            }
           } else {
             setAnimated(false);
           }
@@ -329,6 +345,7 @@ export function SkeletonModelViewer({
         controls?.removeEventListener('change', renderFrame);
         controls?.dispose();
         mixer?.stopAllAction();
+        playClipRef.current = null;
         disposables.forEach((item) => item.dispose());
         renderer.dispose();
         renderer.forceContextLoss();
@@ -340,6 +357,10 @@ export function SkeletonModelViewer({
     // must not restart the effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [src, showSkeleton, interactive, live, snapshotKey, lighting]);
+
+  useEffect(() => {
+    playClipRef.current?.(clipIndex);
+  }, [clipIndex]);
 
   return (
     <div
@@ -357,6 +378,23 @@ export function SkeletonModelViewer({
     >
       {snapshot && state !== 'failed' && !(live && liveReady) && (
         <img className="game-lab-skeleton-snapshot" src={snapshot.url} alt={alt} draggable={false} />
+      )}
+      {interactive && clips.length > 0 && (
+        <select
+          className="game-lab-viewer-clip-picker"
+          value={String(clipIndex)}
+          onChange={(e) => setClipIndex(Number(e.target.value))}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={t('gameWorkshop.lab.viewerClip.label')}
+          title={t('gameWorkshop.lab.viewerClip.label')}
+          data-testid={testId ? `${testId}-clip-picker` : undefined}
+        >
+          {clips.map((clip, i) => (
+            <option key={`${i}-${clip.name}`} value={String(i)}>
+              {t('gameWorkshop.lab.viewerClip.option', { name: clip.name, seconds: clip.duration.toFixed(1) })}
+            </option>
+          ))}
+        </select>
       )}
       {/* 加载失败时退回到 model-viewer：至少还能看到模型本身。 */}
       {state === 'failed' && (

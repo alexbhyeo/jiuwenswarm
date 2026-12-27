@@ -46,6 +46,8 @@ import {
   type GameMeshyTo3dNodeData,
   type GameBlenderCleanupNodeData,
   type GameActionMergeNodeData,
+  type GameClipEditNodeData,
+  type GameExportNodeData,
 } from './labTypes';
 import { GameImageNode } from './nodes/GameImageNode';
 import { GameModelPartNode } from './nodes/GameModelPartNode';
@@ -65,6 +67,7 @@ import {
 import { GameVideoNode } from './nodes/GameVideoNode';
 import { LightingToggle } from './nodes/LightingToggle';
 import { GameActionMergeNode, GameBlenderCleanupNode } from './nodes/GameRefineNodes';
+import { GameClipEditNode, GameExportNode } from './nodes/GameToolNodes';
 import './gameLab.css';
 
 const nodeTypes: NodeTypes = {
@@ -96,6 +99,9 @@ const nodeTypes: NodeTypes = {
   // 模型精修卡片（GameRefineNodes.tsx）：模型清理、动作合并。
   blender_cleanup: GameBlenderCleanupNode,
   action_merge: GameActionMergeNode,
+  // 动作编辑与导出到游戏（GameToolNodes.tsx）。
+  clip_edit: GameClipEditNode,
+  game_export: GameExportNode,
   // 文生图/图生图共用同一个组件（GameImageGenNode.tsx），两者只差一个参考
   // 图端口和几句文案。
   text2image: GameText2ImageNode,
@@ -142,8 +148,8 @@ type ImageProcessKind = 'text2image' | 'imageRef' | 'decompose' | 'toModel' | 'm
 // 顺序即侧边菜单顺序：先放两个"生成图片"的卡片（与导演模式同一分组、同一
 // 先后），再接原来的 2D 转 3D / 分解图，最后是只用 Meshy 的生图、图转3D。
 const IMAGE_PROCESS_KINDS: ImageProcessKind[] = ['text2image', 'imageRef', 'toModel', 'decompose', 'meshyImage', 'meshyTo3d'];
-type ModelProcessKind = 'meshComplete' | 'meshDecimate' | 'texture' | 'blenderCleanup';
-const MODEL_PROCESS_KINDS: ModelProcessKind[] = ['meshComplete', 'meshDecimate', 'texture', 'blenderCleanup'];
+type ModelProcessKind = 'meshComplete' | 'meshDecimate' | 'texture' | 'blenderCleanup' | 'exportGame';
+const MODEL_PROCESS_KINDS: ModelProcessKind[] = ['meshComplete', 'meshDecimate', 'texture', 'blenderCleanup', 'exportGame'];
 type AnimationProcessKind =
   | 'rigCheck'
   | 'autoRig'
@@ -152,7 +158,8 @@ type AnimationProcessKind =
   | 'videoToMotion'
   | 'meshyRig'
   | 'meshyAnimation'
-  | 'actionMerge';
+  | 'actionMerge'
+  | 'clipEdit';
 const ANIMATION_PROCESS_KINDS: AnimationProcessKind[] = [
   'rigCheck',
   'autoRig',
@@ -162,6 +169,7 @@ const ANIMATION_PROCESS_KINDS: AnimationProcessKind[] = [
   'textToMotion',
   'videoToMotion',
   'actionMerge',
+  'clipEdit',
 ];
 
 /** Every card polled through game.assets.meshy_check_status. */
@@ -175,7 +183,7 @@ const MESHY_NODE_TYPES = new Set([
 ]);
 
 /** Refining cards, polled through game.assets.refine_check_status. */
-const REFINE_NODE_TYPES = new Set(['blender_cleanup', 'action_merge']);
+const REFINE_NODE_TYPES = new Set(['blender_cleanup', 'action_merge', 'clip_edit']);
 
 function nextNodeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -696,7 +704,7 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
       if (!assetId) return;
       patchMeshOpNode(nodeId, { status: 'submitting', error: undefined });
       void gameApi
-        .meshDecimate(projectIdRef.current, assetId)
+        .meshDecimate(projectIdRef.current, assetId, (node.data as GameMeshOpNodeData).faceLimit)
         .then((result) => {
           onProjectUpdate(result.project);
           patchMeshOpNode(nodeId, {
@@ -1145,6 +1153,89 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
     [nodes, edges, startMotion]
   );
 
+  const loadClips = useCallback(
+    (nodeId: string, assetId: string) => {
+      void gameApi
+        .assetClips(projectIdRef.current, assetId)
+        .then((clips) =>
+          patchMeshyNode(nodeId, {
+            loadedFor: assetId,
+            loadError: undefined,
+            clips: clips.map((c, index) => ({ index, name: c.name, duration: c.duration, keep: true, inPlace: false })),
+          })
+        )
+        .catch((err) => patchMeshyNode(nodeId, { loadedFor: assetId, clips: [], loadError: err instanceof Error ? err.message : String(err) }));
+    },
+    [patchMeshyNode]
+  );
+
+  const submitClipEdit = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      const rows = (node.data as GameClipEditNodeData).clips.filter((r) => r.keep);
+      if (rows.length === 0) return;
+      startMotion(
+        nodeId,
+        gameApi.clipEdit(projectIdRef.current, modelId, rows.map((r) => ({ index: r.index, name: r.name, in_place: r.inPlace }))),
+        'result',
+        true
+      );
+    },
+    [nodes, connectedAssetId, startMotion]
+  );
+
+  const exportSpec = (data: GameExportNodeData) => ({
+    max_triangles: data.maxTriangles,
+    max_mb: data.maxMb,
+    skeleton: data.skeleton,
+    required_clips: data.requiredClips,
+  });
+
+  const runExportCheck = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      patchMeshyNode(nodeId, { status: 'checking', error: undefined });
+      void gameApi
+        .exportCheck(projectIdRef.current, modelId, exportSpec(node.data as GameExportNodeData))
+        .then((report) => patchMeshyNode(nodeId, { status: 'idle', checks: report.checks, passed: report.passed, checkedFor: modelId }))
+        .catch((err) => patchMeshyNode(nodeId, { status: 'failed', error: err instanceof Error ? err.message : String(err) }));
+    },
+    [nodes, connectedAssetId, patchMeshyNode]
+  );
+
+  const runExport = useCallback(
+    (nodeId: string) => {
+      const node = nodes.find((n) => n.id === nodeId);
+      const modelId = connectedAssetId(nodeId, 'model');
+      if (!node || !modelId) return;
+      const data = node.data as GameExportNodeData;
+      patchMeshyNode(nodeId, { status: 'exporting', error: undefined });
+      void gameApi
+        .exportModel(projectIdRef.current, modelId, exportSpec(data), {
+          target_dir: data.targetDir.trim(),
+          file_name: data.fileName.trim(),
+          overwrite: data.overwrite,
+        })
+        .then((result) => {
+          onProjectUpdate(result.project);
+          patchMeshyNode(nodeId, {
+            status: 'done',
+            checks: result.checks,
+            passed: result.passed,
+            checkedFor: modelId,
+            exportedPath: result.export.path,
+            exportedAt: result.export.at,
+          });
+        })
+        .catch((err) => patchMeshyNode(nodeId, { status: 'failed', error: err instanceof Error ? err.message : String(err) }));
+    },
+    [nodes, connectedAssetId, onProjectUpdate, patchMeshyNode]
+  );
+
   /** Upload a local video for a video-to-motion card: register it as a video
    *  asset, put a video node left of the card and connect it. */
   const uploadMotionVideo = useCallback(
@@ -1256,6 +1347,9 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
           const d = data as GameTextToMotionNodeData;
           if (d.placeholderAssetId && d.jobId) pollMotion(node.id, d.placeholderAssetId, d.jobId, 'result', true);
         }
+      } else if (node.type === 'game_export' && ['checking', 'exporting'].includes(String(data.status))) {
+        // The request did not survive the reload; let the user run it again.
+        patchMeshyNode(node.id, { status: 'idle' });
       } else if (data.status === 'submitting') {
         const error = t('gameWorkshop.lab.resumeLostError');
         if (node.type === 'decompose') patchDecomposeNode(node.id, { status: 'failed', error });
@@ -1454,6 +1548,33 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
             data: { status: 'idle', height: 0, rotateDeg: 0, ground: true, center: true, repair: true } satisfies GameBlenderCleanupNodeData,
           })
         );
+      } else if (kind === 'clipEdit') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('clip_edit'),
+            type: 'clip_edit',
+            position: center,
+            data: { status: 'idle', clips: [] } satisfies GameClipEditNodeData,
+          })
+        );
+      } else if (kind === 'exportGame') {
+        setNodes((nds) =>
+          nds.concat({
+            id: nextNodeId('game_export'),
+            type: 'game_export',
+            position: center,
+            data: {
+              status: 'idle',
+              targetDir: '',
+              fileName: '',
+              maxTriangles: 15_000,
+              maxMb: 5,
+              skeleton: 'mixamo',
+              requiredClips: '',
+              overwrite: false,
+            } satisfies GameExportNodeData,
+          })
+        );
       } else if (kind === 'actionMerge') {
         setNodes((nds) =>
           nds.concat({
@@ -1546,6 +1667,10 @@ function GameLabCanvasInner({ project, onProjectUpdate, children }: GameLabCanva
         submitMeshyAnimation,
         submitBlenderCleanup,
         submitActionMerge,
+        loadClips,
+        submitClipEdit,
+        runExportCheck,
+        runExport,
         buildFlow,
       }}
     >

@@ -9922,7 +9922,9 @@
         "meshyRig": "Meshy rig",
         "meshyAnimation": "Meshy actions",
         "blenderCleanup": "Model cleanup",
-        "actionMerge": "Merge actions"
+        "actionMerge": "Merge actions",
+        "clipEdit": "Edit clips",
+        "exportGame": "Export to game"
       },
       "rigTypes": {
         "biped": "Biped (humanoid)",
@@ -10097,6 +10099,60 @@
         "hintText": "Name of the clip inside the model file; left empty, the first words of the description are used",
         "hintVideo": "Name of the clip inside the model file; left empty, the video's name is used"
       },
+      "viewerClip": {
+        "label": "Clip to play",
+        "option": "{{name}} ({{seconds}} s)"
+      },
+      "clipEdit": {
+        "title": "Edit clips",
+        "sourceConnected": "Model: {{name}}",
+        "sourceMissing": "Connect an animated model from the left",
+        "loading": "Reading clips…",
+        "noClips": "This model has no clips",
+        "keep": "Keep this clip",
+        "seconds": "{{seconds}} s",
+        "inPlace": "In place",
+        "inPlaceHint": "Remove forward travel so the character plays the move on the spot",
+        "up": "Move up",
+        "down": "Move down",
+        "action": "Save as new model",
+        "statusRunning": "Saving…",
+        "statusSuccess": "Edited model ready; see 3D models in the Create panel",
+        "statusFailedGeneric": "Couldn't edit the clips"
+      },
+      "exportGame": {
+        "title": "Export to game",
+        "sourceConnected": "Model: {{name}}",
+        "sourceMissing": "Connect a 3D model from the left",
+        "budget": "Game budget",
+        "maxTriangles": "At most {{count}} triangles",
+        "noTriangleLimit": "No triangle limit",
+        "maxMb": "File at most {{mb}} MB",
+        "noSizeLimit": "No file size limit",
+        "skeletonMixamo": "Skeleton: Mixamo (Meshy rig)",
+        "skeletonRigged": "Skeleton: any rig",
+        "skeletonNone": "Skeleton: don't check",
+        "requiredClipsPlaceholder": "Required clips, comma separated, e.g. idle, wave",
+        "check": "Check",
+        "checking": "Checking…",
+        "checks": {
+          "triangles": "Triangles {{value}} / limit {{limit}}",
+          "file_size": "File {{value}} MB / limit {{limit}} MB",
+          "skeleton": "Skeleton: {{joints}} joints ({{detail}}), needs {{limit}}",
+          "clips": "Required clips present ({{have}})",
+          "clipsMissing": "Missing clips: {{missing}} (has {{have}})"
+        },
+        "noChecks": "No checks set",
+        "target": "Game folder",
+        "folderPlaceholder": "Full path of the game's asset folder, e.g. /Users/…/assets/cast",
+        "fileNamePlaceholder": "File name, e.g. SP03.glb",
+        "overwrite": "Overwrite an existing file",
+        "action": "Export",
+        "exportAnyway": "Export anyway (some checks failed)",
+        "exporting": "Exporting…",
+        "done": "Exported to {{path}}",
+        "failed": "Couldn't export"
+      },
       "lighting": {
         "turnOn": "Turn model lighting on",
         "turnOff": "Turn model lighting off"
@@ -10189,6 +10245,8 @@
         "statusFailedGeneric": "Mesh completion failed"
       },
       "meshDecimate": {
+        "faceAuto": "Faces: automatic",
+        "faceTarget": "Target {{faces}} triangles",
         "title": "Retopology",
         "sourceConnected": "Source: {{name}}",
         "sourceMissing": "Connect a 3D model from the left",

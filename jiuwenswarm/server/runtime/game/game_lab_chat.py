@@ -143,8 +143,16 @@ LAB_TOOLS_SCHEMA: list[dict[str, Any]] = [
     ),
     _tool(
         "mesh_decimate",
-        "拓扑重构卡片：对一个已就绪的 3D 模型/部件做减面重拓扑，产出一个新模型素材。",
-        {"asset_name": {"type": "string", "description": "源 3D 模型或部件素材的名称"}},
+        "拓扑重构卡片：对一个已就绪的 3D 模型/部件做减面重拓扑，产出一个新模型素材。"
+        "可指定目标三角面数（游戏角色常用 10000–15000）；不指定时由 Tripo 自动决定。",
+        {
+            "asset_name": {"type": "string", "description": "源 3D 模型或部件素材的名称"},
+            "face_limit": {
+                "type": "integer",
+                "enum": [20000, 15000, 10000, 5000, 2000],
+                "description": "目标三角面数；不填为自动",
+            },
+        },
         ["asset_name"],
     ),
     _tool(
@@ -393,7 +401,7 @@ class GameLabChat:
                 return await self._run_video_to_motion(manager, project, source, args)
             if name == "mesh_complete":
                 return await self._run_mesh(manager, project, source, "mesh_complete")
-            return await self._run_mesh(manager, project, source, "mesh_decimate")
+            return await self._run_mesh(manager, project, source, "mesh_decimate", args.get("face_limit"))
         except Exception as exc:  # noqa: BLE001 - 只有卡片错误转成喂回模型的文本，其余照抛
             if not isinstance(exc, _rpc_error_cls()):
                 raise
@@ -457,7 +465,7 @@ class GameLabChat:
         return text, text
 
     async def _run_mesh(
-        self, manager: Any, project: GameProject, source: GameAsset, kind: str
+        self, manager: Any, project: GameProject, source: GameAsset, kind: str, face_limit: Any = None
     ) -> tuple[str, str]:
         submit = (
             manager.handle_game_assets_mesh_complete
@@ -470,7 +478,10 @@ class GameLabChat:
             else manager.handle_game_assets_mesh_decimate_check_status
         )
         label = "网格补全" if kind == "mesh_complete" else "拓扑重构"
-        submitted = await submit({"project_id": project.project_id, "source_asset_id": source.asset_id})
+        submit_params: dict[str, Any] = {"project_id": project.project_id, "source_asset_id": source.asset_id}
+        if kind == "mesh_decimate" and face_limit:
+            submit_params["face_limit"] = face_limit
+        submitted = await submit(submit_params)
         placeholder_id = str(submitted["placeholder_asset_id"])
         poll_params = {"project_id": project.project_id, "placeholder_asset_id": placeholder_id}
         # 拓扑重构的 check_status 要求显式 job_id（网格补全的从占位素材里读，

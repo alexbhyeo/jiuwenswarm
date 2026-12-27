@@ -529,6 +529,7 @@ generated: true
 | [F_20261224_1618_game-lab-rigged-characters](F_20261224_1618_game-lab-rigged-characters.md) | F | 游戏工坊实验室——从海报做出带骨骼和动画的游戏角色 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-settings"></a>
 
@@ -613,6 +614,7 @@ generated: true
 | [F_20261209_1537_design-dead-code-cleanup](F_20261209_1537_design-dead-code-cleanup.md) | F | Design 废弃编排、旧入口与状态通信清理 | 一个不留意 | 无独立 D：用户明确授权分析、迭代清理 Design 死代码并推送分支；沿用现有运行契约，无独立设计。 |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-enterprise"></a>
 
@@ -916,6 +918,7 @@ generated: true
 | [F_20261210_1702_request-time-runtime-attachment](F_20261210_1702_request-time-runtime-attachment.md) | F | 用户请求时间移入运行时附件 | yanzhijun | 无独立 D：用户直接指定此次提示词投影调整，未单独建立设计文档。 |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261205_1142_openjiuwen-security-jiuwenbox](F_20261205_1142_openjiuwen-security-jiuwenbox.md) | feature | Swarm 本机 JiuwenBox 切换至 openjiuwen-security | NickFuryXXX | 无独立 D：本次按已确认的本地启动和调用范围迁移，沿用 sandbox 配置契约。 |
 
 <a id="module-jiuwenswarm-server-runtime-design"></a>
@@ -943,6 +946,7 @@ generated: true
 | [F_20261120_1601_game-lab-chat-agent](F_20261120_1601_game-lab-chat-agent.md) | F | 游戏工坊实验室助手——只调处理卡片的对话智能体 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-game"></a>
 
@@ -954,6 +958,7 @@ generated: true
 | [F_20261224_1618_game-lab-rigged-characters](F_20261224_1618_game-lab-rigged-characters.md) | F | 游戏工坊实验室——从海报做出带骨骼和动画的游戏角色 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261225_2235_game-lab-meshy-motion](F_20261225_2235_game-lab-meshy-motion.md) | F | 游戏工坊实验室——Meshy 卡片：生图、图转3D、绑定、动作库、文字/视频转动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 | [F_20261226_1128_game-lab-blender-refine](F_20261226_1128_game-lab-blender-refine.md) | F | 游戏工坊实验室——模型精修卡片：模型清理、动作合并（Blender 可选） | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261227_0912_game-lab-export-and-clips](F_20261227_0912_game-lab-export-and-clips.md) | F | 游戏工坊实验室——导出到游戏、动作编辑、大图动作选择与拓扑重构目标面数 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-server-runtime-gateway_adapter"></a>
 

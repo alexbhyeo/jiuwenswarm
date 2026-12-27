@@ -455,3 +455,98 @@
   font-size: 11px;
   opacity: 0.85;
 }
+
+/* Clip editor card (GameToolNodes.tsx). */
+.game-lab-node--clip-edit,
+.game-lab-node--export {
+  width: 300px;
+}
+
+.game-lab-clip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.game-lab-clip-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.game-lab-clip-row--off {
+  opacity: 0.5;
+}
+
+.game-lab-clip-name {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  font-size: 11px;
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: 4px;
+}
+
+.game-lab-clip-duration {
+  color: var(--color-text-secondary, #6b7280);
+  white-space: nowrap;
+}
+
+.game-lab-clip-inplace {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.game-lab-clip-move {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--color-border, #e5e7eb);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+/* Export card: section labels and check results. */
+.game-lab-node-section-label {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #6b7280);
+}
+
+.game-lab-export-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.game-lab-export-check--ok {
+  color: var(--color-success, #16a34a);
+}
+
+.game-lab-export-check--fail {
+  color: var(--color-danger, #dc2626);
+}
+
+/* Enlarged viewer: pick which clip plays. */
+.game-lab-viewer-clip-picker {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1;
+  max-width: 60%;
+  padding: 4px 8px;
+  font-size: 12px;
+  border: none;
+  border-radius: 6px;
+  background: var(--color-overlay, rgba(0, 0, 0, 0.55));
+  color: #fff;
+}

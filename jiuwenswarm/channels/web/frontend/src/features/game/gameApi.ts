@@ -119,6 +119,15 @@ export type GameToModelStatusResult = {
   asset?: GameAsset;
 };
 
+/** Budget fields of the export card (game_export.parse_spec). */
+export type GameExportSpec = { max_triangles: number; max_mb: number; skeleton: string; required_clips: string };
+
+export type GameExportReport = {
+  checks: import('./lab/labTypes').GameExportCheck[];
+  passed: boolean;
+  stats: { triangles: number; joints: number; file_mb: number; clips: { name: string; duration: number }[]; height: number | null };
+};
+
 /** Engine the refining cards use (game.blender.status). */
 export type GameRefineStatus = {
   blender: { available: boolean; path: string | null; version: string | null; enabled: boolean; error: string | null };
@@ -219,6 +228,10 @@ const METHOD = {
   assetsBlenderCleanup: 'game.assets.blender_cleanup',
   assetsActionMerge: 'game.assets.action_merge',
   assetsRefineCheckStatus: 'game.assets.refine_check_status',
+  assetsClips: 'game.assets.clips',
+  assetsClipEdit: 'game.assets.clip_edit',
+  assetsExportCheck: 'game.assets.export_check',
+  assetsExport: 'game.assets.export',
   labCanvasSave: 'game.lab_canvas.save',
   labChatSend: 'game.lab_chat.send',
   filesTree: 'game.files.tree',
@@ -410,10 +423,10 @@ export const gameApi = {
     ),
   /** 提交一次拓扑重构（源素材须是已就绪的 3D 模型/部件）；单段流水线，
    *  与 2D 转 3D 同构。 */
-  meshDecimate: async (projectId: string, sourceAssetId: string): Promise<GameMeshOpSubmitResult> =>
+  meshDecimate: async (projectId: string, sourceAssetId: string, faceLimit?: number): Promise<GameMeshOpSubmitResult> =>
     webRequest<GameMeshOpSubmitResult>(
       METHOD.assetsMeshDecimate,
-      { project_id: projectId, source_asset_id: sourceAssetId },
+      { project_id: projectId, source_asset_id: sourceAssetId, ...(faceLimit ? { face_limit: faceLimit } : {}) },
       { timeoutMs: GAME_MESH_OP_SUBMIT_TIMEOUT_MS }
     ),
   checkMeshDecimateStatus: async (
@@ -644,6 +657,37 @@ export const gameApi = {
       { project_id: projectId, source_asset_ids: sourceAssetIds },
       { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
     ),
+  assetClips: async (projectId: string, sourceAssetId: string): Promise<{ name: string; duration: number }[]> => {
+    const result = await webRequest<{ clips: { name: string; duration: number }[] }>(
+      METHOD.assetsClips,
+      { project_id: projectId, source_asset_id: sourceAssetId },
+      { timeoutMs: 60_000 }
+    );
+    return result.clips ?? [];
+  },
+  clipEdit: async (
+    projectId: string,
+    sourceAssetId: string,
+    clips: { index: number; name: string; in_place: boolean }[]
+  ): Promise<GameToModelSubmitResult> =>
+    webRequest<GameToModelSubmitResult>(
+      METHOD.assetsClipEdit,
+      { project_id: projectId, source_asset_id: sourceAssetId, clips },
+      { timeoutMs: GAME_DECOMPOSE_SUBMIT_TIMEOUT_MS }
+    ),
+  exportCheck: async (projectId: string, sourceAssetId: string, spec: GameExportSpec): Promise<GameExportReport> =>
+    webRequest<GameExportReport>(
+      METHOD.assetsExportCheck,
+      { project_id: projectId, source_asset_id: sourceAssetId, ...spec },
+      { timeoutMs: 60_000 }
+    ),
+  exportModel: async (
+    projectId: string,
+    sourceAssetId: string,
+    spec: GameExportSpec,
+    target: { target_dir: string; file_name: string; overwrite: boolean }
+  ): Promise<GameExportReport & { project: GameProject; export: { path: string; bytes: number; at: number } }> =>
+    webRequest(METHOD.assetsExport, { project_id: projectId, source_asset_id: sourceAssetId, ...spec, ...target }, { timeoutMs: 120_000 }),
   checkRefineStatus: async (projectId: string, placeholderAssetId: string, jobId: string): Promise<GameToModelStatusResult> =>
     webRequest<GameToModelStatusResult>(
       METHOD.assetsRefineCheckStatus,

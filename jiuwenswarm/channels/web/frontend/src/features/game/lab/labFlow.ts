@@ -99,9 +99,11 @@ const CARD_BY_SOURCE: Record<string, { nodeType: string; inputHandle: string; ou
   // 模型精修卡片：模型清理、动作合并（多个输入模型，记在 reference_asset_ids）。
   blender_cleanup: { nodeType: 'blender_cleanup', inputHandle: 'model', outputHandle: 'result' },
   action_merge: { nodeType: 'action_merge', inputHandle: 'model', outputHandle: 'result' },
+  // 动作编辑：模型进、模型出；卡片还原后会重新读取连接模型的片段列表。
+  clip_edit: { nodeType: 'clip_edit', inputHandle: 'model', outputHandle: 'result' },
 };
 
-const REFINE_CARD_TYPES: Record<string, true> = { blender_cleanup: true, action_merge: true };
+const REFINE_CARD_TYPES: Record<string, true> = { blender_cleanup: true, action_merge: true, clip_edit: true };
 
 /** A refining card's settings, read back from its output's params. */
 function refineCardData(nodeType: string, asset: FlowAsset | undefined): Record<string, unknown> {
@@ -115,6 +117,7 @@ function refineCardData(nodeType: string, asset: FlowAsset | undefined): Record<
       repair: params.repair !== false,
     };
   }
+  if (nodeType === 'clip_edit') return { clips: [] };
   return {};
 }
 
@@ -457,7 +460,7 @@ export function buildLabFlow(project: { assets: FlowAsset[] }): LabFlow {
                       status: 'success',
                       resultAssetId: card.outputAssetIds[0],
                     }
-                : card.nodeType === 'to_model'
+                : card.nodeType === 'to_model' || card.nodeType === 'mesh_decimate'
                   ? {
                       status: 'success',
                       resultAssetId: card.outputAssetIds[0],
