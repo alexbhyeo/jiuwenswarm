@@ -475,6 +475,7 @@
       "label": "风格",
       "default": "默认",
       "custom": "自定义",
+      "customPlaceholder": "描述想要的声音（口音、年龄、性格），例如：一位三十多岁的新加坡华人男性，地道的新加坡英语（Singlish）口音，自然使用 lah、leh、walao，语气友好、幽默、有点调皮。",
       "warm": "温暖亲切",
       "enthusiastic": "热情洋溢",
       "calm": "平稳沉着",

@@ -475,6 +475,7 @@
       "label": "Style",
       "default": "Default",
       "custom": "Custom",
+      "customPlaceholder": "Describe the voice (accent, age, personality), e.g. A native Singaporean man in his early 30s with an authentic Singlish accent who uses lah, leh and walao naturally; friendly, humorous and a bit cheeky.",
       "warm": "Warm & friendly",
       "enthusiastic": "Enthusiastic",
       "calm": "Calm & measured",

@@ -3254,6 +3254,21 @@
   padding: 0 10px;
 }
 
+.lab-node-params-popover-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--d-border-default);
+  border-radius: 6px;
+  background: var(--d-bg-card);
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  resize: vertical;
+}
+
 .lab-node-params-popover-hint {
   margin-top: 4px;
   font-size: 9.5px;

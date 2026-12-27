@@ -56,6 +56,7 @@ generated: true
 | [jiuwenswarm/channels/web/frontend](#module-jiuwenswarm-channels-web-frontend) |
 | [jiuwenswarm/channels/web/frontend/src/applicationPlugins](#module-jiuwenswarm-channels-web-frontend-src-applicationPlugins) |
 | [jiuwenswarm/channels/web/frontend/src/features/designer](#module-jiuwenswarm-channels-web-frontend-src-features-designer) |
+| [jiuwenswarm/channels/web/frontend/src/features/director](#module-jiuwenswarm-channels-web-frontend-src-features-director) |
 | [jiuwenswarm/channels/web/frontend/src/features/game](#module-jiuwenswarm-channels-web-frontend-src-features-game) |
 | [jiuwenswarm/channels/web/frontend/src/features/settings](#module-jiuwenswarm-channels-web-frontend-src-features-settings) |
 | [jiuwenswarm/channels/web/frontend/src/features/trajectory](#module-jiuwenswarm-channels-web-frontend-src-features-trajectory) |
@@ -518,6 +519,14 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261209_1537_design-dead-code-cleanup](F_20261209_1537_design-dead-code-cleanup.md) | F | Design 废弃编排、旧入口与状态通信清理 | 一个不留意 | 无独立 D：用户明确授权分析、迭代清理 Design 死代码并推送分支；沿用现有运行契约，无独立设计。 |
+
+<a id="module-jiuwenswarm-channels-web-frontend-src-features-director"></a>
+
+## jiuwenswarm/channels/web/frontend/src/features/director
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261227_1502_director-tts-custom-style](F_20261227_1502_director-tts-custom-style.md) | F | 导演模式实验室——文生音频卡片支持自定义风格 | alexbhyeo | 无独立 D：局部 UI 增强，复用已有的 style 请求字段，无独立设计文档。 |
 
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-game"></a>
 

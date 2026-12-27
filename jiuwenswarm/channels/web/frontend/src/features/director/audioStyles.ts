@@ -37,6 +37,14 @@ export const AUDIO_STYLE_OPTIONS: AudioStyleOption[] = [
 /** 默认（不指定风格）——与后端"没有 style 就不发 instructions"的默认一致。 */
 export const DEFAULT_AUDIO_STYLE = '';
 
+/** Longest custom style the TTS card accepts (a voice brief of a few sentences). */
+export const AUDIO_STYLE_CUSTOM_MAX = 1200;
+
+/** True when the style is free text rather than one of the presets. */
+export function isCustomAudioStyle(style: string): boolean {
+  return !AUDIO_STYLE_OPTIONS.some((o) => o.instruction === style);
+}
+
 /**
  * 按当前值取 i18n 文案 key；空值取"默认"那一档。
  *
