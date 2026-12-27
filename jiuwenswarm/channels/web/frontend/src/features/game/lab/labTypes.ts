@@ -294,5 +294,8 @@ export type GameExportNodeData = {
   error?: string;
 };
 
-export const EXPORT_TRIANGLE_LIMITS = [0, 5_000, 10_000, 15_000, 20_000, 30_000, 50_000];
-export const EXPORT_SIZE_LIMITS = [0, 2, 3, 5, 10, 20];
+// Presets reach high-detail characters (Tripo 2D-to-3D gives ~50k triangles, ~13 MB with clips and props).
+export const EXPORT_TRIANGLE_LIMITS = [0, 5_000, 10_000, 15_000, 20_000, 30_000, 50_000, 60_000, 80_000, 100_000];
+export const EXPORT_SIZE_LIMITS = [0, 2, 3, 5, 10, 15, 20, 30, 50];
+export const EXPORT_DEFAULT_TRIANGLES = 60_000;
+export const EXPORT_DEFAULT_MB = 15;

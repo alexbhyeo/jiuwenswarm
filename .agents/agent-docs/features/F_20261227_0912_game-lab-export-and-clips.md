@@ -55,6 +55,9 @@ files:
 ### 导出到游戏（`game_export`，模型菜单）
 
 - 检查项：三角面上限、文件大小上限、骨架（不检查 / 已绑定 / Mixamo）、必需动作名（逗号分隔，不区分大小写）。
+  上限预设：三角面 不限 / 5k / 10k / 15k / 20k / 30k / 50k / 60k / 80k / 100k，文件 不限 / 2 / 3 / 5 / 10 / 15 / 20 / 30 / 50 MB；
+  新卡片默认 60k 三角面、15 MB（2026-12-27 修订：原默认 15k / 5 MB、最高 50k / 20 MB，Tripo 2D 转 3D 的
+  高精度角色带动作和道具约 52k 三角面、13 MB，默认值下无法通过）。
   Mixamo 规则要求核心骨骼（`MIXAMO_CORE`：Hips、Spine、Head、双臂、双腿）齐全，允许 Meshy 附带的
   `headfront` 等辅助骨骼（游戏自带的 Xiaoyou 也有这根骨骼）。
 - RPC：`game.assets.export_check`（只检查）、`game.assets.export`（检查后复制）。复制规则：
