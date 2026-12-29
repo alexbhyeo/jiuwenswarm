@@ -764,6 +764,7 @@ generated: true
 | [F_20261103_1149_builtin-skill-catalog](builtin-skill-catalog.md) | F | 内置能力总目录实施记录 | kdgmpw | [D-20261103-1123-builtin-skill-catalog](../designs/active/D_20261103_1123_builtin-skill-catalog/design.md) |
 | [F_20261124_1556_app-market-ai-roles](F_20261124_1556_app-market-ai-roles.md) | F | 应用市场 AI 角色清单与接入指引 | kdgmpw | 无独立 D：依据对话中确认的 Skill 优化、角色清单及已安装应用详情范围实施，沿用现有发布和应用会话契约。 |
 | [F_20261228_0012_game-lab-staff-walk](F_20261228_0012_game-lab-staff-walk.md) | F | 游戏工坊实验室——持杖行走卡片与 staff-walk-rigging 技能 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
+| [F_20261228_2350_character-motion-skill](F_20261228_2350_character-motion-skill.md) | F | 内置技能 character-motion——为任意双足 3D 角色编写动作与双人动作 | alexbhyeo | [D-20261116-1047-game-workshop-lab](../designs/proposals/D-20261116-1047-game-workshop-lab/design.md) |
 
 <a id="module-jiuwenswarm-resources-agent-workspace-skills-workswarm-builtin"></a>
 

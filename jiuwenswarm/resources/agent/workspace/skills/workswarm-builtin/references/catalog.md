@@ -79,6 +79,7 @@
 | 能力 | 适用任务与检索词 |
 | --- | --- |
 | [staff-walk-rigging](capabilities/staff-walk-rigging/SKILL.md) | 3D 角色拄杖、持矛行走；实验室「持杖行走」卡片处理不了的疑难角色：找不到手杖、披风撕扯、尾巴变形 |
+| [character-motion](capabilities/character-motion/SKILL.md) | 为任意双足 3D 角色编写动作：舞蹈、武术、行礼、手势、行走；两个角色一起表演；长裙、披风、长发摆动，脚底不打滑 |
 
 ## 科研与论文
 

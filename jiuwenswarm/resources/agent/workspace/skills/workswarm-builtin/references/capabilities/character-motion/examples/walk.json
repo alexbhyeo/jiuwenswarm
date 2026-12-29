@@ -1,0 +1,27 @@
+{
+ "name": "Walk",
+ "about": "Two steps on the spot for a game that moves the character itself at the reported speed.",
+ "tempo": 110,
+ "length": 2,
+ "loop": true,
+ "in_place": true,
+ "weight_shift": 0.4,
+ "poses": {
+  "left_ahead": {"left": {"at": [1.25, -0.25, 0.95], "fingers": [0.1, 0, -1], "palm": [-1, 0, 0], "elbow": [0.5, -0.8, -0.2]}, "right": {"at": [1.25, 0.45, 0.95], "fingers": [0.1, 0.35, -1], "palm": [-1, 0, 0], "elbow": [0.5, -0.8, -0.2]}, "turn": 5, "dip": 0.05, "lean": 2},
+  "right_ahead": {"left": {"at": [1.25, 0.45, 0.95], "fingers": [0.1, 0.35, -1], "palm": [-1, 0, 0], "elbow": [0.5, -0.8, -0.2]}, "right": {"at": [1.25, -0.25, 0.95], "fingers": [0.1, 0, -1], "palm": [-1, 0, 0], "elbow": [0.5, -0.8, -0.2]}, "turn": -5, "dip": 0.05, "lean": 2}
+ },
+ "keys": [
+  {"at": 0, "pose": "left_ahead"},
+  {"at": 0.5, "pose": "left_ahead", "turn": 0, "dip": 0.02, "left": {"at": [1.25, 0.1, 0.92]}, "right": {"at": [1.25, 0.1, 0.92]}},
+  {"at": 1, "pose": "right_ahead"},
+  {"at": 1.5, "pose": "right_ahead", "turn": 0, "dip": 0.02, "left": {"at": [1.25, 0.1, 0.92]}, "right": {"at": [1.25, 0.1, 0.92]}},
+  {"at": 2, "pose": "left_ahead"}
+ ],
+ "steps": [
+  {"at": 0, "foot": "L", "forward": 0.18},
+  {"at": 0, "foot": "R", "forward": -0.18},
+  {"at": 1, "foot": "R", "forward": 0.54, "take": 0.8},
+  {"at": 2, "foot": "L", "forward": 0.8999999999999999, "take": 0.8},
+  {"at": 2, "foot": "R", "forward": 0.54}
+ ]
+}
