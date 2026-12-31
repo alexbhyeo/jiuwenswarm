@@ -227,6 +227,41 @@ def test_reasoning_resource_round_trip_and_reset(catalog_state, level):
     assert detail["model_config_obj"]["reasoning_level"] == level
 
 
+def test_custom_reasoning_persists_atomically_and_preserves_sibling_extensions(catalog_state):
+    import io
+
+    import yaml
+    from ruamel.yaml import YAML
+
+    entry = catalog_state["models"]["defaults"][0]
+    entry["model_client_config"]["extensions"] = {"kv_cache": {"mode": "none"}}
+    profile = {"template": "qwen", "level": "off", "value": "false"}
+
+    def save(value):
+        return config_module.upsert_model_resource({
+            "model_id": "mdl_a",
+            "model_client_config": {"extensions": {"reasoning_profile": value}},
+        })
+
+    saved = save(profile)
+    buffer = io.StringIO()
+    YAML().dump(saved, buffer)
+    extensions = yaml.safe_load(buffer.getvalue())["model_client_config"]["extensions"]
+    assert extensions == {"kv_cache": {"mode": "none"}, "reasoning_profile": profile}
+    config_module.upsert_model_resource({"model_id": "mdl_a", "alias": "renamed"})
+    detail = ModelCatalog(catalog_state).get_public_model_detail("mdl_a")
+    assert detail["model_client_config"]["extensions"] == extensions
+    with pytest.raises(ModelSelectionError):
+        save({"level": "low"})
+    cleared = save(None)
+    assert cleared["model_client_config"]["extensions"] == {"kv_cache": {"mode": "none"}}
+    save(profile)
+    changed = config_module.upsert_model_resource({
+        "model_id": "mdl_a", "model_client_config": {"api_base": "https://elsewhere.test"},
+    })
+    assert "reasoning_profile" not in changed["model_client_config"]["extensions"]
+
+
 def test_output_tokens_resource_round_trip_and_unlimited_clear(catalog_state):
     catalog_state["models"]["defaults"][0]["model_config_obj"] = {"max_tokens": 32 * 1024}
 
@@ -695,9 +730,41 @@ def test_model_selection_read_rides_out_metadata_replacement(tmp_path, monkeypat
 
     assert store.get_session_model_selection("design_race") == ModelSelection.model_validate(selection)
 
+    replacement = metadata_path.with_suffix(".tmp")
+    replacement.write_text(json.dumps({"model_selection": {"type": "model", "id": "new"}}), encoding="utf-8")
+    replacement.replace(metadata_path)
     denials["left"] = store._SHARING_RETRY_ATTEMPTS
     with pytest.raises(ModelSelectionError, match="cannot read the session's model selection"):
         store.get_session_model_selection("design_race")
+
+
+def test_model_selection_reuses_only_unchanged_metadata(tmp_path, monkeypatch):
+    import json
+
+    store = import_module("jiuwenswarm.common.model_selection_store")
+    monkeypatch.setattr(store, "get_agent_sessions_dir", lambda: tmp_path)
+    metadata_path = tmp_path / "selection_cache" / "metadata.json"
+    metadata_path.parent.mkdir()
+
+    def publish(model_id):
+        replacement = metadata_path.with_suffix(".tmp")
+        replacement.write_text(json.dumps({"model_selection": {"type": "model", "id": model_id}}), encoding="utf-8")
+        replacement.replace(metadata_path)
+
+    read_text = store._read_text_ride_out_sharing
+    reads = []
+
+    def count_read(path):
+        reads.append(path)
+        return read_text(path)
+
+    monkeypatch.setattr(store, "_read_text_ride_out_sharing", count_read)
+    publish("first")
+    store.get_session_model_selection("selection_cache").id = "caller-mutation"
+    assert store.get_session_model_selection("selection_cache").id == "first"
+    publish("other")
+    assert store.get_session_model_selection("selection_cache").id == "other"
+    assert reads == [metadata_path, metadata_path]
 
 
 def test_gateway_resolver_rejects_all_disabled_routes(catalog_state):

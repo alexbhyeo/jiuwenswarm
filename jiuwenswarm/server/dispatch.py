@@ -28,7 +28,6 @@ from jiuwenswarm.server.handlers.bootstrap import (
     handle_session_fork,
 )
 from jiuwenswarm.server.handlers.video_conversation import handle_video_conversation_append
-from jiuwenswarm.server.handlers.hub_catalog import handle_hub_equipment_catalog
 from jiuwenswarm.server.handlers.expert_team_batch import handle_expert_teams_add
 from jiuwenswarm.server.handlers.chat import handle_chat_cancel
 from jiuwenswarm.server.handlers.cron_gateway import handle_cron_gateway_callback
@@ -43,6 +42,7 @@ from jiuwenswarm.server.handlers.commands import (
     handle_command_chrome,
     handle_command_compact,
     handle_command_compact_partial,
+    handle_command_compact_status,
     handle_command_context,
     handle_command_diff,
     handle_command_model,
@@ -83,6 +83,7 @@ from jiuwenswarm.server.handlers.sandbox import handle_command_sandbox
 from jiuwenswarm.server.handlers.schedule import handle_schedule_request
 from jiuwenswarm.server.handlers.skills import handle_skills_request
 from jiuwenswarm.server.handlers.session import (
+    handle_cron_sessions_delete,
     handle_history_append_record,
     handle_history_get,
     handle_project_sessions_lifecycle,
@@ -103,8 +104,11 @@ from jiuwenswarm.server.handlers.session import (
     handle_session_unarchive,
 )
 from jiuwenswarm.server.handlers.assets import (
+    handle_agent_groups_export_local,
+    handle_agent_templates_export_local,
     handle_assets_export,
     handle_assets_import,
+    handle_assets_stage_url,
 )
 from jiuwenswarm.server.handlers.session_assets import handle_session_assets_request
 from jiuwenswarm.server.handlers.team import (
@@ -165,7 +169,6 @@ HANDLERS: dict[ReqMethod, Handler] = {
     ReqMethod.BROWSER_RUNTIME_RESTART: handle_browser_runtime_restart,
     ReqMethod.CONFIG_CACHE_CLEAR: handle_config_cache_clear,
     ReqMethod.VIDEO_CONVERSATION_APPEND: handle_video_conversation_append,
-    ReqMethod.HUB_EXPERT_PACKAGES_CATALOG: handle_hub_equipment_catalog,
     ReqMethod.AGENT_RELOAD_CONFIG: handle_agent_reload_config,
     ReqMethod.AGENT_PREWARM_SYNC: handle_agent_prewarm_sync,
     ReqMethod.AUTH_CREDENTIALS_UPDATE: handle_auth_credentials_update,
@@ -174,6 +177,7 @@ HANDLERS: dict[ReqMethod, Handler] = {
     ReqMethod.COMMAND_CHROME: handle_command_chrome,
     ReqMethod.COMMAND_COMPACT: handle_command_compact,
     ReqMethod.COMMAND_COMPACT_PARTIAL: handle_command_compact_partial,
+    ReqMethod.COMMAND_COMPACT_STATUS: handle_command_compact_status,
     ReqMethod.COMMAND_CONTEXT: handle_command_context,
     ReqMethod.COMMAND_RECAP: handle_command_recap,
     ReqMethod.COMMAND_BTW: handle_command_btw,
@@ -234,6 +238,10 @@ HANDLERS: dict[ReqMethod, Handler] = {
     # agent_templates.import_local（同为 WS-only）暴露面一致。
     ReqMethod.ASSETS_EXPORT: handle_assets_export,
     ReqMethod.ASSETS_IMPORT: handle_assets_import,
+    ReqMethod.ASSETS_STAGE_URL: handle_assets_stage_url,
+    # v0.2.11 发布说明公示的专家/专家团导出方法名，与 assets.export 共用编排层。
+    ReqMethod.AGENT_TEMPLATES_EXPORT_LOCAL: handle_agent_templates_export_local,
+    ReqMethod.AGENT_GROUPS_EXPORT_LOCAL: handle_agent_groups_export_local,
     # 企业版 HTTP：与 WS ``_handle_lifecycle_request`` 同契约，否则
     # Gateway mapped 路由南向落到 agentserver 时 HANDLERS 缺项 → HTTP_METHOD_NOT_HANDLED。
     ReqMethod.SESSION_ARCHIVE: handle_session_archive,
@@ -241,6 +249,7 @@ HANDLERS: dict[ReqMethod, Handler] = {
     ReqMethod.SESSION_ARCHIVED_LIST: handle_session_archived_list,
     ReqMethod.PROJECT_SESSIONS_ARCHIVE: handle_project_sessions_lifecycle,
     ReqMethod.PROJECT_SESSIONS_DELETE_ARCHIVED: handle_project_sessions_lifecycle,
+    ReqMethod.CRON_SESSIONS_DELETE: handle_cron_sessions_delete,
     ReqMethod.SESSION_REBIND_PROJECT: handle_session_rebind_project,
     ReqMethod.SESSION_SWITCH: handle_session_switch,
     ReqMethod.SESSION_PLAN_STATUS: handle_session_plan_status,
@@ -309,6 +318,7 @@ HANDLERS: dict[ReqMethod, Handler] = {
     # download 与 tree/preview 等同走 WorkspaceFileAdapter；漏登会导致
     # Gateway→Pod HTTP 回 HTTP_METHOD_NOT_HANDLED（对齐 !7494）。
     ReqMethod.WORKSPACE_DOWNLOAD: handle_gateway_adapter,
+    ReqMethod.WORKSPACE_QUOTA_POLICY_REFRESH: handle_gateway_adapter,
     # 语言配置在 AgentServer 的 ConfigAdapter。企业版 runtime 客户端会转发到这里。
     ReqMethod.MEMORY_PORTAL_OPEN: handle_gateway_adapter,
     ReqMethod.LOCALE_GET_CONF: handle_gateway_adapter,

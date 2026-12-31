@@ -48,17 +48,22 @@ test('catalog contains the supported components', () => {
       'Iframe',
       'Image',
       'Input',
+      'Input.Password',
       'MediaSurface',
+      'MenuItem',
       'Modal',
+      'ModeItem',
       'Panel',
       'Popover',
       'Select',
+      'SelectItem',
       'Slider',
       'Switch',
       'Tabs',
       'Tag',
       'Text',
       'TextArea',
+      'Title',
       'TreeSelect',
     ].sort(),
   );
@@ -83,15 +88,21 @@ test('catalog contains the supported components', () => {
   });
   assert.deepEqual(componentCatalog.getSlot('conversation.panel.right').rootComponents, ['Panel', 'Iframe']);
   assert.equal(componentCatalog.getSlot('conversation.panel.right').strictRoot, true);
-  for (const slotId of ['conversation.panel.right', 'application.menu.main', 'task.function.main']) {
+  for (const slotId of ['conversation.panel.right', 'application.menu.main', 'task.function.main', 'task.mode.main']) {
     assert.equal(componentCatalog.getSlot(slotId).rerender, 'keep-mounted', slotId);
   }
   assert.equal(componentCatalog.getSlot('conversation.input.above').rerender, undefined);
   assert.deepEqual(componentCatalog.getSlot('conversation.input.below'), {
     id: 'conversation.input.below',
     display: 'list',
-    scopes: ['session'],
+    scopes: ['session', 'draft'],
     maxVisible: 2,
+  });
+  assert.deepEqual(componentCatalog.getSlot('conversation.input.footer.actions'), {
+    id: 'conversation.input.footer.actions',
+    display: 'list',
+    scopes: ['draft'],
+    maxVisible: 3,
   });
   assert.equal(componentCatalog.getSlot('conversation.header.title.after').maxVisible, 2);
   assert.equal(componentCatalog.getSlot('conversation.header.actions').maxVisible, 3);
@@ -108,9 +119,38 @@ test('catalog contains the supported components', () => {
     id: 'application.menu',
     display: 'list',
     scopes: ['application'],
+    rootComponents: ['MenuItem'],
+    strictRoot: true,
   });
   assert.deepEqual(componentCatalog.getSlot('application.menu.main'), {
     id: 'application.menu.main',
+    display: 'single',
+    scopes: ['application'],
+    rootComponents: ['Iframe'],
+    rerender: 'keep-mounted',
+  });
+  assert.deepEqual(componentCatalog.getSlot('conversation.input.model.before'), {
+    id: 'conversation.input.model.before',
+    display: 'list',
+    scopes: ['session', 'draft'],
+    maxVisible: 3,
+  });
+  assert.deepEqual(componentCatalog.getSlot('conversation.input.mode.menu'), {
+    id: 'conversation.input.mode.menu',
+    display: 'list',
+    scopes: ['application'],
+    rootComponents: ['SelectItem'],
+    strictRoot: true,
+  });
+  assert.deepEqual(componentCatalog.getSlot('task.mode.menu'), {
+    id: 'task.mode.menu',
+    display: 'list',
+    scopes: ['application'],
+    rootComponents: ['ModeItem'],
+    strictRoot: true,
+  });
+  assert.deepEqual(componentCatalog.getSlot('task.mode.main'), {
+    id: 'task.mode.main',
     display: 'single',
     scopes: ['application'],
     rootComponents: ['Iframe'],
@@ -137,6 +177,8 @@ test('Icon and icon-bearing components accept every whitelist icon and alias, an
     Dropdown: { items: [{ key: 'action', label: 'Action' }], ariaLabel: 'Actions' },
     Panel: { title: 'Panel' },
     Iframe: { title: 'Preview', src: '/preview' },
+    ModeItem: { title: 'Data Analysis' },
+    SelectItem: { label: 'Analysis', value: 0 },
   };
   for (const [component, props] of Object.entries(iconComponentProps)) {
     assert.deepEqual(componentCatalog.getComponent(component).props.icon.values, names);
@@ -209,7 +251,29 @@ test('TreeSelect accepts eight levels and rejects excessive depth and total opti
   assert.equal(typeof checkProps('TreeSelect', { treeData: large }).error, 'string');
 });
 
+test('SelectItem is a headless choice with a plugin value and only a selection change event', () => {
+  const rule = componentCatalog.getComponent('SelectItem');
+  assert.equal(rule.allowChildren, false);
+  assert.deepEqual(Object.keys(rule.events), ['ui.change']);
+  const option = { label: { zh: '分析', en: 'Analyze' }, value: 0, order: 20, disabled: false };
+  assert.deepEqual(checkProps('SelectItem', option).value, option);
+  for (const input of [
+    { label: 'only' },
+    { value: 1 },
+    { ...option, label: ' ' },
+    { ...option, value: {} },
+    { ...option, order: 'high' },
+    { ...option, openPage: true },
+    { ...option, requestParams: [] },
+  ]) {
+    assert.ok(checkProps('SelectItem', input).error);
+  }
+  assert.ok(rule.validateEvent('ui.change', { value: '0', option }, option));
+  assert.deepEqual(Object.keys(componentCatalog.getComponent('ModeItem').events), ['ui.click']);
+});
+
 const eventCases = [
+  ['SelectItem', 'ui.change', { value: 0, option: { value: 0, label: 'A' } }, { checked: true }],
   ['Button', 'ui.click', {}, { value: {} }],
   ['Input', 'ui.change', { value: '北京', isComposing: false }, { value: '北京' }],
   ['Input', 'ui.press_enter', { value: '' }, { value: null }],
@@ -251,7 +315,7 @@ test('component event sets retain the source restrictions', () => {
 
 test('size aliases normalize consistently and compact components reject large sizes', () => {
   const cases = [
-    ['Text', {}], ['Button', {}], ['Input', {}], ['Select', { options: [] }],
+    ['Text', {}], ['Button', {}], ['Input', {}], ['Input.Password', {}], ['Select', { options: [] }],
     ['TreeSelect', { treeData: [] }], ['Tabs', { items: [] }], ['Divider', {}], ['Avatar', { src: '/logo.svg' }],
     ['Icon', { name: 'search' }],
   ];

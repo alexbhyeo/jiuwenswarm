@@ -10,7 +10,7 @@ files: [jiuwenswarm/channels/web/memory_portal_proxy.py, jiuwenswarm/common/memo
 
 # 记忆 Portal 页面开关契约
 
-最近一次修订日期：2026-12-17
+最近一次修订日期：2026-12-18
 
 ## 边界与请求
 
@@ -64,6 +64,7 @@ Swarm 登录凭据和调用方自报的 Memory 身份头不转发；先校验外
 Portal CSP 仅为图片补充 `blob:`，支持鉴权获取后通过临时 blob 显示视频封面、雪碧图及片段图；
 脚本、连接、来源及会话隔离规则保持不变。
 
+全局记忆插件关闭时，托管 Portal 停止签发链接并撤销现有登记。插件已开启但服务尚未启动时，首次打开托管 Portal 按需启动服务。
 监听器启动后在 `<数据根>/run/memory-portal.json` 原子登记端口、进程及其启动标识和登记代次。
 该文件仅用于同机 AgentServer/Web 进程发现，不存密钥，不进入共享用户数据目录。
 每次请求重新读取，失效进程或畸形记录拒绝使用；停止时仅撤销属于本监听器代次的登记。
@@ -92,14 +93,9 @@ HTTPS 入口由可信的同机前置代理传递协议；远程明文 HTTP 不�
 
 ## 身份与实例
 
-个人版 Local 连接的记忆入口由 AgentServer 直接签发本机 Operator 会话，不使用运行 Agent 的普通
-Provider 链接。会话绑定配置中的 `install_id` 与 `agent_id`，不接受前端自报目标；目标安装缺失时
-返回 `unavailable/portal_unavailable`。本机扫描、Agent 接入和记忆管理权限由 Memory 对该 Operator
-会话执行，聊天 Agent 不获得该会话凭据。AgentServer 登记该 Operator 服务的回环端口，浏览器仍通过
-Swarm Web 的同源代理访问；返回前移除 Memory 的 `tab=agents` 初始页签参数，使通用记忆入口默认进入
-概览。企业版、显式 HTTP 和 SDK 连接继续使用原 Provider 选择规则。
+个人版默认使用 Local，通过已连接的安装签发 Local Operator 会话。缺少 Local 依赖时报告不可用。启用外接 HTTP 时，由外部服务签发同源链接。
 
-个人版默认托管路径共用内置 Memory HTTP 服务；以下 Provider 选择规则适用于显式独立连接及企业版。
+个人版选择托管 HTTP 时共用内置 Memory HTTP 服务；以下 Provider 选择规则适用于显式独立连接及企业版。
 
 身份沿用 get_jiuwen_memory_scope，运行 Agent 名称不覆盖配置 agent_id，session_id 原样透传。
 普通 Provider 仅在构建时启用 Portal、初始化成功且绑定身份匹配时登记。
@@ -156,7 +152,7 @@ Portal 的模型配置属于 Memory，Swarm 不另存一套。只读状态、应
 
 Swarm：tests/unit_tests/agentserver/memory/test_memory_portal.py、tests/integration/test_memory_portal.py、
 前端 tests/memoryPortal.test.mjs；同源代理与端点生命周期见 tests/unit_tests/channels/web/test_memory_portal_proxy.py。Gateway 复用协议登记与 Web handler 测试夹具。
-设计取舍与边界见 [特性设计](../../../../features/F_20261125_1245_memory-portal-team-migration.md)。
+设计取舍与边界见 [特性设计](../../../../feature-impl/F_20261125_1245_memory-portal-team-migration.md)。
 
 
 ## 内置服务的默认模型继承
@@ -172,7 +168,7 @@ Swarm：tests/unit_tests/agentserver/memory/test_memory_portal.py、tests/integr
 重启或先创建会话；会话内选择模型不改变记忆默认值。调用在工作线程执行，保留服务
 生命周期保护，失败只记录异常类型，不阻塞聊天模型配置更新。
 
-Local 连接在 provider 首次成功初始化后，以及全局模型配置重载时，异步通过当前安装凭证
+当前 HTTP 回退版本不执行 Local 模型同步。以下为保留但停用的实现约束：Local 连接在 provider 首次成功初始化后，以及全局模型配置重载时，异步通过当前安装凭证
 调用 Local 服务的 `update_model_defaults`，更新 agent-memory 的默认模型配置。
 Local `sync_turn` 不解析会话模型，不自动附加 `request_model`；会话与回合标识仍随写入传递。
 重复初始化已就绪的 provider 不再次安排模型同步；记忆插件关闭时不因模型同步启动 Local 服务。

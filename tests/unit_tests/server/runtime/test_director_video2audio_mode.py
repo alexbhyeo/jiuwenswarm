@@ -42,8 +42,8 @@ _SAVED = "Audio generated successfully!\nSaved to: {path}"
 
 
 class _StubTool:
-    """Stands in for a LocalFunction tool (``generate_audio`` /
-    ``video_understanding``): the manager calls ``._func(...)`` directly."""
+    """Stands in for ``generate_audio`` (called through ``._func(...)``) and for
+    the manager's ``_understand_video`` helper."""
 
     def __init__(self, result: str = "") -> None:
         self.result = result
@@ -88,7 +88,7 @@ def _stub_tools(
     """Returns ``(understanding, tts)`` stubs."""
     understanding = _StubTool(script)
     tts = _StubTool(tts_result)
-    monkeypatch.setattr(dm, "video_understanding", understanding)
+    monkeypatch.setattr(dm, "_understand_video", understanding._func)
     monkeypatch.setattr(dm, "generate_audio", tts)
     return understanding, tts
 
@@ -160,9 +160,9 @@ async def test_video2audio_writes_narration_then_speaks_it(
 
     # Step 1: the video is read with the narration prompt, not the composer text.
     assert len(understanding.calls) == 1
-    understanding_inputs = understanding.calls[0]["args"][0]
-    assert understanding_inputs["video_path"].endswith(f"{asset_id}.mp4")
-    assert understanding_inputs["query"] == dm._NARRATION_PROMPT
+    query, video_path = understanding.calls[0]["args"]
+    assert video_path.endswith(f"{asset_id}.mp4")
+    assert query == dm._NARRATION_PROMPT
 
     # Step 2: TTS speaks the *script*, not the raw prompt.
     assert len(tts.calls) == 1
@@ -234,7 +234,7 @@ async def test_video2audio_forwards_extra_requirements_from_the_text_node(
 
     await _generate(manager, project_id, prompt="活泼一点，适合短视频")
 
-    query = understanding.calls[0]["args"][0]["query"]
+    query = understanding.calls[0]["args"][0]
     assert query.startswith(dm._NARRATION_PROMPT)
     assert "活泼一点，适合短视频" in query
 
@@ -516,3 +516,55 @@ async def test_video2audio_without_style_leaves_params_without_it(
 
     assert tts.calls[0]["kwargs"]["style"] == ""
     assert "style" not in _asset_of(result)["params"]
+
+
+# ---------------------------------------------------------------------------
+# Real configuration path (no stubbed gate / helper)
+# ---------------------------------------------------------------------------
+
+
+def _video_config(**overrides: Any) -> dict[str, Any]:
+    connection = {
+        "api_key": "test-key",
+        "api_base": "https://video.example/v1",
+        "model_name": "video-model",
+        "client_provider": "OpenAI",
+    }
+    return {"models": {"video": {"enabled": True, "model_client_config": connection, **overrides}}}
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (_video_config(), True),
+        (_video_config(enabled=False), False),
+        (_video_config(model_client_config={}), False),
+        ({}, False),
+    ],
+)
+def test_video_understanding_gate_reads_resolved_config(
+    monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], expected: bool
+) -> None:
+    monkeypatch.setattr(dm, "get_config", lambda: config)
+    assert dm._video_understanding_configured() is expected
+
+
+@pytest.mark.asyncio
+async def test_understand_video_passes_configured_model_to_the_tool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from jiuwenswarm.agents.harness.common.tools import video_tools
+
+    seen: list[tuple[Any, Any]] = []
+
+    def _fake_sync(req: Any, runtime_config: Any) -> str:
+        seen.append((req, runtime_config))
+        return "narration"
+
+    monkeypatch.setattr(dm, "get_config", _video_config)
+    monkeypatch.setattr(video_tools, "_glm_video_understanding_sync", _fake_sync)
+
+    assert await dm._understand_video("describe", "/tmp/clip.mp4") == "narration"
+    req, runtime_config = seen[0]
+    assert (req.query, req.video_path, req.model) == ("describe", "/tmp/clip.mp4", "video-model")
+    assert runtime_config.api_base == "https://video.example/v1"

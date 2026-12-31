@@ -64,13 +64,21 @@ from jiuwenswarm.common.context_window import (
     DEFAULT_CONTEXT_WINDOW_TOKENS,
     parse_positive_int,
 )
+from jiuwenswarm.common.custom_reasoning import (
+    PROFILE_KEY,
+    check_no_overrides,
+    get_profile,
+    prepare_profile_update,
+)
 from jiuwenswarm.common.model_config_validation import (
     MODEL_TIMEOUT_FIELDS,
     invalid_model_execution_fields,
     probe_model_connection,
+    validate_profile_budget,
     vendor_provider_error,
 )
 from jiuwenswarm.common.model_error_messages import user_facing_model_error
+from jiuwenswarm.common.model_errors import ModelSelectionError
 from jiuwenswarm.common.reasoning_config import (
     effective_endpoint_profile,
     resolve_endpoint_profile_override,
@@ -80,6 +88,7 @@ from jiuwenswarm.common.config_panel.models_handlers import (
     _redact_probe_error,
     build_probe_model_client_config,
     resolve_persisted_mcc_for_validate,
+    resolve_validate_api_key,
 )
 from jiuwenswarm.common.reasoning_injector import build_reasoning_model_request_kwargs
 from jiuwenswarm.common.paths import get_user_workspace_dir
@@ -978,17 +987,17 @@ async def config_validate_model_handler(
     # what runtime chat would do with the same broken reference.
     # to_thread: the resolve may run a subprocess for up to 30s — that must
     # never sit on the event loop with every WebSocket connection waiting.
-    from jiuwenswarm.common.credentials.resolver import is_reference as _is_ref
-    from jiuwenswarm.common.credentials.resolver import resolve_credential_ref as _resolve_ref
+    from jiuwenswarm.common.security.security_gateway import is_secret_reference as _is_sg_ref
 
-    original_api_key = api_key
-    if _is_ref(api_key):
-        api_key = await asyncio.to_thread(
-            _resolve_ref, api_key,
-            field_path="models.*.model_client_config.api_key", probe=True,
-        )
     model = str(params.get("model") or "").strip()
     model_provider = normalize_provider_value(str(params.get("model_provider") or ""))
+    original_api_key = api_key
+    api_key = await resolve_validate_api_key(
+        api_key,
+        api_base=api_base,
+        model=model,
+        params=params,
+    )
     verify_ssl: bool | None = None
     if "verify_ssl" in params:
         verify_ssl = coerce_config_bool(params.get("verify_ssl"), False)
@@ -1005,11 +1014,18 @@ async def config_validate_model_handler(
     if not all([api_base, api_key, model, model_provider]):
         # A reference that resolved to empty is a *broken reference*, not a
         # missing field — say so, or the user thinks their api_key vanished.
+        from jiuwenswarm.common.credentials.resolver import is_reference as _is_ref
+
         if _is_ref(original_api_key) and not api_key:
             error = (
                 f"the exec: reference in api_key failed to resolve "
                 f"(command: {original_api_key[len('exec:'):].strip() or '<empty>'}); "
                 f"check the secret-manager command"
+            )
+        elif _is_sg_ref(original_api_key) and not api_key:
+            error = (
+                "the sg:// reference in api_key failed to resolve; "
+                "check the security-gateway vault record and its model_id/api_base binding"
             )
         else:
             error = "api_base, api_key, model, and model_provider are required"
@@ -1480,6 +1496,8 @@ async def command_model_handler(
                 if not isinstance(_client_cfg, dict):
                     _client_cfg = {}
                     _entry["model_client_config"] = _client_cfg
+                previous = {"model_client_config": dict(_client_cfg)}
+                profile_patch = configs
                 key_map = {
                     "model": "model_name", "model_name": "model_name",
                     "provider": "client_provider", "model_provider": "client_provider",
@@ -1506,6 +1524,9 @@ async def command_model_handler(
                             DoubleQuotedScalarString(_alias_val) if _alias_val else ""
                         )
                     elif mapped_k == "reasoning_level":
+                        # TUI sends changed fields only. Editing the legacy level also clears a Web template.
+                        if get_profile(configs) is None:
+                            profile_patch = {"extensions": {PROFILE_KEY: None}}
                         _rl = str(v).strip()
                         if _rl:
                             _model_cfg_obj["reasoning_level"] = _rl
@@ -1554,6 +1575,10 @@ async def command_model_handler(
                     _model_cfg_obj["reasoning_level"] = DoubleQuotedScalarString(_normalized_reasoning)
                 else:
                     _model_cfg_obj.pop("reasoning_level", None)
+                prepare_profile_update(_entry, previous, profile_patch)
+                if get_profile(_client_cfg) is not None:
+                    check_no_overrides(_model_cfg_obj)
+                    validate_profile_budget(_client_cfg, _model_cfg_obj)
                 # 与 web 端一致：已知自建网关按 api_base host 推断
                 # endpoint_profile 并落库。
                 if not _client_cfg.get("endpoint_profile"):
@@ -1607,6 +1632,9 @@ async def command_model_handler(
                     }
                 return data
             update_config(_update_mutate)
+        except ModelSelectionError as exc:
+            await channel.send_response(ws, req_id, ok=False, error=str(exc), code=exc.code, payload=exc.to_payload())
+            return
         except ModelOpError as _op_err:
             await channel.send_response(ws, req_id, ok=False, error=str(_op_err))
             return

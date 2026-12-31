@@ -166,3 +166,4 @@
 | `features/webui/presentation` | `webui-presentation` | 应用形态宿主; 悬浮启动器与关闭; 悬浮/桌面容器控制 |
 | `features/toolRevert` | `tool-revert` | 工具撤销抽屉(按轮列出操作);撤销单确认框;撤销结果 |
 | `features/game` | `game-workshop` | 游戏工坊工作区；创作面板（角色/世界/视频生成与浏览、分解产物）；实验室画布（图片/3D 部件节点、素材分解处理卡片） |
+| `components/ApplicationSidebar` | `application-sidebar` | 共享侧边栏(个人版与团队版共用导航栏、溢出“更多”菜单、恢复默认菜单) |

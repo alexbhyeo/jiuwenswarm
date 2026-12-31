@@ -28,6 +28,7 @@ generated: true
 | [channels/web/frontend](#module-channels-web-frontend) |
 | [connectors](#module-connectors) |
 | [docs](#module-docs) |
+| [extension-runtime](#module-extension-runtime) |
 | [gateway](#module-gateway) |
 | [jiuwenmate](#module-jiuwenmate) |
 | [jiuwenswarm](#module-jiuwenswarm) |
@@ -39,13 +40,9 @@ generated: true
 | [jiuwenswarm/agents/swarm](#module-jiuwenswarm-agents-swarm) |
 | [jiuwenswarm/channels/web](#module-jiuwenswarm-channels-web) |
 | [jiuwenswarm/channels/web/frontend](#module-jiuwenswarm-channels-web-frontend) |
-| [jiuwenswarm/channels/web/frontend/src/features](#module-jiuwenswarm-channels-web-frontend-src-features) |
-| [jiuwenswarm/channels/web/frontend/src/features/director](#module-jiuwenswarm-channels-web-frontend-src-features-director) |
-| [jiuwenswarm/channels/web/frontend/src/features/game](#module-jiuwenswarm-channels-web-frontend-src-features-game) |
 | [jiuwenswarm/channels/web/frontend/src/features/settings](#module-jiuwenswarm-channels-web-frontend-src-features-settings) |
 | [jiuwenswarm/common](#module-jiuwenswarm-common) |
 | [jiuwenswarm/common/config_panel](#module-jiuwenswarm-common-config_panel) |
-| [jiuwenswarm/common/schema](#module-jiuwenswarm-common-schema) |
 | [jiuwenswarm/extensions/app_market](#module-jiuwenswarm-extensions-app_market) |
 | [jiuwenswarm/extensions/runtime_management_extension](#module-jiuwenswarm-extensions-runtime_management_extension) |
 | [jiuwenswarm/extensions/video_duplex](#module-jiuwenswarm-extensions-video_duplex) |
@@ -61,13 +58,12 @@ generated: true
 | [jiuwenswarm/server/jiuwenmate](#module-jiuwenswarm-server-jiuwenmate) |
 | [jiuwenswarm/server/runtime](#module-jiuwenswarm-server-runtime) |
 | [jiuwenswarm/server/runtime/agent_adapter](#module-jiuwenswarm-server-runtime-agent_adapter) |
-| [jiuwenswarm/server/runtime/director](#module-jiuwenswarm-server-runtime-director) |
-| [jiuwenswarm/server/runtime/game](#module-jiuwenswarm-server-runtime-game) |
 | [jiuwenswarm/server/runtime/mcp](#module-jiuwenswarm-server-runtime-mcp) |
 | [jiuwenswarm/server/runtime/session](#module-jiuwenswarm-server-runtime-session) |
 | [jiuwenswarm/server/runtime/skill](#module-jiuwenswarm-server-runtime-skill) |
 | [jiuwenswarm/server/supervisor](#module-jiuwenswarm-server-supervisor) |
 | [jiuwenswarm/server/worker](#module-jiuwenswarm-server-worker) |
+| [model-management](#module-model-management) |
 | [multica/server/internal/daemon](#module-multica-server-internal-daemon) |
 | [multica/server/pkg/agent](#module-multica-server-pkg-agent) |
 | [openjiuwen/agent_teams](#module-openjiuwen-agent_teams) |
@@ -81,6 +77,7 @@ generated: true
 | [tool-discovery](#module-tool-discovery) |
 | [web-gateway](#module-web-gateway) |
 | [web-ui](#module-web-ui) |
+| [worker-dispatch](#module-worker-dispatch) |
 
 <a id="module-agent-core-openjiuwen-agent_teams"></a>
 
@@ -162,6 +159,12 @@ generated: true
 |---|---|---|---|---|---|
 | [D-20261123-1040-plugin-runtime-lifecycle](proposals/D_20261123_1040_plugin-runtime-lifecycle/design.md) | 原生插件服务注入与装备生命周期 | draft | henry hu | harness | 2026-11-23 |
 
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1209-session-create](active/D_20261223_1209_session-create/design.md) | 在会话创建前开放插件处理 | in-development | 刘瑜 | core | 2026-12-25 |
+
 ### 开发后 (archive)
 
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
@@ -235,6 +238,23 @@ generated: true
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261104-1141-npc-team-member-sessions](active/D_20261104_1141_npc-team-member-sessions/design.md) | NPC 主从会话与按需搜索工具 | in-development | kdgmpw | harness | 2026-11-04 |
+
+<a id="module-extension-runtime"></a>
+
+## extension-runtime
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1209-session-create](active/D_20261223_1209_session-create/design.md) | 在会话创建前开放插件处理 | in-development | 刘瑜 | core | 2026-12-25 |
+| [D-20261226-1731-server-start](active/D_20261226_1731_server-start/design.md) | Worker 首次就绪时通知插件 | in-development | 刘瑜 | core | 2026-12-28 |
+
+### 开发后 (archive)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261222-1000-session-turn-failed](archive/D_20261222_1000_session-turn-failed/design.md) | 会话执行失败通知事件 session.turn_failed | shipped | Ziliang_Zhou | protocol | 2026-12-26 |
 
 <a id="module-gateway"></a>
 
@@ -368,36 +388,6 @@ generated: true
 | [D-20261204-1016-my-skills-batch-uninstall](active/D_20261204_1016_my-skills-batch-uninstall/design.md) | 我的技能批量卸载设计方案 | in-development | william9200000 | tooling | 2026-12-04 |
 | [D-20261204-1537-skills-list-page](active/D_20261204_1537_skills-list-page/design.md) | 技能列表分页查询设计方案 | in-development | william9200000 | tooling | 2026-12-04 |
 
-<a id="module-jiuwenswarm-channels-web-frontend-src-features"></a>
-
-## jiuwenswarm/channels/web/frontend/src/features
-
-### 开发前 (proposals)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261107-1637-game-mode](proposals/D-20261107-1637-game-mode/design.md) | 游戏模式（游戏工坊）——用 Godot MCP 构建可运行游戏 | draft | alexbhyeo | core | 2026-11-07 |
-
-<a id="module-jiuwenswarm-channels-web-frontend-src-features-director"></a>
-
-## jiuwenswarm/channels/web/frontend/src/features/director
-
-### 开发前 (proposals)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261116-1047-game-workshop-lab](proposals/D-20261116-1047-game-workshop-lab/design.md) | 游戏工坊工作区重构——创作/实验室双 Tab 与素材分解能力 | approved | alexbhyeo | core | 2026-11-16 |
-
-<a id="module-jiuwenswarm-channels-web-frontend-src-features-game"></a>
-
-## jiuwenswarm/channels/web/frontend/src/features/game
-
-### 开发前 (proposals)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261116-1047-game-workshop-lab](proposals/D-20261116-1047-game-workshop-lab/design.md) | 游戏工坊工作区重构——创作/实验室双 Tab 与素材分解能力 | approved | alexbhyeo | core | 2026-11-16 |
-
 <a id="module-jiuwenswarm-channels-web-frontend-src-features-settings"></a>
 
 ## jiuwenswarm/channels/web/frontend/src/features/settings
@@ -441,16 +431,6 @@ generated: true
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261111-1722-team-goal-config](active/D_20261111_1722_team-goal-config/design.md) | Swarm 团队 Goal 配置接入方案 | in-development | alan_cheng | harness | 2026-11-11 |
-
-<a id="module-jiuwenswarm-common-schema"></a>
-
-## jiuwenswarm/common/schema
-
-### 开发前 (proposals)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261107-1637-game-mode](proposals/D-20261107-1637-game-mode/design.md) | 游戏模式（游戏工坊）——用 Godot MCP 构建可运行游戏 | draft | alexbhyeo | core | 2026-11-07 |
 
 <a id="module-jiuwenswarm-extensions-app_market"></a>
 
@@ -614,7 +594,6 @@ generated: true
 
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
-| [D-20261107-1637-game-mode](proposals/D-20261107-1637-game-mode/design.md) | 游戏模式（游戏工坊）——用 Godot MCP 构建可运行游戏 | draft | alexbhyeo | core | 2026-11-07 |
 | [D-20261120-1701-swarmchat-auto-reply](proposals/D_20261120_1701_swarmchat-auto-reply/design.md) | SwarmChat 群成员自动判断是否回复设计方案 | draft | weichenhao | messaging | 2026-11-24 |
 
 ### 开发中 (active)
@@ -635,26 +614,6 @@ generated: true
 | [D-20261103-1444-app-role-session](active/D_20261103_1444_app-role-session/design.md) | 应用角色会话的最小提示词运行配置 | in-development | kdgmpw | harness | 2026-11-03 |
 | [D-20261104-1141-npc-team-member-sessions](active/D_20261104_1141_npc-team-member-sessions/design.md) | NPC 主从会话与按需搜索工具 | in-development | kdgmpw | harness | 2026-11-04 |
 | [D-20261202-1105-ptc-mode](active/D_20261202_1105_ptc-mode/design.md) | JiuwenSwarm PTC（程序化工具调用）模式设计方案（主进程协程 + rusty_v8 内嵌引擎版） | in-development | yangzequ | harness | 2026-12-02 |
-
-<a id="module-jiuwenswarm-server-runtime-director"></a>
-
-## jiuwenswarm/server/runtime/director
-
-### 开发前 (proposals)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261116-1047-game-workshop-lab](proposals/D-20261116-1047-game-workshop-lab/design.md) | 游戏工坊工作区重构——创作/实验室双 Tab 与素材分解能力 | approved | alexbhyeo | core | 2026-11-16 |
-
-<a id="module-jiuwenswarm-server-runtime-game"></a>
-
-## jiuwenswarm/server/runtime/game
-
-### 开发前 (proposals)
-
-| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
-|---|---|---|---|---|---|
-| [D-20261116-1047-game-workshop-lab](proposals/D-20261116-1047-game-workshop-lab/design.md) | 游戏工坊工作区重构——创作/实验室双 Tab 与素材分解能力 | approved | alexbhyeo | core | 2026-11-16 |
 
 <a id="module-jiuwenswarm-server-runtime-mcp"></a>
 
@@ -708,6 +667,16 @@ generated: true
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261207-1057-session-execution-state-boundaries](active/D_20261207_1057_session-execution-state-boundaries/design.md) | 会话执行状态、事件缓冲与故障恢复分层设计 | in-development | douran | core | 2026-12-07 |
+
+<a id="module-model-management"></a>
+
+## model-management
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261229-1823-custom-model-reasoning](active/D_20261229_1823_custom-model-reasoning/design.md) | 自定义模型的推理档位与请求模板 | in-development | lizhiyuan | protocol | 2026-12-29 |
 
 <a id="module-multica-server-internal-daemon"></a>
 
@@ -775,6 +744,12 @@ generated: true
 
 ## session-management
 
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1209-session-create](active/D_20261223_1209_session-create/design.md) | 在会话创建前开放插件处理 | in-development | 刘瑜 | core | 2026-12-25 |
+
 ### 开发后 (archive)
 
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
@@ -815,12 +790,34 @@ generated: true
 
 ## web-ui
 
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261229-1823-custom-model-reasoning](active/D_20261229_1823_custom-model-reasoning/design.md) | 自定义模型的推理档位与请求模板 | in-development | lizhiyuan | protocol | 2026-12-29 |
+
 ### 开发后 (archive)
 
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261123-1040-mcp-app-messaging-and-context](archive/D_20261123_1040_mcp-app-messaging-and-context/design.md) | MCP App 消息与上下文投递 | shipped | henry hu | protocol | 2026-11-23 |
 | [D-20261123-1040-swarmflow-host-recovery](archive/D_20261123_1040_swarmflow-host-recovery/design.md) | Team SwarmFlow 宿主归因与恢复协作 | shipped | henry hu | harness | 2026-11-23 |
+
+<a id="module-worker-dispatch"></a>
+
+## worker-dispatch
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261226-1731-server-start](active/D_20261226_1731_server-start/design.md) | Worker 首次就绪时通知插件 | in-development | 刘瑜 | core | 2026-12-28 |
+
+### 开发后 (archive)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261222-1000-session-turn-failed](archive/D_20261222_1000_session-turn-failed/design.md) | 会话执行失败通知事件 session.turn_failed | shipped | Ziliang_Zhou | protocol | 2026-12-26 |
 
 ## 生命周期状态待核实
 

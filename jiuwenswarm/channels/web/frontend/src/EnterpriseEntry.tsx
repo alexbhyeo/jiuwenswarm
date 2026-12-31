@@ -1,13 +1,17 @@
 import { maintainBrowserSession } from './auth/manager/federation';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { startUserPlaneKeepAlive } from './services/userPlaneAccess';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ChevronRight, Search } from 'lucide-react';
 import { Button } from './components/ui/Button/Button';
+import { Input } from './components/ui/Input/Input';
 import { isEnterprise } from './edition';
 import { isLoginAuthSimulateEnabled } from './auth/config';
 import { resolveEnterpriseAuthProvider } from './auth/providerRegistry';
 import { EnterpriseAuthError, type EnterpriseAuthProvider } from './auth/types';
 import {
   agentContextKey,
+  formatAgentContextLabel,
   EnterpriseContext,
   type EnterpriseAgentContext,
   type EnterpriseContextSnapshot,
@@ -19,7 +23,7 @@ import {
   setRuntimeScope,
   type RuntimeScope,
 } from './services/runtimeScope';
-import { chatRoutePath } from './multi-session/routing/route';
+import { chatRoutePath, parseChatRoute } from './multi-session/routing/route';
 
 const CLUSTER_KEY = 'jiuwenclaw_active_cluster';
 
@@ -35,12 +39,12 @@ function normalizeContext(raw: Partial<EnterpriseAgentContext> | null | undefine
     cluster_id: String(raw?.cluster_id || '').trim(),
     cluster_name: String(raw?.cluster_name || '').trim(),
     agent_name: String(raw?.agent_name || '').trim(),
-    agent_id: String(raw?.agent_id || '').trim() || undefined,
     runtime_template_id: String(raw?.runtime_template_id || '').trim() || undefined,
     agent_template_id: String(raw?.agent_template_id || '').trim() || undefined,
     allow_local_skill_upload: raw?.allow_local_skill_upload === true,
     allow_skill_publish: raw?.allow_skill_publish === true,
     allow_custom_connector: raw?.allow_custom_connector === true,
+    allow_local_expert_upload: raw?.allow_local_expert_upload === true,
     group_name: String(raw?.group_name || '').trim(),
   };
 }
@@ -51,11 +55,24 @@ async function loadAgentContexts(provider: EnterpriseAuthProvider): Promise<Ente
   return rawContexts.map(normalizeContext).filter((item): item is EnterpriseAgentContext => item !== null);
 }
 
+type ChoiceReason = 'ambiguous' | 'unavailable';
+
 function chooseAgentContext(
   contexts: EnterpriseAgentContext[],
   preferred: { botId?: string; groupId?: string; userId?: string; clusterId?: string },
-): EnterpriseAgentContext | null {
-  if (!contexts.length) return null;
+  restoringSession: boolean,
+): EnterpriseAgentContext | ChoiceReason {
+  if (restoringSession) {
+    // A legacy link may omit the Agent. Never send its session ID to a guessed context.
+    const matches = contexts.filter(item =>
+      (!preferred.botId || item.bot_id === preferred.botId) &&
+      (!preferred.groupId || item.group_id === preferred.groupId) &&
+      (!preferred.userId || item.user_id === preferred.userId) &&
+      (!preferred.clusterId || item.cluster_id === preferred.clusterId),
+    );
+    if (matches.length > 1) return 'ambiguous';
+    return matches[0] ?? 'unavailable';
+  }
   const exact = contexts.find(
     (item) =>
       item.bot_id === preferred.botId &&
@@ -64,7 +81,7 @@ function chooseAgentContext(
       (!preferred.clusterId || item.cluster_id === preferred.clusterId),
   );
   if (exact) return exact;
-  return contexts.find((item) => item.bot_id === preferred.botId) ?? contexts[0] ?? null;
+  return contexts.find((item) => item.bot_id === preferred.botId) ?? contexts[0] ?? 'unavailable';
 }
 
 function contextUrl(
@@ -91,7 +108,6 @@ function applyScope(selected: EnterpriseAgentContext, launchScope?: RuntimeScope
     userId: selected.user_id,
     groupId: selected.group_id,
     botId: selected.bot_id,
-    agentId: selected.agent_id,
     runtimeTemplateId: selected.runtime_template_id,
     agentTemplateId: selected.agent_template_id,
     ext: launchScope?.ext ?? {},
@@ -113,11 +129,14 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
     () => enterprise ? resolveEnterpriseAuthProvider(simulateLogin) : null,
     [enterprise, simulateLogin],
   );
-  const [phase, setPhase] = useState<'loading' | 'ready' | 'empty' | 'error'>(enterprise ? 'loading' : 'ready');
+  const [phase, setPhase] = useState<'loading' | 'ready' | ChoiceReason | 'error'>(enterprise ? 'loading' : 'ready');
   const [error, setError] = useState<
     string | { key: 'enterpriseEntry.invalidIdentity' | 'enterpriseEntry.loadFailed' }
   >('');
   const [context, setContext] = useState<EnterpriseContextSnapshot | null>(null);
+  const [choices, setChoices] = useState<Array<{ item: EnterpriseAgentContext; url: string }>>([]);
+  const [search, setSearch] = useState('');
+  const listRef = useRef<HTMLDivElement>(null);
   const [contextError, setContextError] = useState('');
   const [contextSwitching, setContextSwitching] = useState(false);
 
@@ -135,11 +154,12 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
     const bootstrap = async () => {
       try {
         const preferred = parseRuntimeScope(window.location.search);
-        const preferredCluster =
-          new URLSearchParams(window.location.search).get('cluster_id')?.trim() ||
-          sessionStorage.getItem(CLUSTER_KEY) ||
-          '';
-        const debug = new URLSearchParams(window.location.search).get('debug_context') === '1';
+        const query = new URLSearchParams(window.location.search);
+        const restoringSession = parseChatRoute(window.location.pathname)?.kind === 'chat-session';
+        const urlCluster = query.get('cluster_id')?.trim();
+        const preferredCluster = urlCluster ||
+          (restoringSession ? '' : sessionStorage.getItem(CLUSTER_KEY) || '');
+        const debug = query.get('debug_context') === '1';
         const user = await provider.getCurrentUser();
         if (cancelled) return;
         if (!user.user_id) {
@@ -149,7 +169,7 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
         }
         const contexts = await loadAgentContexts(provider);
         if (cancelled) return;
-        let selected = debug
+        const debugSelection = debug
           ? normalizeContext({
               bot_id: preferred.botId,
               group_id: preferred.groupId,
@@ -157,33 +177,29 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
               cluster_id: preferredCluster,
             })
           : null;
-        if (!selected) {
-          selected = chooseAgentContext(contexts, {
-            botId: preferred.botId,
-            groupId: preferred.groupId,
-            userId: preferred.userId,
-            clusterId: preferredCluster,
-          });
-        }
-        if (!selected) {
-          setPhase('empty');
+        const selected = debugSelection ?? chooseAgentContext(contexts, {
+          botId: preferred.botId,
+          groupId: preferred.groupId,
+          userId: preferred.userId,
+          clusterId: preferredCluster,
+        }, restoringSession);
+        // An embedded link may carry only extension fields. Never forward them across identities.
+        const launchScopeFor = (item: EnterpriseAgentContext) => {
+          if (urlCluster && urlCluster !== item.cluster_id) return undefined;
+          if (!preferred.userId && !preferred.groupId && !preferred.botId) return preferred;
+          return preferred.userId === item.user_id &&
+            preferred.groupId === item.group_id &&
+            preferred.botId === item.bot_id ? preferred : undefined;
+        };
+        if (typeof selected === 'string') {
+          setChoices(contexts.map(item => ({
+            item,
+            url: contextUrl(item, false, window.location.pathname, launchScopeFor(item)),
+          })));
+          setPhase(selected);
           return;
         }
-        // 入口 URL 带的透传字段只在路由三元组与选中上下文一致时随整页跳转恢复；
-        // URL 未带三元组（身份来自登录态，如仅注入 orgCode 的接入方式）时
-        // 原样保留 preferred，不视为换上下文；URL 带三元组但与选中上下文
-        // 不一致才视为换上下文：ext 清空（与 setRuntimeScope 的 ext 语义一致）。
-        const urlHasIdentity =
-          preferred.userId !== undefined ||
-          preferred.groupId !== undefined ||
-          preferred.botId !== undefined;
-        const launchScope =
-          !urlHasIdentity ||
-          (preferred.userId === selected.user_id &&
-            preferred.groupId === selected.group_id &&
-            preferred.botId === selected.bot_id)
-            ? preferred
-            : undefined;
+        const launchScope = launchScopeFor(selected);
         await ensureActiveCluster(provider, selected.cluster_id);
         if (cancelled) return;
         applyScope(selected, launchScope);
@@ -192,7 +208,7 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
           '',
           contextUrl(
             selected,
-            debug && !contexts.some((item) => agentContextKey(item) === agentContextKey(selected!)),
+            debug && !contexts.some((item) => agentContextKey(item) === agentContextKey(selected)),
             window.location.pathname,
             launchScope,
           ),
@@ -222,6 +238,13 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
     return maintainBrowserSession();
   }, [enterprise, simulateLogin]);
 
+  // Native user-plane links (downloads, media) only carry the login cookie:
+  // keep that cookie renewed for the lifetime of the page.
+  useEffect(() => {
+    if (!enterprise || simulateLogin) return;
+    return startUserPlaneKeepAlive();
+  }, [enterprise, simulateLogin]);
+
   const refreshContexts = useCallback(async (signal: AbortSignal) => {
     if (!provider) return;
     try {
@@ -237,12 +260,15 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
     }
   }, [provider, t]);
 
+  // Manager uses a reserved group ID for users without an organization.
+  const localizeGroupName = useCallback(
+    (item: EnterpriseAgentContext) =>
+      item.group_id === '__none__' ? { ...item, group_name: t('enterpriseEntry.noOrganization') } : item,
+    [t],
+  );
+
   const contextValue = useMemo<EnterpriseContextValue | null>(() => {
     if (!context || !provider) return null;
-    // Manager uses a reserved group ID for users without an organization.
-    const localizeGroupName = (item: EnterpriseAgentContext) => item.group_id === '__none__'
-      ? { ...item, group_name: t('enterpriseEntry.noOrganization') }
-      : item;
     const selected = localizeGroupName(context.selected);
     return {
       user: context.user,
@@ -299,14 +325,16 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
       },
       onLogout: logout,
     };
-  }, [context, contextError, contextSwitching, logout, provider, refreshContexts, t]);
+  }, [context, contextError, contextSwitching, localizeGroupName, logout, provider, refreshContexts, t]);
 
   if (!enterprise) return <>{children}</>;
   if (phase === 'ready' && contextValue) {
     return <EnterpriseContext.Provider value={contextValue}>{children}</EnterpriseContext.Provider>;
   }
-  if (phase === 'empty') {
+  if (phase === 'ambiguous' || phase === 'unavailable') {
     const isZh = i18n.language.startsWith('zh');
+    const query = search.trim().toLowerCase();
+    const results = choices.filter(({ item }) => (item.agent_name || item.bot_id).toLowerCase().includes(query));
     return (
       <main
         className="enterprise-entry-empty"
@@ -325,6 +353,7 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
               aria-label={t('enterpriseEntry.language')}
             >
               <Button
+                data-testid="enterprise-entry-language-zh"
                 size="sm"
                 variant={isZh ? 'primary' : 'quiet'}
                 aria-pressed={isZh}
@@ -334,6 +363,7 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
                 中
               </Button>
               <Button
+                data-testid="enterprise-entry-language-en"
                 size="sm"
                 variant={isZh ? 'quiet' : 'primary'}
                 aria-pressed={!isZh}
@@ -344,27 +374,74 @@ export function EnterpriseEntry({ children }: { children: ReactNode }) {
               </Button>
             </div>
           </div>
-          <div className="enterprise-entry-empty__eyebrow" lang="en">ENTERPRISE WORKSPACE</div>
+          <div className="enterprise-entry-empty__eyebrow" data-testid="enterprise-entry-workspace">
+            {t('enterpriseEntry.workspace')}
+          </div>
           <h1 id="enterprise-entry-empty-title" data-testid="enterprise-entry-title">
-            {t('enterpriseEntry.emptyTitle')}
+            {t(choices.length ? 'enterpriseEntry.chooseAgent' : 'enterpriseEntry.emptyTitle')}
           </h1>
-          <p data-testid="enterprise-entry-status">{t('enterpriseEntry.noContext')}</p>
-          <button
-            className="enterprise-entry-empty__login"
-            type="button"
-            data-testid="enterprise-entry-login"
-            onClick={() => provider?.redirectToLogin()}
-          >
-            {t('enterpriseEntry.backToLogin')}
-          </button>
-          <button
-            className="enterprise-entry-empty__retry"
-            type="button"
-            data-testid="enterprise-entry-retry"
-            onClick={() => window.location.reload()}
-          >
-            {t('enterpriseEntry.retry')}
-          </button>
+          {choices.length ? (
+            <>
+              <p data-testid="enterprise-entry-reason">
+                {t(phase === 'ambiguous' ? 'enterpriseEntry.ambiguous' : 'enterpriseEntry.unavailable')}
+              </p>
+              <Input
+                type="search"
+                data-testid="enterprise-entry-search"
+                aria-label={t('enterpriseEntry.search')}
+                placeholder={t('enterpriseEntry.search')}
+                prefix={<Search size={16} aria-hidden />}
+                allowClear
+                clearLabel={t('enterpriseEntry.clearSearch')}
+                value={search}
+                onChange={(value) => {
+                  setSearch(value);
+                  if (listRef.current) listRef.current.scrollTop = 0;
+                }}
+              />
+              <div
+                ref={listRef}
+                className="enterprise-entry-empty__list"
+                data-testid="enterprise-entry-list"
+                data-long-list={choices.length > 5}
+              >
+                {results.map(({ item, url }) => (
+                  <Button
+                    key={agentContextKey(item)}
+                    data-testid="enterprise-entry-agent"
+                    data-variant={item.bot_id}
+                    onClick={() => window.location.replace(url)}
+                  >
+                    {formatAgentContextLabel(localizeGroupName(item))}
+                    <ChevronRight size={16} aria-hidden />
+                  </Button>
+                ))}
+                {!results.length && (
+                  <p role="status" data-testid="enterprise-entry-no-results">
+                    {t('enterpriseEntry.noResults')}
+                  </p>
+                )}
+              </div>
+            </>
+          ) : <p data-testid="enterprise-entry-status">{t('enterpriseEntry.noContext')}</p>}
+          <div className={choices.length ? 'enterprise-entry-empty__actions' : undefined} data-testid="enterprise-entry-actions">
+            <button
+              className="enterprise-entry-empty__login"
+              type="button"
+              data-testid="enterprise-entry-login"
+              onClick={() => provider?.redirectToLogin()}
+            >
+              {t('enterpriseEntry.backToLogin')}
+            </button>
+            <button
+              className="enterprise-entry-empty__retry"
+              type="button"
+              data-testid="enterprise-entry-retry"
+              onClick={() => window.location.reload()}
+            >
+              {t('enterpriseEntry.retry')}
+            </button>
+          </div>
         </div>
       </main>
     );

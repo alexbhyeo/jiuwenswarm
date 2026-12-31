@@ -6,7 +6,13 @@ version: 1
 name: "server-enterprise"
 
 # Environment variables injected into every process running inside the sandbox.
-environment: {}
+environment:
+  # 用户 site 根指向镜像内置共享安装根：PYTHONUSERBASE 供 pip --user 定位；
+  # PYTHONPATH 保证 sitecustomize.py（zipfile 权限归一化补丁）随解释器启动被自动导入，
+  # 即使 CLI 包装命令覆盖了 PYTHONUSERBASE 也不失效。current 为镜像内版本无关符号链接；
+  # /opt 已按只读挂入沙箱，文件可见。
+  PYTHONUSERBASE: "/opt/jiuwenbox-pip"
+  PYTHONPATH: "/opt/jiuwenbox-pip/current/site-packages"
 
 # Filesystem access rules. Paths are sandbox-visible absolute paths.
 filesystem_policy:
@@ -248,7 +254,7 @@ network:
     # default:
     #   deny: block traffic unless it matches allowed_domains/allowed_ips and allowed_ports
     #   allow: allow traffic unless it matches blocked_domains/blocked_ips/blocked_ports
-    default: allow
+    default: deny
 
     # Domain names allowed as outbound destinations. Wildcards like "*.example.com" are accepted
     # by resolving the base domain; rules are applied to resolved IPs.
@@ -262,7 +268,8 @@ network:
     allowed_ips: []
 
     # IP/CIDR ranges blocked as outbound destinations. Block rules take precedence.
-    blocked_ips: []
+    blocked_ips:
+      - "169.254.169.254/32"
 
     # TCP destination ports allowed for outbound traffic when default is deny.
     allowed_ports: []
@@ -275,7 +282,7 @@ network:
     # default:
     #   deny: block traffic unless it matches allowed_domains/allowed_ips and allowed_ports
     #   allow: allow traffic unless it matches blocked_domains/blocked_ips/blocked_ports
-    default: allow
+    default: deny
 
     # Domain names allowed as inbound sources. These are resolved to source IP rules.
     allowed_domains: []

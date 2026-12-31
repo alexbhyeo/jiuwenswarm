@@ -80,7 +80,7 @@ def _gateway_process(connection, directory):
         from e2a.wire_codec import parse_agent_server_wire_chunk
         from jiuwenswarm.common.schema.message import ReqMethod
         from agent_gateway.cron.controller import CronController
-        from agent_gateway.cron.store import CronJobStore
+        from agent_gateway.cron.storage.store import CronJobStore
         from agent_gateway.message_handler.message_handler import MessageHandler
 
         store = CronJobStore(path=Path(directory) / "jobs.json")
@@ -487,6 +487,7 @@ def _make_adapter(
     adapter._image_gen_model_config = None
     adapter._video_gen_model_config = None
     adapter._visual_gen_model_config = None
+    adapter._audio_gen_model_config = None
     adapter._xiaoyi_phone_tools_registered = False
     adapter._instance = None
     adapter._is_session_scoped_adapter = False
@@ -540,7 +541,7 @@ async def test_agent_mode_web_tools_use_english_schema_for_zh_ui(monkeypatch):
             ],
         ),
         (
-            "from jiuwenswarm.agents.harness.common.tools.image_tools import generate_image; assert generate_image.card.name == 'generate_image'",
+            "from jiuwenswarm.agents.harness.common.tools.image_tools import GenerateImageTool; assert GenerateImageTool().card.name == 'generate_image'",
             ["fastmcp", "google.genai"],
         ),
     ],

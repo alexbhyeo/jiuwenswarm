@@ -20,6 +20,7 @@ from jiuwenswarm.common import paths
 from jiuwenswarm.server.runtime.session import lifecycle as lc
 from jiuwenswarm.server.runtime.session import session_metadata as sm
 from jiuwenswarm.server.runtime.session.project_store import file_lock
+from jiuwenswarm.server.runtime.session.session_info import session_pin_order
 
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
@@ -321,6 +322,46 @@ def _snapshot(
     return None
 
 
+def snapshot_shards() -> list[dict] | None:
+    """Return session-index shards without waiting on the manifest lock.
+
+    A missing in-process snapshot is rebuilt on this thread. If the lock is
+    busy, the last published shards are read from disk.
+    """
+    root = paths.get_agent_sessions_index_dir()
+    try:
+        snapshot = _snapshot(root, schedule=False)
+        if snapshot is not None:
+            return snapshot.shards
+        disk = _disk_shards(root)
+        if disk is not None:
+            with _guard:
+                _checked.setdefault(root, (time.monotonic(), 0))
+            refreshed = _snapshot(root, schedule=False)
+            return refreshed.shards if refreshed is not None else disk
+        for _attempt in range(3):
+            _schedule(root, inline=True)
+            snapshot = _snapshot(root, schedule=False)
+            if snapshot is not None:
+                return snapshot.shards
+            disk = _disk_shards(root)
+            if disk is not None:
+                return disk
+            time.sleep(0.01)
+        return None
+    except Exception:
+        return _disk_shards(root)
+
+
+def _disk_shards(root: Path) -> list[dict] | None:
+    """Read published shards from disk without taking the manifest lock."""
+    try:
+        shards, _meta = _read(root)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return shards
+
+
 def pin_candidates(sessions: Path) -> list[str] | None:
     """Return IDs to verify under the pin lock, or None for the full scan."""
     try:
@@ -441,10 +482,10 @@ def hydrate(rows: list[dict], *, pinned: bool = False) -> list[dict]:
         raise _StalePage(stale)
     if pinned:
         # Stable pin_order ties used to follow filesystem enumeration order.
-        orders = [int(row.get("pin_order") or 0) for row in details]
+        orders = [session_pin_order(row) for row in details]
         if len(set(orders)) != len(orders):
             order = {path.name: i for i, path in enumerate(paths.get_agent_sessions_dir().iterdir())}
-            pairs = sorted(zip(ids, details), key=lambda pair: (int(pair[1].get("pin_order") or 0), order[pair[0]]))
+            pairs = sorted(zip(ids, details), key=lambda pair: (session_pin_order(pair[1]), order[pair[0]]))
             details = [detail for _, detail in pairs]
     return details
 

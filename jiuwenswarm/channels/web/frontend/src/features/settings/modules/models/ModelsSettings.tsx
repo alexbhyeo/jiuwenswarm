@@ -22,11 +22,13 @@ import {
 } from '../../../../services/modelCatalogRecovery';
 import { FreeModelsSettings } from './FreeModelsSettings';
 import { ModelDialog } from './ModelDialog';
+import { modelErrorDetail } from './modelValidation';
 import { ModelGroupDialog } from './ModelGroupDialog';
 import { ModelGroupsSettings } from './ModelGroupsSettings';
 import { parseVendorCatalog, withoutGenerationOnlyPresets } from './modelAdapters';
 import { formatModelMetadata, getModelDisplayName } from './modelPresentation';
 import { MultimodalModelsSettings } from './MultimodalModelsSettings';
+import { VectorModelSettings } from './VectorModelSettings';
 import { JevSettings } from './JevSettings';
 import {
   extractModelSelectionReferences,
@@ -142,7 +144,7 @@ export function buildModelResourcePayload(model: ModelEntry): Record<string, unk
   };
 }
 
-export type ModelSettingsTabId = 'models' | 'groups' | 'jev' | 'multimodal';
+export type ModelSettingsTabId = 'models' | 'groups' | 'jev' | 'multimodal' | 'vector';
 
 type ModelsSettingsProps = {
   tabs: readonly SettingsTabDefinition<ModelSettingsTabId>[];
@@ -590,7 +592,7 @@ export function ModelsSettings({ tabs, defaultTab, disabled = false }: ModelsSet
         delete next[key];
         return next;
       });
-      const detail = error instanceof Error ? error.message.trim() : '';
+      const detail = modelErrorDetail(error, t);
       showValidationToast({
         success: false,
         message: detail
@@ -788,6 +790,8 @@ export function ModelsSettings({ tabs, defaultTab, disabled = false }: ModelsSet
         <JevSettings disabled={disabled} />
         ) : activeTab === 'multimodal' ? (
         <MultimodalModelsSettings disabled={disabled} />
+        ) : activeTab === 'vector' ? (
+        <VectorModelSettings disabled={disabled} />
         ) : (
         <ModelGroupsSettings
           models={models}

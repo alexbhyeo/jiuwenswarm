@@ -28,9 +28,12 @@ from jiuwenswarm.agents.harness.common.tools.audio_gen_tools import (
     generate_audio,
 )
 from jiuwenswarm.agents.harness.common.tools.multimodal_config import (
-    apply_video_model_config_from_yaml,
+    get_enabled_multimodal_model_config,
 )
-from jiuwenswarm.agents.harness.common.tools.video_tools import video_understanding
+from jiuwenswarm.agents.harness.common.tools.video_tools import (
+    create_video_understanding_tool,
+    resolve_video_runtime_config,
+)
 from jiuwenswarm.common.config import get_config, get_mcp_server_config
 from jiuwenswarm.common.mcp_config import call_mcp_tool
 from jiuwenswarm.agents.harness.common.tools.video_gen_tools import (
@@ -182,26 +185,27 @@ def _video_understanding_configured() -> bool:
     """视频理解是否可用——视频生音频的第一步要用它写解说文案，视频连视频
     用它分析两段源片衔接处的画面内容（见 _describe_clip_edge）。
 
-    与 ``video_tools.video_understanding`` 自己的取配置顺序保持一致：先把
-    config.yaml 的 models.video 映射进环境变量，再看 key/base 是否齐全；
-    不先做这一步，就会在“config.yaml 里配了、.env 里没写”时误报未配置。
+    只读取已解析的 config.yaml（``.env`` 由 get_config() 插值进来），不再经过
+    进程环境变量，与 ``video_tools`` 的取配置方式一致。
 
-    同时要求设置页里的「视频理解」开关（VIDEO_ENABLED）是打开的——key/base
-    齐全但开关关着，应该被当作"用户主动关掉了"，不应该悄悄继续调用。关掉后
-    依赖它的两个功能分别优雅降级：视频生音频会明确报未配置；视频连视频
-    （_describe_clip_edge）只是拿不到 VLM 背景描述，仍然用用户填的过渡
-    提示词 + 两段素材各自的原始生成提示词正常生成，不会因此失败。
+    同时要求设置页里的「视频理解」开关是打开的——模型配置齐全但开关关着，
+    应该被当作"用户主动关掉了"，不应该悄悄继续调用。关掉后依赖它的两个功能
+    分别优雅降级：视频生音频会明确报未配置；视频连视频（_describe_clip_edge）
+    只是拿不到 VLM 背景描述，仍然用用户填的过渡提示词 + 两段素材各自的原始
+    生成提示词正常生成，不会因此失败。
     """
     try:
-        apply_video_model_config_from_yaml(get_config())
+        return bool(get_enabled_multimodal_model_config(get_config(), "video"))
     except Exception:  # noqa: BLE001 - 读配置失败按“未配置”处理，由上层给出明确提示
-        logger.warning("[DirectorManager] video model config refresh failed", exc_info=True)
-    enabled = str(os.environ.get("VIDEO_ENABLED", "")).strip().lower() in ("1", "true", "yes", "on")
-    return bool(
-        enabled
-        and os.environ.get("VIDEO_API_KEY", "").strip()
-        and os.environ.get("VIDEO_API_BASE", "").strip()
-    )
+        logger.warning("[DirectorManager] video model config read failed", exc_info=True)
+        return False
+
+
+async def _understand_video(query: str, video_path: str) -> str:
+    """用当前配置的视频理解模型分析一段视频，失败时返回 ``[ERROR]:`` 开头的文本。"""
+    tool = create_video_understanding_tool(resolve_video_runtime_config(get_config()))
+    return await tool.invoke({"query": query, "video_path": video_path})
+
 
 _EDIT_CHAT_SYSTEM_PROMPT = (
     "你是「导演模式 · 剪辑」里的视频创作助手，帮用户把一个故事构想变成可以"
@@ -941,9 +945,7 @@ class DirectorManager:
             "构图与光线氛围。只输出描述本身，不要标题、时间码或任何解释性文字。"
         )
         try:
-            result = (
-                await video_understanding._func({"query": query, "video_path": clip_path}) or ""
-            )
+            result = await _understand_video(query, clip_path) or ""
         except Exception:  # noqa: BLE001 - 这一步是锦上添花，不能让异常中断主流程
             logger.warning("[director] video_bridge VLM 分析%s失败", edge_label, exc_info=True)
             return ""
@@ -1522,10 +1524,7 @@ class DirectorManager:
                 else _NARRATION_PROMPT
             )
             script = (
-                await video_understanding._func(
-                    {"query": narration_prompt, "video_path": video_asset.file_path}
-                )
-                or ""
+                await _understand_video(narration_prompt, video_asset.file_path) or ""
             ).strip()
             if not script or script.startswith("[ERROR]:"):
                 raise DirectorRpcError("GENERATION_FAILED", script or "视频理解没有返回解说文案")

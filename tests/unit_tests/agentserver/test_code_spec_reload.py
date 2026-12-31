@@ -351,6 +351,7 @@ async def test_code_multimodal_reload_syncs_model_enabled_tools(
         ("generate_image tool", True),
         ("generate_video tools", False),
         ("generate_visual tool", False),
+        ("generate_audio tool", False),
     ]
     assert not adapter._vision_tools
     assert not adapter._audio_tools

@@ -90,6 +90,9 @@ async function withMountedApp({ edition, setupClient, exercise } = {}) {
       plugins: [{
         name: 'decorative-svg-components',
         setup(builder) {
+          // The 3D viewer registers a custom element and needs WebGL; jsdom offers neither here.
+          builder.onResolve({ filter: /^@google\/model-viewer$/ }, ({ path }) => ({ path, namespace: 'model-viewer' }));
+          builder.onLoad({ filter: /.*/, namespace: 'model-viewer' }, () => ({ contents: '', loader: 'js' }));
           builder.onResolve({ filter: /\.svg\?react$/ }, ({ path }) => ({ path, namespace: 'decorative-svg' }));
           builder.onLoad({ filter: /.*/, namespace: 'decorative-svg' }, () => ({
             contents: 'export default () => null;', loader: 'js',
@@ -208,10 +211,6 @@ for (const [edition, entry] of [
               return { session_id: sessionId, title, mode: 'team', message_count: 1, is_processing: false };
             case 'team.list':
               return { teams: [team] };
-            case 'team.stop':
-              assert.equal(params.team_id, team.team_id);
-              team.status = 'stopped';
-              return { team, runtime_stopped: true };
             case 'team.quota.get':
               return { teams: { limit: 10, used: 0, default: 1 } };
             case 'team.history.get':
@@ -246,8 +245,6 @@ for (const [edition, entry] of [
           await act(async () => navItem('teams').click());
           assert.ok(byId('team-panel'));
           assert.equal(byId('tool-panel-team-members-pane'), null);
-          await act(async () => byId('team-panel-stop-button').click());
-          assert.equal(team.status, 'stopped');
           await act(async () => navItem('chat').click());
         } else {
           await act(async () => byId('multi-session-new-conversation-button').click());
