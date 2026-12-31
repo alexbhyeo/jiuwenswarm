@@ -476,6 +476,8 @@ interface InputAreaProps {
    */
   onDrainTaskQueueIfIdle?: (sessionId: string) => void;
   workContextActions?: ReactNode;
+  /** True once the welcome page has switched to the bottom-docked conversation layout. */
+  hasConversation?: boolean;
 }
 
 export type InputAreaHandle = {
@@ -934,6 +936,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
     onClearGoal,
     onDrainTaskQueueIfIdle,
     workContextActions,
+    hasConversation = false,
   },
   ref,
 ) {
@@ -3865,10 +3868,9 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
         if ((e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
           if (isImeCompositionKey(e.nativeEvent, isComposingRef.current)) return;
           const item = composerSuggestionItems[composerSuggestionIndex];
-          if (
-            (composerSuggestion.kind === 'skill' || composerSuggestion.kind === 'slashArg') &&
-            !item
-          ) {
+          if (!item && composerSuggestion.kind !== 'slash') {
+            // 无匹配候选（未匹配的 @/$、无参数候选的技能命令等）时不再吞掉 Enter：
+            // 关闭浮层并回退到普通提交；slash 保留下方自身的提交守卫逻辑。
             setComposerSuggestion(null);
             if (e.key === 'Enter') {
               e.preventDefault();
@@ -4500,6 +4502,7 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
   const attachmentAlertPortalTarget = inputRef.current?.closest<HTMLElement>('.chat-panel-shell');
   const showSlashSuggestionBelow =
     showWorkContextRow &&
+    !hasConversation &&
     (composerSuggestion?.kind === 'slash' ||
       composerSuggestion?.kind === 'skill' ||
       composerSuggestion?.kind === 'slashArg');
@@ -4865,22 +4868,6 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
                   ))}
                 </div>
               </div>
-            )}
-            {composerSuggestion && !showSlashSuggestionBelow && (
-              <ComposerSuggestionMenu
-                suggestion={composerSuggestion}
-                items={composerSuggestionItems}
-                highlightedIndex={composerSuggestionIndex}
-                navigationMode={composerSuggestionNavigationMode}
-                containerRef={composerSuggestionMenuRef}
-                onPointerHighlight={(index) => {
-                  setComposerSuggestionNavigationMode('pointer');
-                  setComposerSuggestionIndex(index);
-                }}
-                onPick={insertComposerToken}
-                loading={slashCatalogLoading}
-                slashSkillsOnly={(isTeamMode && !enterprise) || composerSuggestion.kind === 'skill'}
-              />
             )}
             <div
               ref={inputRef}
@@ -6302,6 +6289,24 @@ export const InputArea = forwardRef<InputAreaHandle, InputAreaProps>(function In
               </div>
             </div>
           </div>
+
+          {/* 向上展开的面板必须挂在输入容器下，不能放进 chat-input-body：work-home 的 body 是 position: relative + overflow: hidden，会把面板整体裁掉。 */}
+          {composerSuggestion && !showSlashSuggestionBelow && (
+            <ComposerSuggestionMenu
+              suggestion={composerSuggestion}
+              items={composerSuggestionItems}
+              highlightedIndex={composerSuggestionIndex}
+              navigationMode={composerSuggestionNavigationMode}
+              containerRef={composerSuggestionMenuRef}
+              onPointerHighlight={(index) => {
+                setComposerSuggestionNavigationMode('pointer');
+                setComposerSuggestionIndex(index);
+              }}
+              onPick={insertComposerToken}
+              loading={slashCatalogLoading}
+              slashSkillsOnly={(isTeamMode && !enterprise) || composerSuggestion.kind === 'skill'}
+            />
+          )}
 
           {showWorkContextRow ? (
             <div className="chat-work-context-wrapper" data-testid="chat-panel-work-context-wrapper">

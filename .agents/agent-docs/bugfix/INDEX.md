@@ -202,6 +202,7 @@ generated: true
 | [B_20261214_1650_stream-cancel-late-output](jiuwenswarm/server/runtime/agent_adapter/B_20261214_1650_stream-cancel-late-output.md) | B | 单 Agent 停止后迟到的输出阻塞生产者退出 | zhongxiaotian | 无独立 D：修复已有的流式执行清理逻辑，沿用 ExecutionDriver 的取消和输出所有权约定。 |
 | [B_20261216_1529_a4p-hot-reload](jiuwenswarm/server/runtime/agent_adapter/B_20261216_1529_a4p-hot-reload.md) | B | 个人版 A4P 开关保存后会话仍沿用旧值 | yukuanj | 无独立 D：修复既有 Web 配置保存与下一轮请求的行为不一致，无独立设计。 |
 | [B_20261225_1839_team-compact-leader-context](jiuwenswarm/server/runtime/agent_adapter/B_20261225_1839_team-compact-leader-context.md) | B | 企业版 Team 模式手动压缩误用外层空壳上下文 | hanxinyang | 无独立 D：修复团队会话手动压缩与用量快照取错上下文对象的问题，沿用既有手动压缩和团队 leader 上下文契约，无独立设计。 |
+| [B_20261229_0944_forced-local-memory-shutdown](jiuwenswarm/server/supervisor/B_20261229_0944_forced-local-memory-shutdown.md) | B | 强制结束托管 Local 后清理运行记录并标记关停失败 | y00841611 | 无独立 D：修复现有 Worker 托管 Local 的强退回执和运行记录，沿用既有生命周期协议，无独立设计。 |
 
 <a id="module-agent-server"></a>
 
@@ -220,6 +221,7 @@ generated: true
 | [B_20261228_1730_jiuwenbox-gateway-idle-evict](jiuwenswarm/server/B_20261228_1730_jiuwenbox-gateway-idle-evict.md) | B | AgentServer 网关 idle 驱逐误删仍在使用的 jiuwenbox 共享沙箱 | hanjiahui | 无独立 D：无独立设计文档。根因与主修复在 agent-core 沙箱网关；本仓只同步 idle_ttl_seconds 注释，使其与 Box reaper 回收语义一致。主修复记录见 agent-core B_20261228_1730_jiuwenbox-gateway-idle-evict。 |
 | [B_20261229_1130_prewarm-drain-timeout](jiuwenswarm/server/runtime/B_20261229_1130_prewarm-drain-timeout.md) | B | 限制前台请求等待已取消预热任务清理的时间 | kdgmpw | 无独立 D：本次局部修复沿用 AgentWarmPool 的会话接管和取消语义，无独立设计。 |
 | [RECHECK_20261209_live-stack-bugs](RECHECK_20261209_live-stack-bugs.md) | B | 真实栈复核 Bug 清单（2026-12-09） | douran | 待核实 |
+| [B_20261229_0944_forced-local-memory-shutdown](jiuwenswarm/server/supervisor/B_20261229_0944_forced-local-memory-shutdown.md) | B | 强制结束托管 Local 后清理运行记录并标记关停失败 | y00841611 | 无独立 D：修复现有 Worker 托管 Local 的强退回执和运行记录，沿用既有生命周期协议，无独立设计。 |
 
 <a id="module-agent_gateway-channel_manager-im_platforms-xiaoyi"></a>
 
@@ -1678,6 +1680,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [B_20261214_1104_taxonomy-build-budget](jiuwenswarm/server/runtime/skill/B_20261214_1104_taxonomy-build-budget.md) | B | 配置专家目录导致小规模分类索引构建 | lin-xiaoyu | 无独立 D：按 Issue 8177 确认技能与专家合计的构建预算，沿用既有 RPC，无独立设计文档。 |
+| [B_20261230_1158_swarm-skill-expert-publish-check](jiuwenswarm/server/runtime/skill/B_20261230_1158_swarm-skill-expert-publish-check.md) | B | SwarmSkill 缺少专家依赖发布检查 | wangcan103 | 无独立 D：用户已在会话中确认只限制 SwarmSkill Python 脚本中的直接专家引用，本次小范围实现没有独立 D 文档。 |
 
 <a id="module-symphony-integration"></a>
 
@@ -1778,6 +1781,8 @@ generated: true
 | [B_20261224_2002_symphony-mermaid-labels](jiuwenswarm/channels/web/B_20261224_2002_symphony-mermaid-labels.md) | B | 编排流程图遇到带引号的节点标签时回退为源码 | lin-xiaoyu | 无独立 D：修复既有编排工具结果的前端展示，沿用 planned_graph 数据格式，无独立设计。 |
 | [B_20261225_1727_system-plugin-dependency-cycles](jiuwenswarm/extensions_v2/B_20261225_1727_system-plugin-dependency-cycles.md) | B | 系统插件循环依赖重复提示与单独开启时遗漏关联插件 | lizhiyuan | 无独立 D：修复现有系统插件冲突弹窗，处理范围和兼容协议见包管理规约 S_02 及模块冲突检测设计。 |
 | [B_20261228_2227_a4p-recursive-directory-scopes](jiuwenswarm/agents/harness/common/a4p/B_20261228_2227_a4p-recursive-directory-scopes.md) | B | A4P 目录汇总重复申请与递归文件范围 | yukuanj | 无独立 D：按问题 GitHub-16341 的截图、现有文件授权逻辑与用户确认的四工具递归范围修复，无独立设计文档。 |
+| [B_20261230_1158_swarm-skill-expert-publish-check](jiuwenswarm/server/runtime/skill/B_20261230_1158_swarm-skill-expert-publish-check.md) | B | SwarmSkill 缺少专家依赖发布检查 | wangcan103 | 无独立 D：用户已在会话中确认只限制 SwarmSkill Python 脚本中的直接专家引用，本次小范围实现没有独立 D 文档。 |
+| [B_20261230_1450_external-expert-avatar-badge](jiuwenswarm/channels/web/frontend/B_20261230_1450_external-expert-avatar-badge.md) | B | SwarmFlow 第三方 Harness 专家缺少星标 | wangcan103 | 无独立 D：修复已有专家头像标识在外部运行时下的遗漏，不引入独立设计。 |
 | [RECHECK_20261209_live-stack-bugs](RECHECK_20261209_live-stack-bugs.md) | B | 真实栈复核 Bug 清单（2026-12-09） | douran | 待核实 |
 
 <a id="module-unclassified"></a>

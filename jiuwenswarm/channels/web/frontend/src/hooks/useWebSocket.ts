@@ -3754,8 +3754,11 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
         typeof payload.is_processing === 'boolean') {
       // 重连快照来自当前栈，是 revision 的代际边界：栈重启后 revision 从头
       // 计数，旧页面遗留的高基线会把新栈的全部帧判为过期（按钮灰死）。以
-      // 快照 revision 重置基线后再应用。
-      committedStateRevisionRef.current.set(sessionId, payload.revision - 1);
+      // 快照 revision 重置基线后再应用。溢出后的补查只校正当前会话，不能
+      // 用迟到的旧快照把已经提交的更高 revision 冲掉。
+      if (payload.preserve_committed_revision !== true) {
+        committedStateRevisionRef.current.set(sessionId, payload.revision - 1);
+      }
       applyCommittedProcessingState(sessionId, payload.revision, payload.is_processing);
       console.info('[WebSocket] runtime.snapshot applied', JSON.stringify({
         session_id: sessionId, revision: payload.revision,
@@ -5868,11 +5871,15 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
         useChatStore.getState().setSessionError(sessionId, errorMsg);
         // 本轮已失败：processing_status(false) 收尾时不得抹掉这条失败标记。
         roundFailureRef.current.add(sessionId);
+        const errorRequestId = getPayloadRequestId(payload);
         useChatStore.getState().addMessage(sessionId, {
           id: prefixedMessageId('error-'),
           role: 'system',
           content: t('network.errorPrefix', { message: errorMsg }),
           timestamp: new Date().toISOString(),
+          // The failed turn is reported from this message, the same way as for chat.error.
+          turnError: errorMsg,
+          ...(errorRequestId ? { turnErrorRequestId: errorRequestId } : {}),
         });
       }),
       webClient.on('context.usage', ({ payload }) => {
@@ -6526,6 +6533,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
             content: errorContent,
             timestamp: new Date().toISOString(),
             turnError: errorMsg,
+            ...(errorRequestId ? { turnErrorRequestId: errorRequestId } : {}),
           });
         } else {
           chatStore.addMessage(sessionId, {
@@ -6534,6 +6542,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
             content: errorContent,
             timestamp: new Date().toISOString(),
             turnError: errorMsg,
+            ...(errorRequestId ? { turnErrorRequestId: errorRequestId } : {}),
           });
         }
         const genericFreeModelFailure = payload.code === 'free_model_unavailable'
