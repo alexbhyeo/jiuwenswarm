@@ -14,7 +14,7 @@
 | --- | --- |
 | 独立成员 | 13 个成员来自一个**真实的 AgentGroup 包**（``agents/ads-codirector``），每个成员有自己的 manifest + persona，由产品自己的 ``load_agent_group_package`` 校验加载 |
 | 独立上下文 | 每个成员一次独立的 ``chat/completions`` 调用：system = 它自己的 persona，user = 它**只**需要的输入。成员之间**不共享对话历史**，所以下游成员不会被上游的推理带偏（这正是上游 ADK 树里各 LlmAgent 只看到指定 state key 的等价物） |
-| 独立模型 | 每个成员可以在自己的 manifest 里声明 ``model`` / ``temperature``；未声明就用「剪辑对话」配置里的模型 |
+| 独立模型 | 每个成员可以在自己的 manifest 里声明 ``model`` / ``temperature``；未声明就用「设置 · 模型」里的默认模型 |
 | 代码控制流程 | 阶段顺序、循环、升级、并行都由本模块的 Python 决定，不交给模型自由发挥 |
 | 独立验证 | 三个 ``*_verifier`` 成员在**看不到作者推理过程**的前提下重新评审并打分 |
 | 真实 MAB | 选臂与因子化奖励回填是 ``director_team_bandit.MabBandit`` 里的数学，不是模型口述 |

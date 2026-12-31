@@ -120,7 +120,7 @@ class GameItemDecompose:
         """上传源图并提交分解任务，返回 Tripo3D 的 task_id。"""
         if not tripo_configured():
             raise GameItemDecomposeError(
-                "NOT_CONFIGURED", "Tripo3D 3D 分解未配置，请先在设置中配置「3D 分解」。"
+                "NOT_CONFIGURED", "Tripo3D 3D 分解未配置，请先在设置中配置「3D 建模」。"
             )
         path = Path(image_path)
         if not path.is_file():
@@ -203,7 +203,7 @@ class GameItemDecompose:
         """
         if not tripo_configured():
             raise GameItemDecomposeError(
-                "NOT_CONFIGURED", "Tripo3D 2D 转 3D 未配置，请先在设置中配置「3D 分解」。"
+                "NOT_CONFIGURED", "Tripo3D 2D 转 3D 未配置，请先在设置中配置「3D 建模」。"
             )
         path = Path(image_path)
         if not path.is_file():

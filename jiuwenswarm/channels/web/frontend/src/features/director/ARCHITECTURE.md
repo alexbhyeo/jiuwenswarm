@@ -254,7 +254,7 @@ Plus one non-RPC endpoint:
 | `agents/harness/common/tools/video_gen_tools.py` | `generate_video`, `check_video_status`, `video_gen_enabled/configured`. |
 | `agents/harness/common/tools/visual_gen_tools.py` | `generate_visual`, `visual_gen_enabled/configured`. |
 | `agents/harness/common/tools/audio_gen_tools.py` | `generate_audio(text, voice, style, …)`, `audio_gen_enabled/configured` (text-to-speech; `style` → `instructions`; PCM responses are wrapped into WAV). |
-| `agents/harness/common/tools/edit_chat_tools.py` | `call_edit_chat_completion`, `build_multimodal_user_message`, `edit_chat_enabled/configured`. |
+| `agents/harness/common/tools/edit_chat_tools.py` | `call_edit_chat_completion`, `build_multimodal_user_message`, `edit_chat_configured`. Always uses the default model from Settings > Models. |
 
 ### 5.1 `@名称` reference resolution
 

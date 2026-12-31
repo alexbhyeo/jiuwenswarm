@@ -23,7 +23,7 @@ TRANSIENT_HTTP_ERRORS = (httpx.TimeoutException, httpx.NetworkError, httpx.Remot
 
 
 def tripo_enabled() -> bool:
-    """设置页「3D 分解」开关是否打开，与 VIDEO_ENABLED 等既有开关同一套取舍。"""
+    """设置页「3D 建模」开关是否打开，与 VIDEO_ENABLED 等既有开关同一套取舍。"""
     return str(os.environ.get("TRIPO_ENABLED", "")).strip().lower() in ("1", "true", "yes", "on")
 
 

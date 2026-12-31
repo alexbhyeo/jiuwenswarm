@@ -1996,8 +1996,7 @@
       "visualGenConfigTitle": "配置图像生成模型",
       "audioGenConfigTitle": "配置语音生成模型",
       "transcribeConfigTitle": "配置语音转写模型",
-      "editChatConfigTitle": "配置剪辑对话模型",
-      "tripoConfigTitle": "配置 3D 分解凭据",
+      "tripoConfigTitle": "配置 3D 建模（Tripo）凭据",
       "tripoConfigured": "已配置",
       "meshyConfigTitle": "配置 Meshy 动作凭据",
       "blenderConfigTitle": "设置 Blender 程序路径",
@@ -2421,28 +2420,6 @@
         "title": "语音转写",
         "description": "启用带时间戳的语音转写（导演模式「音频转歌词」卡片）；关闭后仍保留已保存的模型配置。"
       },
-      "edit_chat_provider": {
-        "title": "模型提供商"
-      },
-      "edit_chat_protocol": {
-        "title": "协议"
-      },
-      "edit_chat_api_base": {
-        "title": "API 地址",
-        "placeholder": "例如 https://openrouter.ai/api/v1"
-      },
-      "edit_chat_api_key": {
-        "title": "API 密钥",
-        "placeholder": "例如 sk-..."
-      },
-      "edit_chat_model": {
-        "title": "模型名称",
-        "placeholder": "例如 anthropic/claude-sonnet-4.5"
-      },
-      "edit_chat_enabled": {
-        "title": "剪辑对话",
-        "description": "启用「导演模式 · 剪辑」里的 AI 对话助手；关闭后仍保留已保存的模型配置。"
-      },
       "tripo_api_base": {
         "title": "API 地址",
         "placeholder": "例如 https://openapi.tripo3d.ai/v3"
@@ -2452,8 +2429,8 @@
         "placeholder": "例如 tsk_..."
       },
       "tripo_enabled": {
-        "title": "3D 分解",
-        "description": "启用「游戏工坊 · 实验室」里把图片分解成多个独立 3D 部件的能力；关闭后仍保留已保存的凭据。"
+        "title": "3D 建模",
+        "description": "启用「游戏工坊 · 实验室」里由 Tripo 提供的能力：图片分解成 3D 部件、2D 转 3D、网格处理、贴图、骨骼绑定与动画；关闭后仍保留已保存的凭据。"
       },
       "meshy_api_base": {
         "title": "API 地址",

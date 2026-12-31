@@ -85,7 +85,7 @@ class GameItemTexture:
     async def submit(self, model_path: str, *, prompt: str | None = None, quality: str = DEFAULT_TEXTURE_QUALITY) -> str:
         """上传源模型并提交贴图任务，返回 task_id。"""
         if not tripo_configured():
-            raise GameItemTextureError("NOT_CONFIGURED", "Tripo3D 贴图未配置，请先在设置中配置「3D 分解」。")
+            raise GameItemTextureError("NOT_CONFIGURED", "Tripo3D 贴图未配置，请先在设置中配置「3D 建模」。")
         path = Path(model_path)
         if not path.is_file():
             raise GameItemTextureError("INVALID_PARAMS", f"源模型不存在: {model_path}")

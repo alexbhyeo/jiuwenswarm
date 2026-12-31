@@ -218,13 +218,7 @@ MULTIMODAL_RELOAD_ENV_KEYS = {
     "TRANSCRIBE_API_BASE",
     "TRANSCRIBE_API_KEY",
     "TRANSCRIBE_MODEL_NAME",
-    "EDIT_CHAT_ENABLED",
-    "EDIT_CHAT_API_BASE",
-    "EDIT_CHAT_API_KEY",
-    "EDIT_CHAT_MODEL_NAME",
-    "EDIT_CHAT_PROVIDER",
-    "EDIT_CHAT_PROTOCOL",
-    # 3D 分解（游戏工坊 · 实验室，D-20261116-1047-game-workshop-lab）。
+    # 3D 建模（游戏工坊 · 实验室，D-20261116-1047-game-workshop-lab）。
     "TRIPO_ENABLED",
     "TRIPO_API_BASE",
     "TRIPO_API_KEY",
@@ -457,15 +451,7 @@ CONFIG_SET_ENV_MAP = {
     "transcribe_api_key": "TRANSCRIBE_API_KEY",
     "transcribe_model": "TRANSCRIBE_MODEL_NAME",
     "transcribe_enabled": "TRANSCRIBE_ENABLED",
-    # 剪辑对话（导演模式 · 剪辑）- 独立的模型配置槽，与上面的 video_gen/visual_gen 无关，
-    # 没有 context_window_tokens 字段。
-    "edit_chat_api_base": "EDIT_CHAT_API_BASE",
-    "edit_chat_api_key": "EDIT_CHAT_API_KEY",
-    "edit_chat_model": "EDIT_CHAT_MODEL_NAME",
-    "edit_chat_provider": "EDIT_CHAT_PROVIDER",
-    "edit_chat_protocol": "EDIT_CHAT_PROTOCOL",
-    "edit_chat_enabled": "EDIT_CHAT_ENABLED",
-    # 3D 分解（游戏工坊 · 实验室）- 独立的凭据槽，不复用图片/视频生成的
+    # 3D 建模（游戏工坊 · 实验室）- 独立的凭据槽，不复用图片/视频生成的
     # key/base，换供应商不会连带影响这里。没有 model/provider/protocol
     # 字段：Tripo3D 只有一套固定的 REST 接口，没有可切换的供应商。
     "tripo_api_base": "TRIPO_API_BASE",

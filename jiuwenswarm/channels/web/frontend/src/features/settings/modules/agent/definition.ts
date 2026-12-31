@@ -3,7 +3,6 @@ import type { SettingsModuleDefinition } from '../../registry/types';
 import {
   AgentSearchSettings,
   AudioGenSettings,
-  EditChatSettings,
   TranscribeSettings,
   TripoSettings,
   MeshySettings,
@@ -50,10 +49,9 @@ export const agentModule: SettingsModuleDefinition = {
         ...multimodalToolItems('video'),
         ...multimodalToolItems('video_gen'),
         ...multimodalToolItems('visual_gen'),
-        // Director / Game Mode slots: text-to-speech, the 剪辑 chat model, Tripo3D, Meshy and Blender.
+        // Director / Game Mode slots: text-to-speech, Tripo3D, Meshy and Blender.
         { id: 'audio-gen-settings', component: 'custom', render: AudioGenSettings },
         { id: 'transcribe-settings', component: 'custom', render: TranscribeSettings },
-        { id: 'edit-chat-settings', component: 'custom', render: EditChatSettings },
         { id: 'tripo-settings', component: 'custom', render: TripoSettings },
         { id: 'meshy-settings', component: 'custom', render: MeshySettings },
         { id: 'blender-settings', component: 'custom', render: BlenderSettings },

@@ -134,7 +134,7 @@ class GameItemAnimation:
     # ------------------------------------------------------------------
     async def submit_rig_check(self, model_path: str) -> str:
         if not tripo_configured():
-            raise GameItemAnimationError("NOT_CONFIGURED", "Tripo3D 骨骼检查未配置，请先在设置中配置「3D 分解」。")
+            raise GameItemAnimationError("NOT_CONFIGURED", "Tripo3D 骨骼检查未配置，请先在设置中配置「3D 建模」。")
         token = await self._upload(model_path, label="骨骼检查")
         return await self._submit("/animations/rig-check", {"input": token}, "骨骼检查")
 
@@ -174,7 +174,7 @@ class GameItemAnimation:
         out_format: str = "glb",
     ) -> str:
         if not tripo_configured():
-            raise GameItemAnimationError("NOT_CONFIGURED", "Tripo3D 自动绑定未配置，请先在设置中配置「3D 分解」。")
+            raise GameItemAnimationError("NOT_CONFIGURED", "Tripo3D 自动绑定未配置，请先在设置中配置「3D 建模」。")
         token = await self._upload(model_path, label="自动绑定")
         if out_format != "glb":
             raise GameItemAnimationError("INVALID_PARAMS", "实验室只产出 glb 模型（画布缩略图需要 glb）")
@@ -205,7 +205,7 @@ class GameItemAnimation:
         out_format: str = "glb",
     ) -> str:
         if not tripo_configured():
-            raise GameItemAnimationError("NOT_CONFIGURED", "Tripo3D 动画重定向未配置，请先在设置中配置「3D 分解」。")
+            raise GameItemAnimationError("NOT_CONFIGURED", "Tripo3D 动画重定向未配置，请先在设置中配置「3D 建模」。")
         if not task_id:
             raise GameItemAnimationError("INVALID_PARAMS", "动画重定向需要一个已绑定的模型任务 id")
         if out_format != "glb":

@@ -10,15 +10,9 @@ single fixed-shape prompt - it's a multi-turn conversation (system + prior
 history + latest user turn), and the response is plain assistant text, not a
 media file.
 
-Credentials come from a dedicated "Edit chat" config panel slot
-(EDIT_CHAT_API_KEY/EDIT_CHAT_API_BASE/EDIT_CHAT_MODEL_NAME/
-EDIT_CHAT_PROVIDER/EDIT_CHAT_PROTOCOL) - independent of the video/visual
-generation slots, since a model tuned for image/video generation is not
-necessarily a good fit for open-ended conversation, and vice versa.
-
-There is no built-in default endpoint/model: whatever's configured in the
-dedicated slot above is what this tool uses, and api_key/api_base/model
-must all be set.
+The conversation always runs on the main chat model from Settings > Models
+(the default entry of ``models.defaults``). There is no separate slot, so
+changing the main model or its key applies here as well.
 """
 from __future__ import annotations
 
@@ -26,7 +20,7 @@ import base64
 import io
 import logging
 import mimetypes
-import os
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +28,7 @@ import httpx
 from PIL import Image
 
 from jiuwenswarm.agents.harness.common.tools.ssl_config import get_requests_verify
+from jiuwenswarm.common.config import get_default_models
 
 logger = logging.getLogger(__name__)
 
@@ -45,30 +40,44 @@ _MAX_REFERENCE_DIMENSION = 1280
 _REFERENCE_JPEG_QUALITY = 85
 
 
-def edit_chat_enabled() -> bool:
-    """Whether the "Edit chat" switch in configuration settings is on.
+@dataclass(frozen=True)
+class _ChatConnection:
+    api_base: str
+    model: str
+    headers: dict[str, str]
 
-    Mirrors visual_gen_tools.visual_gen_enabled's env-var gate.
+
+def _resolve_main_model_connection() -> _ChatConnection | None:
+    """Return the main chat model's connection, or None when it is unusable.
+
+    Only OpenAI-compatible models are supported, because the tool loop talks
+    to ``/chat/completions`` directly.
     """
-    return str(os.environ.get("EDIT_CHAT_ENABLED", "")).strip().lower() in ("1", "true", "yes", "on")
-
-
-def _get_edit_chat_api_credentials() -> tuple[str, str, str]:
-    """Resolve chat credentials from the dedicated "Edit chat" config panel
-    slot only (EDIT_CHAT_API_KEY/EDIT_CHAT_API_BASE/EDIT_CHAT_MODEL_NAME). No
-    fallback env vars, no built-in default endpoint or model - an empty
-    string means unconfigured.
-    """
-    api_key = os.environ.get("EDIT_CHAT_API_KEY", "").strip()
-    api_base = os.environ.get("EDIT_CHAT_API_BASE", "").strip()
-    model = os.environ.get("EDIT_CHAT_MODEL_NAME", "").strip()
-    return api_key, api_base, model
+    entries = [entry for entry in get_default_models() if isinstance(entry, dict)]
+    if not entries:
+        return None
+    entry = next((item for item in entries if item.get("is_default") is True), entries[0])
+    client = entry.get("model_client_config")
+    if not isinstance(client, dict):
+        return None
+    api_key = str(client.get("api_key") or "").strip()
+    api_base = str(client.get("api_base") or "").strip().rstrip("/").removesuffix("/chat/completions")
+    model = str(client.get("model_name") or "").strip()
+    provider = str(client.get("client_provider") or "").strip().lower()
+    if not (api_key and api_base and model) or provider == "anthropic":
+        return None
+    if api_base.startswith("https://example.com"):
+        # Untouched template values from a fresh workspace.
+        return None
+    custom = client.get("custom_headers")
+    headers = {str(key): str(value) for key, value in custom.items()} if isinstance(custom, dict) else {}
+    headers["Authorization"] = f"Bearer {api_key}"
+    return _ChatConnection(api_base=api_base, model=model, headers=headers)
 
 
 def edit_chat_configured() -> bool:
-    """Whether the Edit chat config (key/base/model) is complete."""
-    api_key, api_base, model = _get_edit_chat_api_credentials()
-    return bool(api_key and api_base and model)
+    """Whether the main chat model can serve the Director and Game Lab chats."""
+    return _resolve_main_model_connection() is not None
 
 
 def _downscale_reference_image(path: Path) -> tuple[bytes, str]:
@@ -140,7 +149,7 @@ async def call_edit_chat_completion(
     model: str | None = None,
     temperature: float | None = None,
 ) -> dict[str, Any]:
-    """Send one chat/completions turn to the configured Edit chat model and
+    """Send one chat/completions turn to the main chat model and
     return the assistant's raw message object (OpenAI-compatible shape:
     {"role": "assistant", "content": str | None, "tool_calls": [...] | absent}).
 
@@ -159,8 +168,8 @@ async def call_edit_chat_completion(
             None to disable tool calling for this call.
         model: Optional per-call model override. The Co-Director team gives each
             member its own model so a cheap model can run the mechanical stages
-            while a stronger one writes/verifies; None keeps the configured
-            "Edit chat" model.
+            while a stronger one writes/verifies; None keeps the main chat
+            model.
         temperature: Optional per-call temperature override (None = provider
             default), so deterministic stages can be pinned down.
 
@@ -169,15 +178,15 @@ async def call_edit_chat_completion(
         {"content": "[ERROR]: ..."} so callers can uniformly check
         `content.startswith("[ERROR]:")` without a separate exception path.
     """
-    api_key, api_base, configured_model = _get_edit_chat_api_credentials()
-    model = (model or "").strip() or configured_model
-    if not (api_key and api_base and model):
+    connection = _resolve_main_model_connection()
+    if connection is None:
         return {
             "content": (
-                "[ERROR]: edit chat is not configured - set the Edit chat "
-                "API key, API URL, and model name in configuration settings."
+                "[ERROR]: no usable chat model - set an OpenAI-compatible "
+                "default model in Settings > Models."
             )
         }
+    model = (model or "").strip() or connection.model
     if not messages:
         return {"content": "[ERROR]: messages is required."}
 
@@ -186,15 +195,14 @@ async def call_edit_chat_completion(
         body["tools"] = tools
     if temperature is not None:
         body["temperature"] = temperature
-    headers = {"Authorization": f"Bearer {api_key}"}
     logger.info(
         "[call_edit_chat_completion] using model: %s (api_base: %s, turns: %d, tools: %d)",
-        model, api_base, len(messages), len(tools or []),
+        model, connection.api_base, len(messages), len(tools or []),
     )
 
     try:
         async with httpx.AsyncClient(timeout=120, verify=get_requests_verify()) as client:
-            resp = await client.post(f"{api_base}/chat/completions", headers=headers, json=body)
+            resp = await client.post(f"{connection.api_base}/chat/completions", headers=connection.headers, json=body)
             if resp.status_code != 200:
                 return {"content": f"[ERROR]: edit chat request failed: {resp.status_code} {resp.text}"}
             try:

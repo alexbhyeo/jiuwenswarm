@@ -267,7 +267,6 @@ async def test_handler_puts_selected_skills_in_the_system_prompt(
     from jiuwenswarm.server.runtime.director.director_manager import DirectorManager
 
     monkeypatch.setattr(ds, "get_agent_root_dir", lambda: tmp_path)
-    monkeypatch.setattr(dm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(dm, "edit_chat_configured", lambda: True)
     _write_skill(skills_root, "promo-video", description="宣传片流程", body="先拍产品图，再剪。")
 
@@ -306,7 +305,6 @@ async def test_handler_without_skill_names_uses_the_plain_base_prompt(
     from jiuwenswarm.server.runtime.director.director_manager import DirectorManager
 
     monkeypatch.setattr(ds, "get_agent_root_dir", lambda: tmp_path)
-    monkeypatch.setattr(dm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(dm, "edit_chat_configured", lambda: True)
 
     seen: list[list[dict]] = []
@@ -337,7 +335,6 @@ async def test_handler_tolerates_a_stale_skill_name(
     from jiuwenswarm.server.runtime.director.director_manager import DirectorManager
 
     monkeypatch.setattr(ds, "get_agent_root_dir", lambda: tmp_path)
-    monkeypatch.setattr(dm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(dm, "edit_chat_configured", lambda: True)
 
     seen: list[list[dict]] = []
@@ -546,7 +543,6 @@ async def test_handler_uses_the_switched_default_skill_as_the_base_prompt(
     from jiuwenswarm.server.runtime.director.director_manager import DirectorManager
 
     monkeypatch.setattr(ds, "get_agent_root_dir", lambda: tmp_path)
-    monkeypatch.setattr(dm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(dm, "edit_chat_configured", lambda: True)
 
     seen: list[list[dict]] = []

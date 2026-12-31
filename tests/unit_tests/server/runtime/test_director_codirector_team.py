@@ -509,7 +509,6 @@ async def test_base_skill_ads_codirector_routes_to_the_team(
 
     monkeypatch.setattr(ds, "get_agent_root_dir", lambda: tmp_path)
     monkeypatch.setattr(dt, "get_agent_root_dir", lambda: tmp_path)
-    monkeypatch.setattr(dm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(dm, "edit_chat_configured", lambda: True)
     monkeypatch.setattr(dm, "resolve_default_skill_name", lambda: dm.TEAM_BASE_SKILL_NAME)
 
@@ -544,7 +543,6 @@ async def test_base_skill_director_edit_assistant_keeps_the_single_agent(
 
     monkeypatch.setattr(ds, "get_agent_root_dir", lambda: tmp_path)
     monkeypatch.setattr(dt, "get_agent_root_dir", lambda: tmp_path)
-    monkeypatch.setattr(dm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(dm, "edit_chat_configured", lambda: True)
     monkeypatch.setattr(dm, "resolve_default_skill_name", lambda: "director-edit-assistant")
 
@@ -581,7 +579,6 @@ async def test_broken_team_falls_back_to_single_agent(
 
     monkeypatch.setattr(ds, "get_agent_root_dir", lambda: tmp_path)
     monkeypatch.setattr(dt, "get_agent_root_dir", lambda: tmp_path)
-    monkeypatch.setattr(dm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(dm, "edit_chat_configured", lambda: True)
     monkeypatch.setattr(dm, "resolve_default_skill_name", lambda: dm.TEAM_BASE_SKILL_NAME)
 

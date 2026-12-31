@@ -110,7 +110,7 @@ class GameItemMeshOps:
         调用方把这个 task_id 和 stage="segment" 一起存起来，交给
         ``poll_mesh_complete`` 继续推进。"""
         if not tripo_configured():
-            raise GameItemMeshOpsError("NOT_CONFIGURED", "Tripo3D 网格补全未配置，请先在设置中配置「3D 分解」。")
+            raise GameItemMeshOpsError("NOT_CONFIGURED", "Tripo3D 网格补全未配置，请先在设置中配置「3D 建模」。")
         path = Path(model_path)
         if not path.is_file():
             raise GameItemMeshOpsError("INVALID_PARAMS", f"源模型不存在: {model_path}")
@@ -175,7 +175,7 @@ class GameItemMeshOps:
     # ------------------------------------------------------------------
     async def submit_mesh_decimate(self, model_path: str, *, face_limit: int | None = None) -> str:
         if not tripo_configured():
-            raise GameItemMeshOpsError("NOT_CONFIGURED", "Tripo3D 拓扑重构未配置，请先在设置中配置「3D 分解」。")
+            raise GameItemMeshOpsError("NOT_CONFIGURED", "Tripo3D 拓扑重构未配置，请先在设置中配置「3D 建模」。")
         path = Path(model_path)
         if not path.is_file():
             raise GameItemMeshOpsError("INVALID_PARAMS", f"源模型不存在: {model_path}")

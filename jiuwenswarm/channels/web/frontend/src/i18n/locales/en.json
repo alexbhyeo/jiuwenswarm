@@ -1996,8 +1996,7 @@
       "visualGenConfigTitle": "Configure visual generation model",
       "audioGenConfigTitle": "Configure audio generation model",
       "transcribeConfigTitle": "Configure transcription model",
-      "editChatConfigTitle": "Configure Edit chat model",
-      "tripoConfigTitle": "Configure 3D decomposition credentials",
+      "tripoConfigTitle": "Configure 3D modeling (Tripo) credentials",
       "tripoConfigured": "Configured",
       "meshyConfigTitle": "Configure Meshy motion credentials",
       "blenderConfigTitle": "Set the Blender program path",
@@ -2421,28 +2420,6 @@
         "title": "Audio transcription",
         "description": "Enable timestamped transcription (the Audio to Lyrics card in Director mode); disabling it keeps the saved model configuration."
       },
-      "edit_chat_provider": {
-        "title": "Model provider"
-      },
-      "edit_chat_protocol": {
-        "title": "Protocol"
-      },
-      "edit_chat_api_base": {
-        "title": "API URL",
-        "placeholder": "e.g. https://openrouter.ai/api/v1"
-      },
-      "edit_chat_api_key": {
-        "title": "API key",
-        "placeholder": "e.g. sk-..."
-      },
-      "edit_chat_model": {
-        "title": "Model name",
-        "placeholder": "e.g. anthropic/claude-sonnet-4.5"
-      },
-      "edit_chat_enabled": {
-        "title": "Edit chat",
-        "description": "Enable the AI chat assistant in Director Mode's Edit tab; disabling it keeps the saved model configuration."
-      },
       "tripo_api_base": {
         "title": "API URL",
         "placeholder": "e.g. https://openapi.tripo3d.ai/v3"
@@ -2452,8 +2429,8 @@
         "placeholder": "e.g. tsk_..."
       },
       "tripo_enabled": {
-        "title": "3D decomposition",
-        "description": "Enable splitting an image into separate 3D part assets in Game Workshop's Lab tab; disabling it keeps the saved credentials."
+        "title": "3D modeling",
+        "description": "Enable the Tripo cards in Game Workshop's Lab tab: splitting an image into 3D parts, 2D to 3D, mesh processing, texturing, rigging and animation; disabling it keeps the saved credentials."
       },
       "meshy_api_base": {
         "title": "API URL",

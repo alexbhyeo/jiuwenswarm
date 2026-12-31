@@ -92,7 +92,6 @@ from jiuwenswarm.server.runtime.game.game_store import (
 )
 from jiuwenswarm.agents.harness.common.tools.edit_chat_tools import (
     edit_chat_configured,
-    edit_chat_enabled,
 )
 
 from jiuwenswarm.server.runtime.game.godot_bridge import GodotBridge
@@ -1777,8 +1776,8 @@ class GameManager:
         text = str(params.get("text") or "").strip()
         if not text:
             raise GameRpcError("INVALID_PARAMS", "消息不能为空")
-        if not (edit_chat_enabled() and edit_chat_configured()):
-            raise GameRpcError("NOT_CONFIGURED", "实验室助手未配置，请先在设置中配置「剪辑对话」")
+        if not edit_chat_configured():
+            raise GameRpcError("NOT_CONFIGURED", "实验室助手没有可用的对话模型，请先在「设置 · 模型」中配置一个 OpenAI 兼容的默认模型")
 
         return await self._lab_chat.run_turn(self, project, text)
 

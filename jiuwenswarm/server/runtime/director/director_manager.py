@@ -53,7 +53,6 @@ from jiuwenswarm.agents.harness.common.tools.edit_chat_tools import (
     build_multimodal_user_message,
     call_edit_chat_completion,
     edit_chat_configured,
-    edit_chat_enabled,
 )
 from jiuwenswarm.server.runtime.director.director_clip_compose import (
     ComposeError,
@@ -2297,8 +2296,8 @@ class DirectorManager:
             raise DirectorRpcError("INVALID_PARAMS", "缺少 project_id")
         if not text:
             raise DirectorRpcError("INVALID_PARAMS", "消息不能为空")
-        if not (edit_chat_enabled() and edit_chat_configured()):
-            raise DirectorRpcError("NOT_CONFIGURED", "剪辑对话未配置，请先在设置中配置「剪辑对话」")
+        if not edit_chat_configured():
+            raise DirectorRpcError("NOT_CONFIGURED", "剪辑助手没有可用的对话模型，请先在「设置 · 模型」中配置一个 OpenAI 兼容的默认模型")
 
         project = self._store.get_project(project_id)
         if project is None:

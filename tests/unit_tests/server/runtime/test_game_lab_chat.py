@@ -333,7 +333,6 @@ async def test_handler_rejects_when_edit_chat_not_configured(
 ) -> None:
     manager = gm.GameManager()
     project = manager._store.create_project("测试工程")
-    monkeypatch.setattr(gm, "edit_chat_enabled", lambda: True)
     monkeypatch.setattr(gm, "edit_chat_configured", lambda: False)
 
     with pytest.raises(gm.GameRpcError) as excinfo:
