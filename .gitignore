@@ -103,6 +103,8 @@ jiuwenswarm/resources/agent/workspace/memory/*
 jiuwenswarm/resources/agent/workspace/skills/*
 !jiuwenswarm/resources/agent/workspace/skills/workswarm-builtin/
 !jiuwenswarm/resources/agent/workspace/skills/_proprietary_skills.json
+# Ship the director-mode editing assistant that director_skills.py loads by default.
+!jiuwenswarm/resources/agent/workspace/skills/director-edit-assistant/
 # Ship the in-repo designer AgentGroup (design team leader/worker templates).
 !jiuwenswarm/resources/agent/workspace/plugins/
 !jiuwenswarm/resources/agent/workspace/plugins/agent_groups/
